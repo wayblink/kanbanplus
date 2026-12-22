@@ -1,5 +1,5 @@
-import type { Card, CardState } from "@wayblink/using-kanban-core";
-import { CARD_STATES, isOpen } from "@wayblink/using-kanban-core";
+import type { Card, CardState } from "@wayblink/kanbanplus-core";
+import { CARD_STATES, isOpen } from "@wayblink/kanbanplus-core";
 import {
   HttpError,
   parseIfMatch,

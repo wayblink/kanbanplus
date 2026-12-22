@@ -2,8 +2,8 @@ import { existsSync, mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "@wayblink/using-kanban-server";
-import { resolveCredentialsPath } from "@wayblink/using-kanban-config";
+import { startServer, type RunningServer } from "@wayblink/kanbanplus-server";
+import { resolveCredentialsPath } from "@wayblink/kanbanplus-config";
 import { runCommand, type Io } from "../src/commands.js";
 
 const TOKEN = "cli-remote-token";

@@ -1376,7 +1376,7 @@ const DOCS_EN = [
       },
       {
         t: "code",
-        text: 'pnpm --filter @wayblink/using-kanban-mcp deploy --legacy --prod packages/codex/dist/server\ncodex plugin marketplace add "$PWD"\ncodex plugin add using-kanban@using-kanban',
+        text: 'pnpm --filter @wayblink/kanbanplus-mcp deploy --legacy --prod packages/codex/dist/server\ncodex plugin marketplace add "$PWD"\ncodex plugin add using-kanban@using-kanban',
       },
       {
         t: "h",
@@ -1737,7 +1737,7 @@ const DOCS_ZH = [
       },
       {
         t: "code",
-        text: 'pnpm --filter @wayblink/using-kanban-mcp deploy --legacy --prod packages/codex/dist/server\ncodex plugin marketplace add "$PWD"\ncodex plugin add using-kanban@using-kanban',
+        text: 'pnpm --filter @wayblink/kanbanplus-mcp deploy --legacy --prod packages/codex/dist/server\ncodex plugin marketplace add "$PWD"\ncodex plugin add using-kanban@using-kanban',
       },
       {
         t: "h",

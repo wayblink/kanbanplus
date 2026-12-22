@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AccountStore } from "@wayblink/using-kanban-core";
+import { AccountStore } from "@wayblink/kanbanplus-core";
 import { runUserCommand, type UserIo, type UserPrompts } from "../src/user.js";
 
 function boardDir(): string {

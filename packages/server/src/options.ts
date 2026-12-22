@@ -6,8 +6,8 @@ import {
   ACCOUNTS_FILE_NAME,
   ActorSchema,
   type StorageKind,
-} from "@wayblink/using-kanban-core";
-import { machineName } from "@wayblink/using-kanban-config";
+} from "@wayblink/kanbanplus-core";
+import { machineName } from "@wayblink/kanbanplus-config";
 
 export const DEFAULT_HOST = "127.0.0.1";
 

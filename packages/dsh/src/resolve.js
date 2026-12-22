@@ -86,7 +86,9 @@ export function resolveNode() {
  */
 export function resolveUkb(explicit) {
   const configured =
-    explicit?.trim() || process.env.KB_BIN?.trim() || process.env.UKB_BIN?.trim();
+    explicit?.trim() ||
+    process.env.KB_BIN?.trim() ||
+    process.env.UKB_BIN?.trim();
   if (configured !== undefined && configured !== "") {
     const path = expandHome(configured);
     if (existsSync(path))
@@ -115,7 +117,11 @@ export function resolveUkb(explicit) {
   }
 
   const home = homedir();
-  const installDirs = ["/opt/homebrew/bin", "/usr/local/bin", join(home, ".local", "bin")];
+  const installDirs = [
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    join(home, ".local", "bin"),
+  ];
   for (const dir of installDirs) {
     for (const binName of binNames) {
       const candidate = join(dir, binName);

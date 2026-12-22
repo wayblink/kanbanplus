@@ -92,7 +92,7 @@ function piPackage(dir: string): string {
   writeFileSync(
     join(pkg, "package.json"),
     JSON.stringify({
-      name: "@wayblink/using-kanban-pi",
+      name: "@wayblink/kanbanplus-pi",
       pi: { extensions: ["./extensions"], skills: ["./skills"] },
     }),
   );

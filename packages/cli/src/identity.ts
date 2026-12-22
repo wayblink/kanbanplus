@@ -1,8 +1,5 @@
-import type { Actor } from "@wayblink/using-kanban-core";
-import {
-  resolveOwnerName,
-  type UkbConfig,
-} from "@wayblink/using-kanban-config";
+import type { Actor } from "@wayblink/kanbanplus-core";
+import { resolveOwnerName, type UkbConfig } from "@wayblink/kanbanplus-config";
 import { flagString } from "./argv.js";
 
 /**

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { KanbanError } from "@wayblink/using-kanban-core";
+import { KanbanError } from "@wayblink/kanbanplus-core";
 import { runCommand } from "./commands.js";
 import { UsageError } from "./argv.js";
 

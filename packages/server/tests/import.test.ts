@@ -8,7 +8,7 @@ import {
   MemoryEventLog,
   SqliteEventLog,
   type Event,
-} from "@wayblink/using-kanban-core";
+} from "@wayblink/kanbanplus-core";
 import { startServer, type RunningServer } from "../src/server.js";
 
 const TOKEN = "server-token";

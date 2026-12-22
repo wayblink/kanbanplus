@@ -2,10 +2,10 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-[![CI](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml) [![Release](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml/badge.svg)](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml) [![dsh](https://img.shields.io/badge/dsh-%E2%89%A5%200.2.2--rc.1-4d6bfe)](packages/dsh/package.json) [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![npm](https://img.shields.io/npm/v/kanbanplus)](https://www.npmjs.com/package/kanbanplus) [![CI](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml) [![Release](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml/badge.svg)](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml) [![dsh](https://img.shields.io/badge/dsh-%E2%89%A5%200.2.2--rc.1-4d6bfe)](packages/dsh/package.json) [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 > **KanbanPlus (`/kb`)** — One shared, event-sourced kanban board and continuous multi-model delivery loop for the humans steering the work and the coding agents shipping it.
-> *(Formerly `using-kanban` / `ukb` — `ukb` and `/ukb` remain full aliases.)*
+> _(Formerly `using-kanban` / `ukb` — `ukb` and `/ukb` remain full aliases.)_
 
 Most coding agents keep private todo lists inside a single chat that disappear on reset — and when you run multiple agents at once, nobody knows who claimed what, which files conflict, or whether an independent model actually verified the diff.
 
@@ -17,13 +17,13 @@ Most coding agents keep private todo lists inside a single chat that disappear o
 
 ## Why KanbanPlus?
 
-| Dimension | `TODO.md` / Chat Lists | Classic Jira / Linear | Single-Agent Board Wrappers | **KanbanPlus (`/kb` + `/kb-loop`)** |
-| :--- | :--- | :--- | :--- | :--- |
-| **Shared truth across tools** | Dies with session or drifts across branches | Human-first; heavy API/auth ceremony for local agents | Usually tied to one IDE or one harness | **One core engine** shared by CLI (`kb`), Web UI (SSE), MCP, DSH, Pi & Codex |
-| **Multi-agent collision guard** | None — two agents overwrite the same task | Manual assignment | Often FIFO or loose locks | **Hard `claim_conflict` guard** + dynamic write-scope overlap checks |
-| **Parallel throughput** | Serial | N/A | Wave barrier (slow card blocks the whole batch) | **Sliding concurrency window (`min–max`)**: freed slot immediately claims next ready card |
-| **Quality gate** | Agent self-certifies | Manual PR review only | Same model writes & reviews | **Independent read-only review model** (`PASS` / `CHANGES_REQUESTED` → fix worktree loop) |
-| **Local-first & team-ready** | Local only | Cloud SaaS only | Local only | **Zero-config SQLite locally**, one Docker Compose stack to Postgres + Caddy HTTPS |
+| Dimension                       | `TODO.md` / Chat Lists                      | Classic Jira / Linear                                 | Single-Agent Board Wrappers                     | **KanbanPlus (`/kb` + `/kb-loop`)**                                                       |
+| :------------------------------ | :------------------------------------------ | :---------------------------------------------------- | :---------------------------------------------- | :---------------------------------------------------------------------------------------- |
+| **Shared truth across tools**   | Dies with session or drifts across branches | Human-first; heavy API/auth ceremony for local agents | Usually tied to one IDE or one harness          | **One core engine** shared by CLI (`kb`), Web UI (SSE), MCP, DSH, Pi & Codex              |
+| **Multi-agent collision guard** | None — two agents overwrite the same task   | Manual assignment                                     | Often FIFO or loose locks                       | **Hard `claim_conflict` guard** + dynamic write-scope overlap checks                      |
+| **Parallel throughput**         | Serial                                      | N/A                                                   | Wave barrier (slow card blocks the whole batch) | **Sliding concurrency window (`min–max`)**: freed slot immediately claims next ready card |
+| **Quality gate**                | Agent self-certifies                        | Manual PR review only                                 | Same model writes & reviews                     | **Independent read-only review model** (`PASS` / `CHANGES_REQUESTED` → fix worktree loop) |
+| **Local-first & team-ready**    | Local only                                  | Cloud SaaS only                                       | Local only                                      | **Zero-config SQLite locally**, one Docker Compose stack to Postgres + Caddy HTTPS        |
 
 ---
 
@@ -42,22 +42,22 @@ Most coding agents keep private todo lists inside a single chat that disappear o
 
 ![The board: five states, one umbrella card and its children](docs/web-ui.png)
 
-*Board view: five states, nested umbrella progress (`▸done/total`), filters and live SSE sync.*
+_Board view: five states, nested umbrella progress (`▸done/total`), filters and live SSE sync._
 
 <details>
 <summary>More screenshots: Insights, Card Detail &amp; DeepSeek Harness Sidebar</summary>
 
 ![Insights: throughput, cumulative flow and work stuck in Doing or Review](docs/web-ui-insights.png)
 
-*Insights answers "how is the week going?" — throughput, cumulative flow, cycle time and stuck cards.*
+_Insights answers "how is the week going?" — throughput, cumulative flow, cycle time and stuck cards._
 
 ![Card dialog with body, relations, children and history](docs/web-ui-card-dialog.png)
 
-*Card view: Markdown body, upstream/downstream relations, child cards, document notes and full event log.*
+_Card view: Markdown body, upstream/downstream relations, child cards, document notes and full event log._
 
 ![The KanbanPlus sidebar in DeepSeek Harness, with state columns](docs/dsh-kanban.png)
 
-*DeepSeek Harness sidebar: auto-scopes to the active workspace project, expands card details inline, and pages long columns.*
+_DeepSeek Harness sidebar: auto-scopes to the active workspace project, expands card details inline, and pages long columns._
 
 </details>
 
@@ -65,9 +65,17 @@ Most coding agents keep private todo lists inside a single chat that disappear o
 
 ## Quick Start (60 Seconds)
 
-### 1. Build & link the CLI
+### 1. Install the CLI
 
-Requires Node.js 20+ and pnpm 10. *(Public npm release for `kanbanplus` is coming next; until then, `npm link` installs `kb`, `kanbanplus`, and `ukb` onto your `PATH`.)*
+Requires Node.js 20+. Installing `kanbanplus` puts `kb`, `kanbanplus`, and legacy `ukb` onto your `PATH`:
+
+```bash
+npm install -g kanbanplus
+kb doctor
+```
+
+<details>
+<summary>Install from source (for local development)</summary>
 
 ```bash
 git clone https://github.com/wayblink/kanbanplus.git
@@ -75,8 +83,9 @@ cd kanbanplus
 pnpm install --frozen-lockfile
 pnpm build
 (cd packages/cli && npm link)
-kb doctor
 ```
+
+</details>
 
 ### 2. Create your first cards & open the Web UI
 
@@ -93,11 +102,10 @@ The first write initializes `~/.ukb/` automatically (override with `--dir <path>
 
 ```bash
 kb init --for dsh
-mkdir -p ~/.agents/skills
-ln -sfn "$PWD/packages/pi/skills/kb-loop" ~/.agents/skills/kb-loop
 ```
 
-In DeepSeek Harness, open **Plugins → Add plugin** and select `packages/dsh` from this checkout (requires DSH `>= 0.2.2-rc.1`). You immediately get:
+In DeepSeek Harness, install **`@wayblink/kanbanplus-dsh`** from **Plugins** (or pick `packages/dsh` from a local checkout; requires DSH `>= 0.2.2-rc.1`). To enable `/kb-loop` globally in DSH, link `packages/pi/skills/kb-loop` into `~/.agents/skills/kb-loop` (or install `@wayblink/kanbanplus-pi`). You immediately get:
+
 - `/kb` slash command (legacy `/ukb` alias preserved) and native board tool;
 - **KanbanPlus** right-sidebar panel & live composer chip;
 - **`/kb-loop <project>`** interactive multi-model delivery loop.
@@ -136,20 +144,20 @@ Read the full walkthrough and troubleshooting guide in **[docs/kb-loop.md](docs/
 
 ## Everyday CLI Commands
 
-| Goal | Command |
-| :--- | :--- |
-| Check my open assignments | `kb mine` (or just `kb`) |
-| View one project's board | `kb board --project web` |
-| Create a card | `kb add "Title" --project web --assignee codex --body "Target & AC"` |
-| Inspect details & history | `kb show 12` |
-| Claim before starting | `kb claim 12` (`todo → doing`) |
-| Hand off for review | `kb review 12` (`→ review`) |
-| Accept and finish | `kb done 12` (`→ done`) |
-| Park for later | `kb move 12 someday` |
-| Add a blocker dependency | `kb block 12 --by 11` |
-| Attach under an umbrella | `kb parent 12 --of 10` |
-| Link a local design doc | `kb note 12 "Design doc" --url docs/design.md` |
-| Open the local Web UI | `kb web` |
+| Goal                      | Command                                                              |
+| :------------------------ | :------------------------------------------------------------------- |
+| Check my open assignments | `kb mine` (or just `kb`)                                             |
+| View one project's board  | `kb board --project web`                                             |
+| Create a card             | `kb add "Title" --project web --assignee codex --body "Target & AC"` |
+| Inspect details & history | `kb show 12`                                                         |
+| Claim before starting     | `kb claim 12` (`todo → doing`)                                       |
+| Hand off for review       | `kb review 12` (`→ review`)                                          |
+| Accept and finish         | `kb done 12` (`→ done`)                                              |
+| Park for later            | `kb move 12 someday`                                                 |
+| Add a blocker dependency  | `kb block 12 --by 11`                                                |
+| Attach under an umbrella  | `kb parent 12 --of 10`                                               |
+| Link a local design doc   | `kb note 12 "Design doc" --url docs/design.md`                       |
+| Open the local Web UI     | `kb web`                                                             |
 
 Run `kb help` for the complete verb list (`kanbanplus` and `ukb` are full aliases).
 
@@ -159,14 +167,14 @@ Run `kb help` for the complete verb list (`kanbanplus` and `ukb` are full aliase
 
 Run the installer from the repository you want your agent to work on (`--dry-run` previews changes; `--local` points MCP configs at your local build):
 
-| Harness | Setup | What it registers |
-| :--- | :--- | :--- |
-| **DeepSeek Harness** | `kb init --for dsh` + **Plugins → Add plugin** (`packages/dsh`) | Native board tool, `/kb` (`/ukb`), **KanbanPlus** sidebar, composer chip, `AGENTS.md` |
-| **Codex** | `kb init --for codex --local` | Stdio MCP entry in `~/.codex/config.toml` + `AGENTS.md` ([Codex sidebar preview](packages/codex/README.md)) |
-| **Claude Code** | `kb init --for claude-code --local` | `.mcp.json` + `CLAUDE.md` |
-| **Pi** | `kb init --for pi` | Local `packages/pi` extension (`/kb`, `/kb gui`, `/kb web`) + skills + `AGENTS.md` |
-| **opencode** | `kb init --for opencode --local` | `opencode.json` + `AGENTS.md` |
-| **Other MCP clients** | `node /path/to/kanbanplus/packages/mcp/dist/bin.js --agent <name>` | `kanban_*` tools + `kanban://board` resource |
+| Harness               | Setup                                                              | What it registers                                                                                           |
+| :-------------------- | :----------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------- |
+| **DeepSeek Harness**  | `kb init --for dsh` + **Plugins → Add plugin** (`packages/dsh`)    | Native board tool, `/kb` (`/ukb`), **KanbanPlus** sidebar, composer chip, `AGENTS.md`                       |
+| **Codex**             | `kb init --for codex --local`                                      | Stdio MCP entry in `~/.codex/config.toml` + `AGENTS.md` ([Codex sidebar preview](packages/codex/README.md)) |
+| **Claude Code**       | `kb init --for claude-code --local`                                | `.mcp.json` + `CLAUDE.md`                                                                                   |
+| **Pi**                | `kb init --for pi`                                                 | Local `packages/pi` extension (`/kb`, `/kb gui`, `/kb web`) + skills + `AGENTS.md`                          |
+| **opencode**          | `kb init --for opencode --local`                                   | `opencode.json` + `AGENTS.md`                                                                               |
+| **Other MCP clients** | `node /path/to/kanbanplus/packages/mcp/dist/bin.js --agent <name>` | `kanban_*` tools + `kanban://board` resource                                                                |
 
 ---
 
@@ -178,14 +186,14 @@ Run the installer from the repository you want your agent to work on (`--dry-run
 
 ### Documentation Index
 
-| Guide | Topics |
-| :--- | :--- |
-| [docs/kb-loop.md](docs/kb-loop.md) | Multi-model `/kb-loop` setup, sliding concurrency, startup picker, safety guardrails |
-| [docs/dsh-integration.md](docs/dsh-integration.md) | DeepSeek Harness bundle architecture, Node resolution, sidebar & composer chip |
-| [docs/deployment.md](docs/deployment.md) | Self-hosting with Docker Compose, Caddy HTTPS, Postgres, backups & migration |
-| [docs/shared-board-accounts.md](docs/shared-board-accounts.md) | Accounts, scrypt hashing, HTTP Basic, machine tokens & access control |
-| [docs/parent-child.md](docs/parent-child.md) | Nested umbrella hierarchies & two-ends transition rules |
-| [docs/insights.md](docs/insights.md) | Throughput, cumulative flow, cycle time & stuck-card metrics |
+| Guide                                                          | Topics                                                                               |
+| :------------------------------------------------------------- | :----------------------------------------------------------------------------------- |
+| [docs/kb-loop.md](docs/kb-loop.md)                             | Multi-model `/kb-loop` setup, sliding concurrency, startup picker, safety guardrails |
+| [docs/dsh-integration.md](docs/dsh-integration.md)             | DeepSeek Harness bundle architecture, Node resolution, sidebar & composer chip       |
+| [docs/deployment.md](docs/deployment.md)                       | Self-hosting with Docker Compose, Caddy HTTPS, Postgres, backups & migration         |
+| [docs/shared-board-accounts.md](docs/shared-board-accounts.md) | Accounts, scrypt hashing, HTTP Basic, machine tokens & access control                |
+| [docs/parent-child.md](docs/parent-child.md)                   | Nested umbrella hierarchies & two-ends transition rules                              |
+| [docs/insights.md](docs/insights.md)                           | Throughput, cumulative flow, cycle time & stuck-card metrics                         |
 
 ---
 
@@ -197,8 +205,8 @@ pnpm typecheck
 pnpm lint
 pnpm test
 node --test packages/dsh/test/*.test.js
-pnpm --filter @wayblink/using-kanban-web browser-check
-pnpm --filter @wayblink/using-kanban-web drag-check
+pnpm --filter @wayblink/kanbanplus-web browser-check
+pnpm --filter @wayblink/kanbanplus-web drag-check
 ```
 
 ## License

@@ -5,7 +5,7 @@ import {
   type AccountStore,
   type Actor,
   type EventSource,
-} from "@wayblink/using-kanban-core";
+} from "@wayblink/kanbanplus-core";
 import { HttpError } from "./http.js";
 import { isLoopbackHost, type ResolvedServerOptions } from "./options.js";
 

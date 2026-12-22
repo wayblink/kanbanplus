@@ -3,11 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
-import {
-  CARD_STATES,
-  type Board,
-  type Card,
-} from "@wayblink/using-kanban-core";
+import { CARD_STATES, type Board, type Card } from "@wayblink/kanbanplus-core";
 
 const read = (file: string) =>
   readFileSync(new URL("../app/" + file, import.meta.url), "utf8");

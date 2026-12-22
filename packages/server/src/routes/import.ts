@@ -1,4 +1,4 @@
-import { StoredEventSchema } from "@wayblink/using-kanban-core";
+import { StoredEventSchema } from "@wayblink/kanbanplus-core";
 import { z } from "zod";
 import { HttpError, readBodyObject, sendJson } from "../http.js";
 import type { RequestContext } from "../router.js";

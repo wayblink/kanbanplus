@@ -2,10 +2,10 @@
 
 [English](README.md) · 简体中文
 
-[![CI](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml) [![Release](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml/badge.svg)](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml) [![dsh](https://img.shields.io/badge/dsh-%E2%89%A5%200.2.2--rc.1-4d6bfe)](packages/dsh/package.json) [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![npm](https://img.shields.io/npm/v/kanbanplus)](https://www.npmjs.com/package/kanbanplus) [![CI](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml) [![Release](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml/badge.svg)](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml) [![dsh](https://img.shields.io/badge/dsh-%E2%89%A5%200.2.2--rc.1-4d6bfe)](packages/dsh/package.json) [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 > **KanbanPlus（`/kb`）** — 一块人和编程 Agent 共用的事件溯源看板，以及一套多模型持续并发交付流水线。
-> *（前身 `using-kanban` / `ukb`；`ukb` 与 `/ukb` 完整向后兼容。）*
+> _（前身 `using-kanban` / `ukb`；`ukb` 与 `/ukb` 完整向后兼容。）_
 
 大多数编程 Agent 习惯在单次对话里维护私有待办——一关会话就丢；而当你同时跑多个 Agent 时，谁认领了哪张卡、哪两张卡会改到同一个文件、交付的代码有没有经过独立模型把关，全都一团乱麻。
 
@@ -17,13 +17,13 @@
 
 ## 为什么做 KanbanPlus？
 
-| 维度 | `TODO.md` / 对话待办 | 传统 Jira / Linear | 单一工具附带的 Agent 看板 | **KanbanPlus（`/kb` + `/kb-loop`）** |
-| :--- | :--- | :--- | :--- | :--- |
-| **跨端统一真相** | 随会话消失，或跨分支飘移 | 偏重人类流程，本地 Agent 接入繁琐 | 通常绑定某一个 IDE 或 harness | **单一事件溯源内核**，CLI（`kb`）、Web UI（SSE）、MCP、DSH、Pi、Codex 实时互通 |
-| **多 Agent 防撞车** | 无保护，容易互相覆盖 | 靠人工分派 | 常见串行队列或弱锁 | **`claim_conflict` 抢单保护** + 在跑卡片动态写范围冲突检测 |
-| **并行吞吐效率** | 串行 | 不适用 | 批次屏障（慢卡拖住整批空闲槽位） | **滑动并发窗口（`min–max`）**：任意子代理一完成空出槽位立刻补位认领下一张卡 |
-| **质量门禁** | 模型自己给自己打勾 | 仅人工 PR 审查 | 同一模型既写又审 | **独立模型只读 Review 硬门禁**（`PASS` / `CHANGES_REQUESTED` → 独立 fix worktree 循环修复） |
-| **部署弹性** | 仅本机 | 仅云端 SaaS | 仅本机 | **本机零配置 SQLite 开箱即用**，一键 Docker Compose 升级 Postgres + Caddy HTTPS 团队共享 |
+| 维度                | `TODO.md` / 对话待办     | 传统 Jira / Linear                | 单一工具附带的 Agent 看板        | **KanbanPlus（`/kb` + `/kb-loop`）**                                                        |
+| :------------------ | :----------------------- | :-------------------------------- | :------------------------------- | :------------------------------------------------------------------------------------------ |
+| **跨端统一真相**    | 随会话消失，或跨分支飘移 | 偏重人类流程，本地 Agent 接入繁琐 | 通常绑定某一个 IDE 或 harness    | **单一事件溯源内核**，CLI（`kb`）、Web UI（SSE）、MCP、DSH、Pi、Codex 实时互通              |
+| **多 Agent 防撞车** | 无保护，容易互相覆盖     | 靠人工分派                        | 常见串行队列或弱锁               | **`claim_conflict` 抢单保护** + 在跑卡片动态写范围冲突检测                                  |
+| **并行吞吐效率**    | 串行                     | 不适用                            | 批次屏障（慢卡拖住整批空闲槽位） | **滑动并发窗口（`min–max`）**：任意子代理一完成空出槽位立刻补位认领下一张卡                 |
+| **质量门禁**        | 模型自己给自己打勾       | 仅人工 PR 审查                    | 同一模型既写又审                 | **独立模型只读 Review 硬门禁**（`PASS` / `CHANGES_REQUESTED` → 独立 fix worktree 循环修复） |
+| **部署弹性**        | 仅本机                   | 仅云端 SaaS                       | 仅本机                           | **本机零配置 SQLite 开箱即用**，一键 Docker Compose 升级 Postgres + Caddy HTTPS 团队共享    |
 
 ---
 
@@ -42,22 +42,22 @@
 
 ![看板：五个状态，一张伞卡和它的子卡](docs/web-ui.png)
 
-*看板主视图：五列状态、嵌套伞卡进度（`▸done/total`）、多维筛选与 SSE 实时同步。*
+_看板主视图：五列状态、嵌套伞卡进度（`▸done/total`）、多维筛选与 SSE 实时同步。_
 
 <details>
 <summary>展开更多截图：Insights 周期统计、卡片详情与 DeepSeek Harness 侧边栏</summary>
 
 ![Insights：吞吐、累计流，以及卡在 Doing / Review 的工作](docs/web-ui-insights.png)
 
-*Insights 回答「这周干得怎么样」：吞吐量、累计流、周期时间中位数/P85 与滞留工作。*
+_Insights 回答「这周干得怎么样」：吞吐量、累计流、周期时间中位数/P85 与滞留工作。_
 
 ![卡片弹窗：正文、关联、子卡和历史](docs/web-ui-card-dialog.png)
 
-*卡片详情页：Markdown 正文、上下游关联、子卡列表、文档备注与完整事件审计历史。*
+_卡片详情页：Markdown 正文、上下游关联、子卡列表、文档备注与完整事件审计历史。_
 
 ![DeepSeek Harness 里的 KanbanPlus 侧栏，按状态分列](docs/dsh-kanban.png)
 
-*DeepSeek Harness 侧边栏：自动按当前工作区匹配项目、原位展开卡片详情、长列支持分页展开。*
+_DeepSeek Harness 侧边栏：自动按当前工作区匹配项目、原位展开卡片详情、长列支持分页展开。_
 
 </details>
 
@@ -65,9 +65,17 @@
 
 ## 60 秒快速上手
 
-### 1. 构建并链接 CLI
+### 1. 一行安装 CLI
 
-需要 Node.js 20+ 与 pnpm 10。*（`kanbanplus` 公共 npm 包即将发布；当前通过 `npm link` 将 `kb`、`kanbanplus`、`ukb` 链接到 `PATH`。）*
+需要 Node.js 20+。安装 `kanbanplus` 后会自动把 `kb`、`kanbanplus` 与兼容别名 `ukb` 加入 `PATH`：
+
+```bash
+npm install -g kanbanplus
+kb doctor
+```
+
+<details>
+<summary>从源码构建安装（适合本地开发）</summary>
 
 ```bash
 git clone https://github.com/wayblink/kanbanplus.git
@@ -75,8 +83,9 @@ cd kanbanplus
 pnpm install --frozen-lockfile
 pnpm build
 (cd packages/cli && npm link)
-kb doctor
 ```
+
+</details>
 
 ### 2. 建第一张卡并打开 Web 界面
 
@@ -93,11 +102,10 @@ kb web
 
 ```bash
 kb init --for dsh
-mkdir -p ~/.agents/skills
-ln -sfn "$PWD/packages/pi/skills/kb-loop" ~/.agents/skills/kb-loop
 ```
 
-在 DeepSeek Harness 中打开 **Plugins → Add plugin** 并选择本仓库的 `packages/dsh`（要求 DSH `>= 0.2.2-rc.1`），即可直接获得：
+在 DeepSeek Harness 的 **Plugins** 中安装 **`@wayblink/kanbanplus-dsh`**（或在本地开发时选择仓库中的 `packages/dsh`，要求 DSH `>= 0.2.2-rc.1`）；如需全局启用 `/kb-loop`，将 `packages/pi/skills/kb-loop` 软链到 `~/.agents/skills/kb-loop`（或安装 `@wayblink/kanbanplus-pi`）。安装后即可获得：
+
 - `/kb` 斜杠命令（兼容 `/ukb`）与原生看板工具；
 - **KanbanPlus** 右侧边栏面板与输入框实时计数 chip；
 - **`/kb-loop <project>`** 交互式多模型持续并发流水线。
@@ -136,20 +144,20 @@ ln -sfn "$PWD/packages/pi/skills/kb-loop" ~/.agents/skills/kb-loop
 
 ## 常用命令速查
 
-| 想做什么 | 命令 |
-| :--- | :--- |
-| 查看分配给我的卡片 | `kb mine`（或直接 `kb`） |
-| 查看指定项目的看板 | `kb board --project web` |
-| 新建一张任务卡 | `kb add "标题" --project web --assignee codex --body "目标文件与验收标准"` |
-| 查看详情与事件历史 | `kb show 12` |
-| 动手前先认领 | `kb claim 12`（`todo → doing`） |
-| 移交评审 | `kb review 12`（`→ review`） |
-| 验收通过 | `kb done 12`（`→ done`） |
-| 暂时搁置 | `kb move 12 someday` |
-| 设置阻塞依赖 | `kb block 12 --by 11` |
-| 挂到伞卡下面 | `kb parent 12 --of 10` |
-| 挂一份本地设计文档 | `kb note 12 "设计文档" --url docs/design.md` |
-| 启动本地 Web UI | `kb web` |
+| 想做什么           | 命令                                                                       |
+| :----------------- | :------------------------------------------------------------------------- |
+| 查看分配给我的卡片 | `kb mine`（或直接 `kb`）                                                   |
+| 查看指定项目的看板 | `kb board --project web`                                                   |
+| 新建一张任务卡     | `kb add "标题" --project web --assignee codex --body "目标文件与验收标准"` |
+| 查看详情与事件历史 | `kb show 12`                                                               |
+| 动手前先认领       | `kb claim 12`（`todo → doing`）                                            |
+| 移交评审           | `kb review 12`（`→ review`）                                               |
+| 验收通过           | `kb done 12`（`→ done`）                                                   |
+| 暂时搁置           | `kb move 12 someday`                                                       |
+| 设置阻塞依赖       | `kb block 12 --by 11`                                                      |
+| 挂到伞卡下面       | `kb parent 12 --of 10`                                                     |
+| 挂一份本地设计文档 | `kb note 12 "设计文档" --url docs/design.md`                               |
+| 启动本地 Web UI    | `kb web`                                                                   |
 
 完整命令见 `kb help`（`kanbanplus` 与 `ukb` 和 `kb` 完全等价）。
 
@@ -159,14 +167,14 @@ ln -sfn "$PWD/packages/pi/skills/kb-loop" ~/.agents/skills/kb-loop
 
 在目标代码仓库中运行对应安装命令（`--dry-run` 可预览改动；`--local` 指向本地构建）：
 
-| Harness | 安装命令 | 效果 |
-| :--- | :--- | :--- |
-| **DeepSeek Harness** | `kb init --for dsh` + **Plugins → Add plugin**（`packages/dsh`） | 原生看板工具、`/kb`（`/ukb`）、**KanbanPlus** 侧边栏、chip 与 `AGENTS.md` |
-| **Codex** | `kb init --for codex --local` | `~/.codex/config.toml` stdio MCP 配置 + `AGENTS.md`（[Codex 侧栏预览](packages/codex/README.md)） |
-| **Claude Code** | `kb init --for claude-code --local` | `.mcp.json` + `CLAUDE.md` |
-| **Pi** | `kb init --for pi` | 本地 `packages/pi` 扩展（`/kb`、`/kb gui`、`/kb web`）+ 技能 + `AGENTS.md` |
-| **opencode** | `kb init --for opencode --local` | `opencode.json` + `AGENTS.md` |
-| **其他 MCP 客户端** | `node /path/to/kanbanplus/packages/mcp/dist/bin.js --agent <name>` | `kanban_*` 工具集 + `kanban://board` 资源 |
+| Harness              | 安装命令                                                           | 效果                                                                                              |
+| :------------------- | :----------------------------------------------------------------- | :------------------------------------------------------------------------------------------------ |
+| **DeepSeek Harness** | `kb init --for dsh` + **Plugins → Add plugin**（`packages/dsh`）   | 原生看板工具、`/kb`（`/ukb`）、**KanbanPlus** 侧边栏、chip 与 `AGENTS.md`                         |
+| **Codex**            | `kb init --for codex --local`                                      | `~/.codex/config.toml` stdio MCP 配置 + `AGENTS.md`（[Codex 侧栏预览](packages/codex/README.md)） |
+| **Claude Code**      | `kb init --for claude-code --local`                                | `.mcp.json` + `CLAUDE.md`                                                                         |
+| **Pi**               | `kb init --for pi`                                                 | 本地 `packages/pi` 扩展（`/kb`、`/kb gui`、`/kb web`）+ 技能 + `AGENTS.md`                        |
+| **opencode**         | `kb init --for opencode --local`                                   | `opencode.json` + `AGENTS.md`                                                                     |
+| **其他 MCP 客户端**  | `node /path/to/kanbanplus/packages/mcp/dist/bin.js --agent <name>` | `kanban_*` 工具集 + `kanban://board` 资源                                                         |
 
 ---
 
@@ -178,14 +186,14 @@ ln -sfn "$PWD/packages/pi/skills/kb-loop" ~/.agents/skills/kb-loop
 
 ### 文档索引
 
-| 文档 | 内容 |
-| :--- | :--- |
-| [docs/kb-loop.md](docs/kb-loop.md) | 多模型 `/kb-loop` 配置、滑动并发窗口、启动交互选择与安全底线 |
-| [docs/dsh-integration.md](docs/dsh-integration.md) | DeepSeek Harness 插件架构、Node 解析、侧边栏与 chip |
-| [docs/deployment.md](docs/deployment.md) | Docker Compose、Caddy HTTPS、Postgres、备份与迁移部署手册 |
-| [docs/shared-board-accounts.md](docs/shared-board-accounts.md) | 账号体系、scrypt 哈希、HTTP Basic、机器令牌与访问控制 |
-| [docs/parent-child.md](docs/parent-child.md) | 嵌套伞卡与两端联动流转规则 |
-| [docs/insights.md](docs/insights.md) | 吞吐量、累计流、周期时间与滞留卡片指标说明 |
+| 文档                                                           | 内容                                                         |
+| :------------------------------------------------------------- | :----------------------------------------------------------- |
+| [docs/kb-loop.md](docs/kb-loop.md)                             | 多模型 `/kb-loop` 配置、滑动并发窗口、启动交互选择与安全底线 |
+| [docs/dsh-integration.md](docs/dsh-integration.md)             | DeepSeek Harness 插件架构、Node 解析、侧边栏与 chip          |
+| [docs/deployment.md](docs/deployment.md)                       | Docker Compose、Caddy HTTPS、Postgres、备份与迁移部署手册    |
+| [docs/shared-board-accounts.md](docs/shared-board-accounts.md) | 账号体系、scrypt 哈希、HTTP Basic、机器令牌与访问控制        |
+| [docs/parent-child.md](docs/parent-child.md)                   | 嵌套伞卡与两端联动流转规则                                   |
+| [docs/insights.md](docs/insights.md)                           | 吞吐量、累计流、周期时间与滞留卡片指标说明                   |
 
 ---
 
@@ -197,8 +205,8 @@ pnpm typecheck
 pnpm lint
 pnpm test
 node --test packages/dsh/test/*.test.js
-pnpm --filter @wayblink/using-kanban-web browser-check
-pnpm --filter @wayblink/using-kanban-web drag-check
+pnpm --filter @wayblink/kanbanplus-web browser-check
+pnpm --filter @wayblink/kanbanplus-web drag-check
 ```
 
 ## License

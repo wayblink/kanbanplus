@@ -5,7 +5,7 @@
  * edge — so these cases do not depend on what this machine has configured.
  */
 import { describe, expect, it } from "vitest";
-import type { UkbConfig } from "@wayblink/using-kanban-config";
+import type { UkbConfig } from "@wayblink/kanbanplus-config";
 import { resolveMcpOptions } from "../src/options.js";
 
 const config: UkbConfig = { owner: "jyxc", agent: "pi" };

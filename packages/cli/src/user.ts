@@ -5,7 +5,7 @@
  * keep running while an operator adds a person or a machine. Passwords are typed
  * without echo or piped in; nothing here ever prints one back.
  */
-import { AccountStore, type AccountRole } from "@wayblink/using-kanban-core";
+import { AccountStore, type AccountRole } from "@wayblink/kanbanplus-core";
 import { flagBoolean, flagString, UsageError } from "./argv.js";
 
 export interface UserIo {

@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
-import { startServer, type RunningServer } from "@wayblink/using-kanban-server";
+import { startServer, type RunningServer } from "@wayblink/kanbanplus-server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ResolvedMcpOptions } from "./options.js";
 
@@ -42,7 +42,7 @@ export function registerWebPanel(
         if (running === null) {
           const require = createRequire(import.meta.url);
           const uiDir = dirname(
-            require.resolve("@wayblink/using-kanban-web/dist/index.html"),
+            require.resolve("@wayblink/kanbanplus-web/dist/index.html"),
           );
           running = startServer({
             dir: options.dir,

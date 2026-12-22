@@ -6,7 +6,7 @@
  * arbitrary host UI.
  */
 import { describe, expect, it } from "vitest";
-import type { Card } from "@wayblink/using-kanban-core";
+import type { Card } from "@wayblink/kanbanplus-core";
 import {
   formatBoard,
   formatCard,

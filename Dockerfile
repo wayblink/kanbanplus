@@ -25,7 +25,7 @@ COPY packages ./packages
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile \
  && pnpm -r build \
- && pnpm --filter @wayblink/using-kanban-cli deploy --prod --legacy /runtime \
+ && pnpm --filter kanbanplus deploy --prod --legacy /runtime \
  && cp -r packages/web/dist /runtime/web
 
 # -- runtime -----------------------------------------------------------------

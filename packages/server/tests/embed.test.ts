@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { createKanbanHandler } from "../src/handler.js";
-import { AccountStore } from "@wayblink/using-kanban-core";
+import { AccountStore } from "@wayblink/kanbanplus-core";
 import { LoginThrottle, authorizeRequest, resolveActor } from "../src/auth.js";
 import { resolveServerOptions } from "../src/options.js";
 

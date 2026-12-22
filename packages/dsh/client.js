@@ -10,7 +10,7 @@
  * needs no build step to ship a client plugin.
  */
 window.__ModuleLoader__.load({
-  id: "@wayblink/using-kanban-dsh",
+  id: "@wayblink/kanbanplus-dsh",
   factory(require) {
     const React = require("react");
     const h = React.createElement;
@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
     };
 
     const TAB_KIND = "ukb-board";
-    const TAB_ID = "@wayblink/using-kanban-dsh/board";
+    const TAB_ID = "@wayblink/kanbanplus-dsh/board";
     const DENSITY_KEY = "ukb.panel.density";
 
     // Flow order: work first, history third-from-last, the shelf last — the same

@@ -6,7 +6,7 @@
  * to stderr, otherwise the transport corrupts.
  */
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { loadConfig } from "@wayblink/using-kanban-config";
+import { loadConfig } from "@wayblink/kanbanplus-config";
 import { createMcpServer } from "./server.js";
 import { resolveMcpOptions } from "./options.js";
 

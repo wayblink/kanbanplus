@@ -13,7 +13,7 @@ import {
   type Card,
   type CardPriority,
   type CardState,
-} from "@wayblink/using-kanban-core";
+} from "@wayblink/kanbanplus-core";
 import {
   flagBoolean,
   flagNumbers,
@@ -32,7 +32,7 @@ import {
   removeCredential,
   resolveTransport,
   saveCredential,
-} from "@wayblink/using-kanban-config";
+} from "@wayblink/kanbanplus-config";
 import {
   formatBoard,
   formatCard,
@@ -792,7 +792,7 @@ async function runWeb(
   openAccess: boolean,
   auth: boolean | undefined,
 ): Promise<number> {
-  const { startServer } = await import("@wayblink/using-kanban-server");
+  const { startServer } = await import("@wayblink/kanbanplus-server");
   const uiDir = flagString(flags, "ui") ?? (await resolveDefaultUiDir());
 
   // The browser acts as the machine's owner, not as whatever user account the
@@ -829,7 +829,7 @@ async function runWeb(
   io.stdout(
     uiDir
       ? `  ui     ${uiDir}`
-      : "  ui     none (install @wayblink/using-kanban-web or pass --ui <dir>)",
+      : "  ui     none (install @wayblink/kanbanplus-web or pass --ui <dir>)",
   );
   const docRoots = (flagString(flags, "doc-root") ?? "")
     .split(",")
@@ -877,9 +877,7 @@ async function resolveDefaultUiDir(): Promise<string | undefined> {
     if (!url) return undefined;
     // require.resolve returns a filesystem path, not a URL.
     const require = createRequire(url);
-    return dirname(
-      require.resolve("@wayblink/using-kanban-web/dist/index.html"),
-    );
+    return dirname(require.resolve("@wayblink/kanbanplus-web/dist/index.html"));
   } catch {
     return undefined;
   }

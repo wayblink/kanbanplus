@@ -4,7 +4,7 @@ import type {
   Actor,
   EventSource,
   Kanban,
-} from "@wayblink/using-kanban-core";
+} from "@wayblink/kanbanplus-core";
 import type { EventBroker } from "./broker.js";
 import type { ResolvedServerOptions } from "./options.js";
 

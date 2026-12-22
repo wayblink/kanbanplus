@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { openKanban, type Actor } from "@wayblink/using-kanban-core";
+import { openKanban, type Actor } from "@wayblink/kanbanplus-core";
 
 const tempDirs: string[] = [];
 const bin = fileURLToPath(new URL("../dist/bin.js", import.meta.url));

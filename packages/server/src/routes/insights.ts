@@ -2,7 +2,7 @@ import {
   DEFAULT_INSIGHT_DAYS,
   MAX_INSIGHT_DAYS,
   buildInsights,
-} from "@wayblink/using-kanban-core";
+} from "@wayblink/kanbanplus-core";
 import { HttpError, sendJson } from "../http.js";
 import type { RequestContext } from "../router.js";
 

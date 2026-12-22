@@ -21,7 +21,7 @@ server from the repository root:
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
-pnpm --filter @wayblink/using-kanban-mcp deploy --legacy --prod packages/codex/dist/server
+pnpm --filter @wayblink/kanbanplus-mcp deploy --legacy --prod packages/codex/dist/server
 ```
 
 Run these steps with the same Node version that Codex will use for the MCP

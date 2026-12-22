@@ -4,7 +4,7 @@
  *
  * The canonical implementation is `packages/core/src/sanitize.ts`, used by the
  * CLI's renderer. The Pi overlay needs the same thing, but sharing it would mean
- * a subpath export on core plus a `@wayblink/using-kanban-core` dependency on
+ * a subpath export on core plus a `@wayblink/kanbanplus-core` dependency on
  * `packages/pi` — and any dependency there makes pnpm resolve that package's
  * host-provided peers, committing a lockfile that installs a second copy of
  * pi-tui/typebox in CI. That is a lot of blast radius for twenty lines, so the
@@ -14,7 +14,7 @@
  * what the CLI actually runs. The root `test` script builds before testing.
  */
 import { describe, expect, it } from "vitest";
-import { sanitizeTerminalText as coreSanitize } from "@wayblink/using-kanban-core";
+import { sanitizeTerminalText as coreSanitize } from "@wayblink/kanbanplus-core";
 import { sanitizeTerminalText as overlaySanitize } from "../../pi/extensions/using-kanban/overlay-render.js";
 
 const CORPUS: readonly string[] = [

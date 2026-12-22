@@ -7,11 +7,8 @@
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { PgEventLog, SqliteEventLog } from "@wayblink/using-kanban-core";
-import {
-  credentialFor,
-  normalizeServerUrl,
-} from "@wayblink/using-kanban-config";
+import { PgEventLog, SqliteEventLog } from "@wayblink/kanbanplus-core";
+import { credentialFor, normalizeServerUrl } from "@wayblink/kanbanplus-config";
 import { flagBoolean, flagString, UsageError } from "./argv.js";
 import type { Io } from "./commands.js";
 

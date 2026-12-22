@@ -1,4 +1,4 @@
-# @wayblink/using-kanban-dsh
+# @wayblink/kanbanplus-dsh
 
 DeepSeek Harness bundle for `using-kanban`: one `ukb` tool, the `/ukb` command,
 the board guidance in the system prompt, and a Full board button that starts

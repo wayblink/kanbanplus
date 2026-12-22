@@ -3,7 +3,7 @@ import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { AccountStore } from "@wayblink/using-kanban-core";
+import { AccountStore } from "@wayblink/kanbanplus-core";
 import { authorizeRequest, LoginThrottle } from "../src/auth.js";
 import { resolveServerOptions } from "../src/options.js";
 import { startServer, type RunningServer } from "../src/server.js";

@@ -3,13 +3,13 @@ import type {
   Card,
   Event,
   ProjectSummary,
-} from "@wayblink/using-kanban-core";
+} from "@wayblink/kanbanplus-core";
 import {
   childProgress,
   compareByPriority,
   sanitizeTerminalBlock,
   sanitizeTerminalText,
-} from "@wayblink/using-kanban-core";
+} from "@wayblink/kanbanplus-core";
 
 /**
  * Text rendering for the terminal: compact, greppable, one fact per line.

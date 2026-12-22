@@ -15,7 +15,7 @@ import {
   type Actor,
   type BoardService,
   type Card,
-} from "@wayblink/using-kanban-core";
+} from "@wayblink/kanbanplus-core";
 import { z } from "zod";
 
 /**

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import type { Card } from "@wayblink/using-kanban-core";
+import type { Card } from "@wayblink/kanbanplus-core";
 import { runCommand, type Io } from "../src/commands.js";
 import { resolveActor } from "../src/identity.js";
 import { UsageError } from "../src/argv.js";

@@ -183,7 +183,7 @@ function renderPanel(options = {}) {
   const { state = board(), props = {} } = options;
   const registered = loadClient(panelStateSlots(options), state);
   const panel = registered.get(
-    "sidebar.right.pane.tab:@wayblink/using-kanban-dsh/board",
+    "sidebar.right.pane.tab:@wayblink/kanbanplus-dsh/board",
   );
   assert.equal(typeof panel, "function", "panel body must be registered");
   return registered.render(panel, props);
@@ -198,7 +198,7 @@ function interactivePanel(options = {}) {
   const { state = board(), props = {} } = options;
   const registered = loadClient(panelStateSlots(options), state);
   const panel = registered.get(
-    "sidebar.right.pane.tab:@wayblink/using-kanban-dsh/board",
+    "sidebar.right.pane.tab:@wayblink/kanbanplus-dsh/board",
   );
   assert.equal(typeof panel, "function", "panel body must be registered");
   return {

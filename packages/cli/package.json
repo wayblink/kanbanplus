@@ -1,5 +1,5 @@
 {
-  "name": "@wayblink/using-kanban-cli",
+  "name": "kanbanplus",
   "version": "0.1.0",
   "description": "kb — KanbanPlus command line (shared kanban for humans and coding agents), plus init --for installers for agent frameworks",
   "author": "wayblink",
@@ -39,7 +39,8 @@
     "ukb": "./dist/bin.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
   "scripts": {
     "build": "tsup",
@@ -50,11 +51,11 @@
     "prepublishOnly": "pnpm build"
   },
   "dependencies": {
-    "@wayblink/using-kanban-config": "workspace:*",
-    "@wayblink/using-kanban-core": "workspace:*",
-    "@wayblink/using-kanban-mcp": "workspace:*",
-    "@wayblink/using-kanban-server": "workspace:*",
-    "@wayblink/using-kanban-web": "workspace:*"
+    "@wayblink/kanbanplus-config": "workspace:*",
+    "@wayblink/kanbanplus-core": "workspace:*",
+    "@wayblink/kanbanplus-mcp": "workspace:*",
+    "@wayblink/kanbanplus-server": "workspace:*",
+    "@wayblink/kanbanplus-web": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",

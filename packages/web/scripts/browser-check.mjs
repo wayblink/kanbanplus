@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startServer } from "@wayblink/using-kanban-server";
+import { startServer } from "@wayblink/kanbanplus-server";
 
 /**
  * The Chrome binary, resolved the same way on every platform: `CHROME_PATH`

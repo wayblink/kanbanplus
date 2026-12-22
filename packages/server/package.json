@@ -1,5 +1,5 @@
 {
-  "name": "@wayblink/using-kanban-server",
+  "name": "@wayblink/kanbanplus-server",
   "version": "0.1.0",
   "description": "REST + SSE API server for using-kanban — the product surface for custom UIs and embedding",
   "author": "wayblink",
@@ -33,6 +33,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
+    "kb-server": "./dist/bin.js",
     "ukb-server": "./dist/bin.js"
   },
   "files": [
@@ -47,8 +48,8 @@
     "prepublishOnly": "pnpm build"
   },
   "dependencies": {
-    "@wayblink/using-kanban-config": "workspace:*",
-    "@wayblink/using-kanban-core": "workspace:*",
+    "@wayblink/kanbanplus-config": "workspace:*",
+    "@wayblink/kanbanplus-core": "workspace:*",
     "zod": "^3.25.0"
   },
   "devDependencies": {

@@ -1,5 +1,5 @@
 {
-  "name": "@wayblink/using-kanban-pi",
+  "name": "@wayblink/kanbanplus-pi",
   "version": "0.1.0",
   "description": "Pi extension for using-kanban — puts the board's tools directly in the agent's context",
   "license": "MIT",
@@ -27,7 +27,7 @@
     ]
   },
   "dependencies": {
-    "@wayblink/using-kanban-config": "workspace:*"
+    "@wayblink/kanbanplus-config": "workspace:*"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
@@ -52,5 +52,8 @@
     "typebox": {
       "optional": true
     }
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -3,13 +3,13 @@ import type {
   Card,
   Event,
   ProjectSummary,
-} from "@wayblink/using-kanban-core";
+} from "@wayblink/kanbanplus-core";
 import {
   childProgress,
   compareByPriority,
   sanitizeTerminalBlock,
   sanitizeTerminalText,
-} from "@wayblink/using-kanban-core";
+} from "@wayblink/kanbanplus-core";
 
 /**
  * Compact, greppable text renderings. Agents read these directly, so the

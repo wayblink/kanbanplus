@@ -49,7 +49,7 @@ function browserMcpEntry(): Record<string, unknown> {
 /**
  * The MCP server command for the generated config.
  *
- * Default: `npx -y @wayblink/using-kanban-mcp`, which is what you want once
+ * Default: `npx -y @wayblink/kanbanplus-mcp`, which is what you want once
  * the packages are published. `--local` instead points at the sibling package
  * in this checkout, so the config works before publishing — and survives the
  * package never being published at all.
@@ -75,7 +75,7 @@ function mcpEntry(
   }
   return {
     command: "npx",
-    args: ["-y", "@wayblink/using-kanban-mcp", "--agent", agent],
+    args: ["-y", "@wayblink/kanbanplus-mcp", "--agent", agent],
   };
 }
 

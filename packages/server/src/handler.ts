@@ -4,7 +4,7 @@ import {
   openKanban,
   type AccountIdentity,
   type Kanban,
-} from "@wayblink/using-kanban-core";
+} from "@wayblink/kanbanplus-core";
 import {
   LoginThrottle,
   authorizeRequest,

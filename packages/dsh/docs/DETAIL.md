@@ -4,11 +4,11 @@ This bundle brings **KanbanPlus** (formerly `using-kanban` / `ukb`) into DeepSee
 
 ## What it registers
 
-| Surface          | DSH mechanism              | What it does                                                                                                                                                                                                                            |
-| ---------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ukb` tool       | `ctx.tools.register`       | 21 verbs through one typed schema: `mine`, `board`, `show`, `add`, `claim`, `review`, `done`, `reopen`, `move`, `edit`, `delete`, `block`/`unblock`, `parent`/`unparent`, `relate`/`unrelate`, `note`/`note-edit`/`note-remove`, `list` |
-| board guidance   | `ctx.systemPrompt.section` | Claim before working, one card in `doing`, read the body first, umbrella/child rules                                                                                                                                                    |
-| `/kb` (`/ukb`)   | `ctx.commands.register`    | No args lists your cards; `web` starts/reuses the full board UI and answers with its URL; `web stop` stops the one this Host started; anything else passes through to the `kb` CLI unchanged                                            |
+| Surface        | DSH mechanism              | What it does                                                                                                                                                                                                                            |
+| -------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ukb` tool     | `ctx.tools.register`       | 21 verbs through one typed schema: `mine`, `board`, `show`, `add`, `claim`, `review`, `done`, `reopen`, `move`, `edit`, `delete`, `block`/`unblock`, `parent`/`unparent`, `relate`/`unrelate`, `note`/`note-edit`/`note-remove`, `list` |
+| board guidance | `ctx.systemPrompt.section` | Claim before working, one card in `doing`, read the body first, umbrella/child rules                                                                                                                                                    |
+| `/kb` (`/ukb`) | `ctx.commands.register`    | No args lists your cards; `web` starts/reuses the full board UI and answers with its URL; `web stop` stops the one this Host started; anything else passes through to the `kb` CLI unchanged                                            |
 
 Every call runs the real `kb` / `ukb` CLI with `--agent dsh --agent-type agent`, so
 attribution, validation, transitions and error codes are the CLI's, not a second

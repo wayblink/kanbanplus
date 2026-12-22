@@ -1,5 +1,5 @@
 {
-  "name": "@wayblink/using-kanban-config",
+  "name": "@wayblink/kanbanplus-config",
   "version": "0.1.0",
   "description": "Shared ukb config: one ~/.config/ukb/config.json read by the CLI, the MCP server, the HTTP server and the Pi extension",
   "author": "wayblink",

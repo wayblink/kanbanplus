@@ -1,5 +1,5 @@
 {
-  "name": "@wayblink/using-kanban-web",
+  "name": "@wayblink/kanbanplus-web",
   "version": "0.1.0",
   "description": "Default Web UI for using-kanban \u2014 zero-build, zero-dependency, drag & drop, live over SSE",
   "author": "wayblink",
@@ -42,7 +42,7 @@
     "drag-check": "node scripts/drag-check.mjs"
   },
   "devDependencies": {
-    "@wayblink/using-kanban-server": "workspace:*",
+    "@wayblink/kanbanplus-server": "workspace:*",
     "vitest": "^3.2.4"
   }
 }

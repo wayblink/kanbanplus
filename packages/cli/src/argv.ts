@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import type { StorageKind } from "@wayblink/using-kanban-core";
+import type { StorageKind } from "@wayblink/kanbanplus-core";
 
 export interface ParsedArgv {
   /** The subcommand, or `null` when none was given (→ `mine`). */

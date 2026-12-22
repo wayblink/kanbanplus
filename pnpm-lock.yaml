@@ -38,19 +38,19 @@ importers:
 
   packages/cli:
     dependencies:
-      '@wayblink/using-kanban-config':
+      '@wayblink/kanbanplus-config':
         specifier: workspace:*
         version: link:../config
-      '@wayblink/using-kanban-core':
+      '@wayblink/kanbanplus-core':
         specifier: workspace:*
         version: link:../core
-      '@wayblink/using-kanban-mcp':
+      '@wayblink/kanbanplus-mcp':
         specifier: workspace:*
         version: link:../mcp
-      '@wayblink/using-kanban-server':
+      '@wayblink/kanbanplus-server':
         specifier: workspace:*
         version: link:../server
-      '@wayblink/using-kanban-web':
+      '@wayblink/kanbanplus-web':
         specifier: workspace:*
         version: link:../web
     devDependencies:
@@ -120,16 +120,16 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.18.0
         version: 1.32.1(zod@3.25.76)
-      '@wayblink/using-kanban-config':
+      '@wayblink/kanbanplus-config':
         specifier: workspace:*
         version: link:../config
-      '@wayblink/using-kanban-core':
+      '@wayblink/kanbanplus-core':
         specifier: workspace:*
         version: link:../core
-      '@wayblink/using-kanban-server':
+      '@wayblink/kanbanplus-server':
         specifier: workspace:*
         version: link:../server
-      '@wayblink/using-kanban-web':
+      '@wayblink/kanbanplus-web':
         specifier: workspace:*
         version: link:../web
       zod:
@@ -151,16 +151,16 @@ importers:
 
   packages/pi:
     dependencies:
-      '@wayblink/using-kanban-config':
+      '@wayblink/kanbanplus-config':
         specifier: workspace:*
         version: link:../config
 
   packages/server:
     dependencies:
-      '@wayblink/using-kanban-config':
+      '@wayblink/kanbanplus-config':
         specifier: workspace:*
         version: link:../config
-      '@wayblink/using-kanban-core':
+      '@wayblink/kanbanplus-core':
         specifier: workspace:*
         version: link:../core
       zod:
@@ -182,7 +182,7 @@ importers:
 
   packages/web:
     devDependencies:
-      '@wayblink/using-kanban-server':
+      '@wayblink/kanbanplus-server':
         specifier: workspace:*
         version: link:../server
       vitest:

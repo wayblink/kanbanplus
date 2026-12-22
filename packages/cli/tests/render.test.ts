@@ -4,7 +4,7 @@
  * before it reaches a terminal, and that a multi-line body keeps its lines.
  */
 import { describe, expect, it } from "vitest";
-import type { Board, Card } from "@wayblink/using-kanban-core";
+import type { Board, Card } from "@wayblink/kanbanplus-core";
 import {
   formatBoard,
   formatCard,

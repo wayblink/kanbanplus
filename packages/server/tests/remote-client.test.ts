@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { RemoteBoard, type Actor } from "@wayblink/using-kanban-core";
+import { RemoteBoard, type Actor } from "@wayblink/kanbanplus-core";
 import { startServer, type RunningServer } from "../src/server.js";
 
 const TOKEN = "remote-test-token";

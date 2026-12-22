@@ -74,6 +74,7 @@ You can also place project-specific overrides in `.kb-loop.json` at the reposito
 ### 3. Prepare cards with target files & acceptance criteria
 
 Every card you want `/kb-loop` to pick up should carry:
+
 - `--project <slug>` matching the repository;
 - `--body` listing **target files** (used for dynamic write-scope conflict avoidance) and **acceptance criteria** (verified by the independent reviewer);
 - `kb block <id> --by <upstream>` for ordering and `kb parent <id> --of <umbrella>` for grouping.
@@ -91,6 +92,7 @@ kb add "Add token refresh middleware" \
 ```
 
 At startup, `/kb-loop` automatically:
+
 1. Locks the single target project (`web-api`);
 2. Discovers authorized models on your machine;
 3. Opens a **single 5-question interactive picker** pre-filled with your defaults (`(Recommended)`) so you can confirm or adjust `orchestrator`, `dev`, `fix`, `review`, and overall subagent concurrency (pass `--yes` / `-y` to skip the prompt);
@@ -100,16 +102,16 @@ At startup, `/kb-loop` automatically:
 
 ## Runtime Commands
 
-| Command | Effect |
-| :--- | :--- |
-| `/kb-loop <project>` | Lock `<project>`, confirm models & concurrency, start continuous loop |
-| `/kb-loop <project>/<subproject>` | Narrow to one workstream inside `<project>` |
-| `/kb-loop #<umbrella_id>` | Drive one umbrella and its nested children (locked to the umbrella's project) |
-| `/kb-loop <project> --yes` | Skip startup picker and run with resolved config/flags |
-| `/kb-loop <project> --concurrency 2-6` | Override subagent slot range (`min-max`, hard cap `8`) |
-| `/kb-loop <project> --review-model <provider>/<model>:high` | Override review model and optional reasoning effort |
-| `/kb-loop status` | Read-only snapshot: locked project, active models, slot usage (`running / max`), queued & remaining cards |
-| `/kb-loop stop` | Graceful pause: stops claiming new cards, waits for in-flight subagents to finish cleanly |
+| Command                                                     | Effect                                                                                                    |
+| :---------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------- |
+| `/kb-loop <project>`                                        | Lock `<project>`, confirm models & concurrency, start continuous loop                                     |
+| `/kb-loop <project>/<subproject>`                           | Narrow to one workstream inside `<project>`                                                               |
+| `/kb-loop #<umbrella_id>`                                   | Drive one umbrella and its nested children (locked to the umbrella's project)                             |
+| `/kb-loop <project> --yes`                                  | Skip startup picker and run with resolved config/flags                                                    |
+| `/kb-loop <project> --concurrency 2-6`                      | Override subagent slot range (`min-max`, hard cap `8`)                                                    |
+| `/kb-loop <project> --review-model <provider>/<model>:high` | Override review model and optional reasoning effort                                                       |
+| `/kb-loop status`                                           | Read-only snapshot: locked project, active models, slot usage (`running / max`), queued & remaining cards |
+| `/kb-loop stop`                                             | Graceful pause: stops claiming new cards, waits for in-flight subagents to finish cleanly                 |
 
 ---
 
@@ -131,6 +133,7 @@ Whenever any subagent completes, the orchestrator runs two immediate steps:
 ## Guardrails & When `/kb-loop` Pauses for a Human
 
 `/kb-loop` never guesses past real boundaries. It pauses and asks you when:
+
 - No single `<project>` can be unambiguously identified;
 - Any configured model is unauthorized, or the current session model does not match `orchestrator` (unless `--orchestrator-model current` is chosen);
 - A card requires creating an external repository, paid/production approval, or lacks target files / acceptance criteria;

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { loadConfig, resolveOwnerName } from "@wayblink/using-kanban-config";
+import { loadConfig, resolveOwnerName } from "@wayblink/kanbanplus-config";
 import { startServer } from "./server.js";
 import type { ServerOptions } from "./options.js";
 

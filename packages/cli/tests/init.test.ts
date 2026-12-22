@@ -197,7 +197,7 @@ describe("ukb init", () => {
     const text = out.join("\n");
     expect(text).toContain('No dedicated installer for "deepseek"');
     expect(text).toContain('"mcpServers"');
-    expect(text).toContain('"@wayblink/using-kanban-mcp"');
+    expect(text).toContain('"@wayblink/kanbanplus-mcp"');
     // The docs snippet still lands, because most harnesses read it.
     expect(readFileSync(join(project, "AGENTS.md"), "utf8")).toContain(
       "using-kanban:start",
@@ -243,7 +243,7 @@ describe("ukb init --local", () => {
     expect(entry.args).toEqual([entry.args[0], "--agent", "claude-code"]);
     // crucially, no npx and no unpublished package name
     expect(entry.command).not.toBe("npx");
-    expect(entry.args.join(" ")).not.toContain("@wayblink/using-kanban-mcp");
+    expect(entry.args.join(" ")).not.toContain("@wayblink/kanbanplus-mcp");
   });
 
   it("uses npx and the published package without --local", async () => {
@@ -255,7 +255,7 @@ describe("ukb init --local", () => {
     // no --dir: centralised store, projects separated by the `project` field
     expect(entry.args).toEqual([
       "-y",
-      "@wayblink/using-kanban-mcp",
+      "@wayblink/kanbanplus-mcp",
       "--agent",
       "claude-code",
     ]);
@@ -288,7 +288,7 @@ describe("ukb init --local", () => {
       "--agent",
       "opencode",
     ]);
-    expect(entry.command.join(" ")).not.toContain("@wayblink/using-kanban-mcp");
+    expect(entry.command.join(" ")).not.toContain("@wayblink/kanbanplus-mcp");
   });
 
   it("says so in the printed header", async () => {

@@ -1,11 +1,11 @@
 import { homedir } from "node:os";
 import { z } from "zod";
-import type { ActorSchema, StorageKind } from "@wayblink/using-kanban-core";
+import type { ActorSchema, StorageKind } from "@wayblink/kanbanplus-core";
 import {
   resolveOwnerName,
   resolveTransport,
   type UkbConfig,
-} from "@wayblink/using-kanban-config";
+} from "@wayblink/kanbanplus-config";
 
 export const McpOptionsSchema = z.object({
   /** Board directory — the store lives at `<dir>/.ukb/`. */
