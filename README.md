@@ -2,229 +2,192 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-[![CI](https://github.com/wayblink/using-kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wayblink/using-kanban/actions/workflows/ci.yml) [![Release](https://github.com/wayblink/using-kanban/actions/workflows/release.yml/badge.svg)](https://github.com/wayblink/using-kanban/actions/workflows/release.yml) [![dsh](https://img.shields.io/badge/dsh-%E2%89%A5%200.2.2--rc.1-4d6bfe)](packages/dsh/package.json) [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![CI](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml) [![Release](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml/badge.svg)](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml) [![dsh](https://img.shields.io/badge/dsh-%E2%89%A5%200.2.2--rc.1-4d6bfe)](packages/dsh/package.json) [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-> **KanbanPlus (`/kb`)** — One shared kanban board and multi-model delivery loop for the humans steering the work and the coding agents shipping it. *(Formerly `using-kanban` / `ukb`; `ukb` and `/ukb` remain full aliases.)*
+> **KanbanPlus (`/kb`)** — One shared, event-sourced kanban board and continuous multi-model delivery loop for the humans steering the work and the coding agents shipping it.
+> *(Formerly `using-kanban` / `ukb` — `ukb` and `/ukb` remain full aliases.)*
 
-KanbanPlus is a shared, event-sourced kanban board where people create, prioritize and review work, and coding agents claim the same cards from their harness. Pair it with **`/kb-loop`** to turn a project's board into a continuous multi-model pipeline: one orchestrator model coordinates dependencies and git worktrees, parallel dev/fix subagents ship code and tests, and an independent read-only review model gates every `done` transition. Run it locally on a laptop, or host it behind HTTPS for a team.
+Most coding agents keep private todo lists inside a single chat that disappear on reset — and when you run multiple agents at once, nobody knows who claimed what, which files conflict, or whether an independent model actually verified the diff.
 
-![The board: five states, one umbrella card and its children](docs/web-ui.png)
+**KanbanPlus** puts humans and coding agents on **one shared board** (CLI, Web UI, MCP, DeepSeek Harness, Pi, Codex). Pair it with **`/kb-loop`** to turn any single project's board into a **slot-driven multi-model pipeline**: one orchestrator coordinates dependencies and `git worktree` isolation, parallel `dev` / `fix` subagents ship code and tests, and an independent read-only `review` model gates every `done` transition.
 
-## Features
+![KanbanPlus architecture and /kb-loop continuous multi-model pipeline](docs/kb-loop-architecture.png)
 
-- **Four doors, one board.** The `kb` CLI (aliases `kanbanplus`, `ukb`), the `/kb` command and native tool in DeepSeek Harness, the KanbanPlus sidebar panel, and the HTTP API behind the Web UI all read and write the same store (`packages/core`), so no two surfaces can disagree about what a transition means.
-- **Continuous multi-model delivery (`/kb-loop`).** Scoped strictly to one `project`, `/kb-loop` prompts you at startup to pick per-stage models (`orchestrator`, `dev`, `fix`, `review`) and a subagent concurrency window (e.g. `2–6`). As soon as any slot frees up, the next non-conflicting ready card is claimed into an isolated git worktree — no wave barrier waiting on stragglers — and every card must pass an independent read-only review before `kb done`.
-- **The board is derived from an event log.** Every change is an appended event, and card states, history and insights are projections of that log. Card IDs and event IDs have separate sequences. Local storage is SQLite by default; JSONL, in-memory and Postgres are one flag away.
-- **Claim before work.** A card carries its target files and acceptance criteria in the body. Claiming moves it to `doing` and sets the assignee; a second claim on an owned card returns `claim_conflict` instead of silently reassigning.
-- **Five states with a real handoff.** `todo → doing → review → done`, plus `someday` for work that is parked rather than finished. Priorities (`high`, `normal`, `low`) order cards inside a column.
-- **Structure that survives a big effort.** Cards nest under umbrella cards to any depth, can wait on other cards, and can carry notes with links to local documents. Umbrellas are composition, not blocking: an umbrella does not block its children, and its two ends move together.
-- **A Web UI for the human side of the loop.** Board, card detail, insights, audit events and the bilingual manual, with live updates over SSE and drag-and-drop transitions.
-- **Numbers for the week.** Insights compares created and completed work over 7, 30 or 90 days in your time zone: project totals, cumulative flow, median and P85 cycle time, and cards stuck in Doing or Review.
-- **Built for sharing.** The server binds to loopback by default. Named accounts live in `<dir>/.ukb/accounts.json` with scrypt-hashed passwords and per-account parameters, browsers sign in with HTTP Basic, and automation uses revocable machine tokens. A Docker Compose stack puts the board behind Caddy with Postgres and backups.
-- **Agent-native, not agent-only.** A stdio MCP server, a Pi extension, a DeepSeek Harness bundle and a Codex Desktop plugin preview all teach the agent the same rules: read the card, claim it, then work.
+---
+
+## Why KanbanPlus?
+
+| Dimension | `TODO.md` / Chat Lists | Classic Jira / Linear | Single-Agent Board Wrappers | **KanbanPlus (`/kb` + `/kb-loop`)** |
+| :--- | :--- | :--- | :--- | :--- |
+| **Shared truth across tools** | Dies with session or drifts across branches | Human-first; heavy API/auth ceremony for local agents | Usually tied to one IDE or one harness | **One core engine** shared by CLI (`kb`), Web UI (SSE), MCP, DSH, Pi & Codex |
+| **Multi-agent collision guard** | None — two agents overwrite the same task | Manual assignment | Often FIFO or loose locks | **Hard `claim_conflict` guard** + dynamic write-scope overlap checks |
+| **Parallel throughput** | Serial | N/A | Wave barrier (slow card blocks the whole batch) | **Sliding concurrency window (`min–max`)**: freed slot immediately claims next ready card |
+| **Quality gate** | Agent self-certifies | Manual PR review only | Same model writes & reviews | **Independent read-only review model** (`PASS` / `CHANGES_REQUESTED` → fix worktree loop) |
+| **Local-first & team-ready** | Local only | Cloud SaaS only | Local only | **Zero-config SQLite locally**, one Docker Compose stack to Postgres + Caddy HTTPS |
+
+---
+
+## Highlights
+
+- **Four doors, one board.** The `kb` CLI (aliases `kanbanplus`, `ukb`), `/kb` slash command & native tool in DeepSeek Harness, the **KanbanPlus** sidebar panel, and the HTTP/SSE API behind the Web UI all execute against one event-sourced engine (`packages/core`).
+- **Continuous multi-model delivery (`/kb-loop`).** Strictly locked to a single `project` (never runs global board sweeps). Prompts at startup to pick per-stage models (`orchestrator`, `dev`, `fix`, `review`) and overall subagent concurrency (`min–max`, with reserved review slots), refills slots immediately on every completion, and enforces an independent read-only review gate before `kb done`. See the [full `/kb-loop` guide](docs/kb-loop.md).
+- **Event-sourced from day one.** Every mutation is an appended event; board state, audit log, and Insights metrics are projections. Card IDs and event IDs have independent sequences. Supports SQLite (default), JSONL, in-memory, and Postgres.
+- **Real handoff semantics.** Five states (`someday`, `todo`, `doing`, `review`, `done`), `high`/`normal`/`low` priorities, arbitrary-depth umbrella hierarchies whose two ends move together, independent upstream/downstream blockers, and document notes rendered inline in the Web UI.
+- **Human-grade Web UI & Insights.** Live SSE updates, drag-and-drop transitions, full card history, bilingual manual (`#/docs`), and 7/30/90-day throughput, cumulative flow, median/P85 cycle time, and stuck-card diagnostics.
+- **Team-ready security.** Binds to loopback by default; supports scrypt-hashed accounts, HTTP Basic for browsers, revocable machine tokens for automation, and a ready-to-run Docker Compose + Caddy + Postgres + backup stack.
+
+---
 
 ## Screenshots
 
+![The board: five states, one umbrella card and its children](docs/web-ui.png)
+
+*Board view: five states, nested umbrella progress (`▸done/total`), filters and live SSE sync.*
+
+<details>
+<summary>More screenshots: Insights, Card Detail &amp; DeepSeek Harness Sidebar</summary>
+
 ![Insights: throughput, cumulative flow and work stuck in Doing or Review](docs/web-ui-insights.png)
 
-*Insights answers "how is the week going?" — throughput, flow, cycle time and stuck cards.*
+*Insights answers "how is the week going?" — throughput, cumulative flow, cycle time and stuck cards.*
 
 ![Card dialog with body, relations, children and history](docs/web-ui-card-dialog.png)
 
-*The card view holds the body, relations, child cards, notes and the full event history.*
+*Card view: Markdown body, upstream/downstream relations, child cards, document notes and full event log.*
 
-![The Kanban sidebar in DeepSeek Harness, with state columns](docs/dsh-kanban.png)
+![The KanbanPlus sidebar in DeepSeek Harness, with state columns](docs/dsh-kanban.png)
 
-*The DeepSeek Harness sidebar scopes the board to the current project and pages long columns.*
+*DeepSeek Harness sidebar: auto-scopes to the active workspace project, expands card details inline, and pages long columns.*
 
-## Install
+</details>
 
-You need Node.js 20+ and pnpm 10. The board is built from a checkout; `npm link` puts `kb` (and aliases `kanbanplus` and `ukb`) on your `PATH`.
+---
+
+## Quick Start (60 Seconds)
+
+### 1. Build & link the CLI
+
+Requires Node.js 20+ and pnpm 10. *(Public npm release for `kanbanplus` is coming next; until then, `npm link` installs `kb`, `kanbanplus`, and `ukb` onto your `PATH`.)*
 
 ```bash
-git clone https://github.com/wayblink/using-kanban.git
-cd using-kanban
+git clone https://github.com/wayblink/kanbanplus.git
+cd kanbanplus
 pnpm install --frozen-lockfile
 pnpm build
 (cd packages/cli && npm link)
+kb doctor
 ```
 
-Check the result with `kb doctor`, which prints the store path, the config file, and who you are acting as.
-
-### DeepSeek Harness
-
-Write the workflow snippet into the project first, then add the bundle:
+### 2. Create your first cards & open the Web UI
 
 ```bash
-kb init --for dsh
-```
-
-In DSH, open **Plugins → Add plugin** and pick `packages/dsh` in this checkout. DSH links the directory into its profile, so a `git pull` takes effect after a reload. The bundle is `@wayblink/using-kanban-dsh` and requires DSH `>= 0.2.2-rc.1`. It registers `/kb` (with legacy `/ukb` alias), the native board tool, and the **KanbanPlus** sidebar panel. To enable `/kb-loop` globally in DSH, link `packages/pi/skills/kb-loop` into `~/.agents/skills/kb-loop`.
-
-## Usage
-
-### Start a board
-
-```bash
-kb add "Fix login validation" --project web --subproject auth --assignee codex
+kb add "Fix login validation" --project web --subproject auth --assignee codex \
+  --body "Target: src/auth/login.ts. AC: reject empty email with 400 and unit test."
 kb board --project web
 kb web
 ```
 
-The first write creates the local board. By default its store is `~/.ukb/`; pass `--dir <dir>` or set `UKB_DIR` to keep the board elsewhere, and the store then lives in `<dir>/.ukb/`. `kb web` starts the API and Web UI and prints the URL to open.
+The first write initializes `~/.ukb/` automatically (override with `--dir <path>` or `UKB_DIR`).
 
-Use the repository name as `project` and a workstream such as `auth` as `subproject`, so one repo can hold several streams without becoming several projects. A subproject requires a project.
-
-### Autonomous multi-model loop (`/kb-loop`)
-
-Once cards and dependencies are on a project's board, run `/kb-loop <project>` (or `/kb-loop #<umbrella>`) inside DeepSeek Harness:
-
-- **Strict single-project boundary**: never scans or mutates cards outside the locked `<project>`.
-- **Interactive startup picker**: lets you confirm per-stage models (`orchestrator`, `dev`, `fix`, `review`) and your subagent concurrency window (e.g. `2–6`, with reserved review slots) before dispatch (`--yes` skips the prompt).
-- **Slot-driven continuous concurrency**: whenever any subagent finishes, the freed slot immediately claims the next ready, non-conflicting card in an isolated git worktree (`review → fix → dev` priority) instead of waiting for a whole batch to finish.
-- **Persistent machine defaults**: configure default models and concurrency under `loop` in `~/.config/ukb/config.json`, with optional per-project overrides in `loop.projects.<project>` or `.kb-loop.json`.
-
-See [packages/pi/skills/kb-loop/SKILL.md](packages/pi/skills/kb-loop/SKILL.md) for the full protocol.
-
-### Workflow
-
-| State     | What happens                                                       |
-| --------- | ------------------------------------------------------------------ |
-| `todo`    | New work starts here. `kb reopen <id>` sends a card back for rework. |
-| `doing`   | The assignee starts work with `kb claim <id>`.                     |
-| `review`  | The assignee hands off with `kb review <id>`.                      |
-| `done`    | The reviewer accepts with `kb done <id>`.                          |
-| `someday` | `kb move <id> someday` parks it and clears assignee and reviewer.  |
-
-`kb mine` (or plain `kb`) lists your open assignments. `kb show <id>` includes the body, relations, notes and history.
-
-### Everyday commands
-
-| I want to…                    | Run                                                        |
-| ----------------------------- | ---------------------------------------------------------- |
-| See my open cards             | `kb mine`                                                  |
-| See a project's board         | `kb board --project web`                                   |
-| Create a card                 | `kb add "Title" --project web --assignee codex`            |
-| Read a card                   | `kb show 12`                                               |
-| Start work                    | `kb claim 12`                                              |
-| Hand off for review           | `kb review 12`                                             |
-| Accept the work               | `kb done 12`                                               |
-| Park work for later           | `kb move 12 someday`                                       |
-| Make #12 wait on #11          | `kb block 12 --by 11`                                      |
-| Make #12 part of umbrella #10 | `kb parent 12 --of 10`                                     |
-| Attach a design doc           | `kb note 12 "Design doc" --url docs/design.md`             |
-
-`kb help` has the full verb list (`ukb` and `kanbanplus` are aliases for `kb`). Dependencies are configured independently of umbrellas, and a card can be both a child and blocked by a third card.
-
-### Web UI
-
-| Page         | What you can do                                                                                                                                                                                                            |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Board**    | Search and filter by project, subproject, assignee or reviewer. Drag to Doing to claim, Review to hand off, Done to finish, Todo to reopen, or Someday to park. The board loads card summaries and updates live over SSE. |
-| **Card**     | Edit fields, relations, children and notes, and read the event history. `#/card/<id>` opens a card directly; **Copy link** shares the address with anyone who can reach the same board.                                    |
-| **Insights** | Compare created and completed cards over 7, 30 or 90 days in your time zone, with project totals, cumulative flow, median and P85 cycle time, and stuck work.                                                             |
-| **Events**   | Browse the audit log by actor, action and source. The project filter applies across the whole paginated log.                                                                                                               |
-| **Docs**     | Read the product manual in English or Chinese at `#/docs`.                                                                                                                                                                 |
-
-### Agent integrations
-
-Run the installer from the project you want the agent to work on, after building and linking the checkout. Restart the harness after configuration. For MCP installers, `--local` points at this build and `--dry-run` previews the files that would change.
-
-| Harness          | Setup                                                                     | What it adds                                                                                                      |
-| ---------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Codex            | `ukb init --for codex --local`                                            | A stdio `using-kanban` MCP entry in `~/.codex/config.toml` and workflow guidance in `AGENTS.md`.                  |
-| Pi               | `ukb init --for pi`                                                       | The local `packages/pi` extension and skill in `~/.pi/agent/settings.json`, plus project guidance in `AGENTS.md`. |
-| DeepSeek Harness | `ukb init --for dsh`, then add `packages/dsh` in **Plugins → Add plugin** | Project guidance in `AGENTS.md`, and the native tool and UI from the installed bundle.                            |
-| Claude Code      | `ukb init --for claude-code --local`                                      | `.mcp.json` and `CLAUDE.md`.                                                                                      |
-| opencode         | `ukb init --for opencode --local`                                         | `opencode.json` and `AGENTS.md`.                                                                                  |
-
-**Codex.** The MCP setup exposes `kanban_*` tools under the agent identity `codex`. Check the entry with `codex mcp list`, then ask Codex to list its open kanban cards. See the [Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
-
-<details>
-<summary>Codex Desktop plugin preview</summary>
-
-**Codex Desktop plugin preview.** If **Using Kanban** is already installed from the local `using-kanban` marketplace, open **Kanban** from the right sidebar’s **More tools** menu, or ask Codex to show the board for the current project. The MCP App groups cards by state, nests same-state child cards, filters by project, assignee, and text, and opens card details and history. The panel refreshes every 20 seconds while visible and supports manual refresh, collapsible states, compact rows, owner and review filters. **Full board** opens the local or configured remote Web UI. [Codex sidebar setup](packages/codex/README.md)
-
-This checkout includes `packages/codex` and the local plugin marketplace at `.agents/plugins/marketplace.json`. Use the same Node version to build and run the plugin, as SQLite uses a native addon. The desktop app must be able to find `node` on its `PATH`. After `pnpm install --frozen-lockfile` and `pnpm build`, run these commands from the repository root.
+### 3. Connect DeepSeek Harness & enable `/kb-loop`
 
 ```bash
-pnpm --filter @wayblink/using-kanban-mcp deploy --legacy --prod packages/codex/dist/server
-codex plugin marketplace add "$PWD"
-codex plugin add using-kanban@using-kanban
+kb init --for dsh
+mkdir -p ~/.agents/skills
+ln -sfn "$PWD/packages/pi/skills/kb-loop" ~/.agents/skills/kb-loop
 ```
 
-</details>
+In DeepSeek Harness, open **Plugins → Add plugin** and select `packages/dsh` from this checkout (requires DSH `>= 0.2.2-rc.1`). You immediately get:
+- `/kb` slash command (legacy `/ukb` alias preserved) and native board tool;
+- **KanbanPlus** right-sidebar panel & live composer chip;
+- **`/kb-loop <project>`** interactive multi-model delivery loop.
 
-**Pi.** The native `ukb` tool and skill teach the agent the workflow; the default agent identity is `pi`. `/ukb` lists your cards, and `/ukb gui show` opens a terminal panel scoped to the current Git project. `/ukb gui split` adds a second pane, `/ukb gui help` lists display options, and `/ukb web` opens the Web UI — the configured remote board when there is one, otherwise a local server in the background that `/ukb web stop` shuts down.
+---
 
-**DeepSeek Harness.** The bundle supplies a native `ukb` tool, the `/ukb` command and system-prompt guidance, and runs the CLI as `dsh`. Its web client adds a **Kanban** sidebar, a composer chip with state counts, and a card/board view for tool calls. Both the sidebar and the chip start on the project matched from the session workspace path and fall back to the whole board. **Full board** starts `ukb web` and opens it in a new tab, or opens the configured remote server instead. If the bundle cannot find the CLI, set its `ukb_path` option or `UKB_BIN`; `UKB_NODE` overrides the Node binary. The [integration notes](docs/dsh-integration.md) explain why the bundle runs a real Node instead of Electron's embedded one.
+## Autonomous Multi-Model Loop (`/kb-loop`)
 
-**Other MCP clients.** `ukb-mcp` is a stdio server. From a built checkout, set the command to `node` with arguments `/path/to/using-kanban/packages/mcp/dist/bin.js --agent <name>`. It exposes tools for your assignments and review queue, reading cards, transitions, dependencies, umbrellas and notes, plus the `kanban://board` resource.
+Run `/kb-loop <project>` (or `/kb-loop #<umbrella_id>`) inside DeepSeek Harness to drive a project's cards to `done`:
 
-## Configuration
+1. **Locks one `<project>`** — refuses global board sweeps or cross-project edits.
+2. **Interactive startup picker** — pre-selects your defaults from `~/.config/ukb/config.json` (or `.kb-loop.json`) and lets you pick `orchestrator`, `dev`, `fix`, `review` models and subagent concurrency (e.g. `2–6`, with reserved review slots) in one prompt (`--yes` skips).
+3. **Sliding-window dispatch** — as soon as any subagent completes, its freed slot immediately picks up the next conflict-free card in `P1 Review → P2 Fix → P3 Ready Dev` order.
+4. **Hard independent review gate** — every card is developed in an isolated `git worktree`, rebased & smoke-checked by the orchestrator, and verified read-only by an independent model until `PASS`.
 
-### Storage and identity
+Example machine defaults in `~/.config/ukb/config.json`:
 
-- The store is SQLite by default. Choose JSONL, in-memory or Postgres with `--storage` or `UKB_STORAGE`. Postgres reads its URL from `--pg-url`, `UKB_PG_URL` or `DATABASE_URL`. The board and its history are projections of the append-only event log; card IDs and event IDs have separate sequences.
-- The CLI and browser default to the board owner. Set `owner` in `~/.config/ukb/config.json` (or `$XDG_CONFIG_HOME/ukb/config.json`), or override it with `UKB_OWNER`.
-- The CLI accepts `--agent <name> --agent-type agent` for agent actions; `UKB_AGENT` and `UKB_AGENT_TYPE` do the same. Pi also reads `guidance` and `overlay` from that config file.
-
-### Environment variables
-
-| Variable           | Used by        | Meaning                                                                 |
-| ------------------ | -------------- | ----------------------------------------------------------------------- |
-| `UKB_DIR`          | CLI, Web UI    | Board directory; the store is `<dir>/.ukb/`. Defaults to the home directory. |
-| `UKB_STORAGE`      | CLI, server    | `sqlite` (default), `jsonl`, `memory` or `postgres`.                    |
-| `UKB_PG_URL`       | CLI, server    | Postgres connection URL (fallback: `DATABASE_URL`).                     |
-| `UKB_OWNER`        | CLI, Web UI    | The board owner's name.                                                 |
-| `UKB_AGENT`        | CLI            | Actor name for agent actions (with `UKB_AGENT_TYPE=agent`).             |
-| `UKB_SERVER`       | CLI, MCP, Pi, DSH | URL of a shared board.                                               |
-| `UKB_TOKEN`        | CLI, MCP, Pi, DSH | Machine token for that board.                                        |
-| `UKB_AUTH`         | CLI, server    | `off` turns off login and the per-card creator/assignee guard.          |
-| `UKB_OPEN_ACCESS`  | server         | `1` allows a non-loopback bind with no accounts: open reads, token-guarded writes. |
-| `UKB_ALLOW_IMPORT` | server         | `1` accepts `ukb migrate` uploads into an empty board.                  |
-| `UKB_BIN`, `UKB_NODE` | DSH bundle  | Explicit CLI path, and the Node binary used to run it.                  |
-
-### Access control
-
-Card edits are available to the creator, assignee and board owner; the creator and board owner may delete. One switch, `auth`, controls both login and that guard: `auth: false` in the config (or `--auth off` / `UKB_AUTH=off`) is for a personal board and lifts the creator/assignee check. Leave it on for a shared board. On a server, `auth: off` also accepts anonymous writes, so only use it on a trusted host.
-
-These rules are a collaboration convention, not cryptographic isolation. Expose a board to other people only with accounts and HTTPS.
-
-### Shared server, accounts and HTTPS
-
-The server binds to loopback by default. Without accounts, loopback reads are open and writes require the server token. Binding beyond loopback requires an account, unless `auth` is explicitly off — that opens reads and writes to anyone who can reach the port, and is only for a personal or trusted board.
-
-With accounts configured, browsers sign in with HTTP Basic and automation uses machine tokens. Create users and issue tokens on the host that runs the store; `/healthz` stays available for probes.
-
-```bash
-ukb user add alice
-ukb user token add alice --label laptop
+```json
+{
+  "owner": "your-name",
+  "loop": {
+    "models": {
+      "orchestrator": "<gemini-provider>/<gemini-model>",
+      "dev": "<deepseek-provider>/<deepseek-model>",
+      "fix": "<deepseek-provider>/<deepseek-model>",
+      "review": "<gpt-provider>/<gpt-model>"
+    },
+    "concurrency": { "min": 2, "max": 6, "reserveReview": 1 }
+  }
+}
 ```
 
-Serve shared boards over HTTPS. The repository's Docker Compose stack runs the Web UI and API behind Caddy, with Postgres and a backup script. Configure `.env` and create the first account before starting the board. The first account is an admin, and machine tokens are shown once. See the [deployment runbook](docs/deployment.md) and [accounts and authentication](docs/shared-board-accounts.md).
+Read the full walkthrough and troubleshooting guide in **[docs/kb-loop.md](docs/kb-loop.md)** and the skill spec in **[packages/pi/skills/kb-loop/SKILL.md](packages/pi/skills/kb-loop/SKILL.md)**.
 
-### Connect a client
+---
 
-Set the board URL with `--server`, `UKB_SERVER` or `"server"` in the shared config, and supply a machine token with `--token`, `UKB_TOKEN` or `ukb login`. Login stores a per-server token in `credentials.json` beside the config file.
+## Everyday CLI Commands
 
-```bash
-ukb login --server https://board.example.com --token 'ukb_…'
-ukb --server https://board.example.com board --project web
-```
+| Goal | Command |
+| :--- | :--- |
+| Check my open assignments | `kb mine` (or just `kb`) |
+| View one project's board | `kb board --project web` |
+| Create a card | `kb add "Title" --project web --assignee codex --body "Target & AC"` |
+| Inspect details & history | `kb show 12` |
+| Claim before starting | `kb claim 12` (`todo → doing`) |
+| Hand off for review | `kb review 12` (`→ review`) |
+| Accept and finish | `kb done 12` (`→ done`) |
+| Park for later | `kb move 12 someday` |
+| Add a blocker dependency | `kb block 12 --by 11` |
+| Attach under an umbrella | `kb parent 12 --of 10` |
+| Link a local design doc | `kb note 12 "Design doc" --url docs/design.md` |
+| Open the local Web UI | `kb web` |
 
-The MCP server, Pi and DeepSeek Harness use the same settings. Run `ukb init` before setting a remote default, then give the harness process access to the same config and credentials. `ukb web`, `ukb init`, `ukb doctor`, `ukb user` and `ukb migrate` require local mode.
+Run `kb help` for the complete verb list (`kanbanplus` and `ukb` are full aliases).
 
-### Migrate an existing board
+---
 
-`ukb migrate --to postgres` copies a local SQLite event log into Postgres. To upload to a running board, enable `UKB_ALLOW_IMPORT=1` on the target and run `ukb migrate --to https://board.example.com --token 'ukb_…'` from the source with an admin machine token. Both paths preserve card and event IDs and require an empty destination by default. The [migration steps](docs/deployment.md#9-migrating-an-existing-sqlite-board) cover the details.
+## Agent & Harness Integrations
 
-### Troubleshooting
+Run the installer from the repository you want your agent to work on (`--dry-run` previews changes; `--local` points MCP configs at your local build):
 
-- **`board_not_found`.** Check `UKB_DIR` and the active board URL. If the local board has not been initialized, create a first card with `ukb add`.
-- **`unauthorized`.** Sign in through the browser on a shared board, or check the CLI's machine token and server URL. For a local `ukb web` session, use the URL it printed.
-- **`forbidden`.** Check the active actor and the card's creator or assignee. The board owner can edit and delete any card. On a personal board, `auth: false` (or `--auth off`) lifts the per-card guard.
-- **`revision_conflict`.** Reload the card before applying changes again.
+| Harness | Setup | What it registers |
+| :--- | :--- | :--- |
+| **DeepSeek Harness** | `kb init --for dsh` + **Plugins → Add plugin** (`packages/dsh`) | Native board tool, `/kb` (`/ukb`), **KanbanPlus** sidebar, composer chip, `AGENTS.md` |
+| **Codex** | `kb init --for codex --local` | Stdio MCP entry in `~/.codex/config.toml` + `AGENTS.md` ([Codex sidebar preview](packages/codex/README.md)) |
+| **Claude Code** | `kb init --for claude-code --local` | `.mcp.json` + `CLAUDE.md` |
+| **Pi** | `kb init --for pi` | Local `packages/pi` extension (`/kb`, `/kb gui`, `/kb web`) + skills + `AGENTS.md` |
+| **opencode** | `kb init --for opencode --local` | `opencode.json` + `AGENTS.md` |
+| **Other MCP clients** | `node /path/to/kanbanplus/packages/mcp/dist/bin.js --agent <name>` | `kanban_*` tools + `kanban://board` resource |
+
+---
+
+## Configuration, Shared Hosting & Docs
+
+- **Shared config file**: `~/.config/ukb/config.json` (or `$XDG_CONFIG_HOME/ukb/config.json`) holds `owner`, `agent`, `server`, `auth`, `guidance`, `overlay`, and `loop` defaults.
+- **Storage backends**: SQLite (default at `~/.ukb/board.db`), JSONL, in-memory, or Postgres (`--storage postgres --pg-url ...`).
+- **Shared HTTPS server**: Includes accounts (`kb user add`), revocable machine tokens (`kb user token add`), client login (`kb login`), board migration (`kb migrate --to postgres|<url>`), and a Docker Compose stack with Caddy + Postgres (`ghcr.io/wayblink/kanbanplus:latest`).
+
+### Documentation Index
+
+| Guide | Topics |
+| :--- | :--- |
+| [docs/kb-loop.md](docs/kb-loop.md) | Multi-model `/kb-loop` setup, sliding concurrency, startup picker, safety guardrails |
+| [docs/dsh-integration.md](docs/dsh-integration.md) | DeepSeek Harness bundle architecture, Node resolution, sidebar & composer chip |
+| [docs/deployment.md](docs/deployment.md) | Self-hosting with Docker Compose, Caddy HTTPS, Postgres, backups & migration |
+| [docs/shared-board-accounts.md](docs/shared-board-accounts.md) | Accounts, scrypt hashing, HTTP Basic, machine tokens & access control |
+| [docs/parent-child.md](docs/parent-child.md) | Nested umbrella hierarchies & two-ends transition rules |
+| [docs/insights.md](docs/insights.md) | Throughput, cumulative flow, cycle time & stuck-card metrics |
+
+---
 
 ## Development
 
@@ -233,11 +196,10 @@ pnpm build
 pnpm typecheck
 pnpm lint
 pnpm test
+node --test packages/dsh/test/*.test.js
 pnpm --filter @wayblink/using-kanban-web browser-check
 pnpm --filter @wayblink/using-kanban-web drag-check
 ```
-
-The workspace holds the board engine and storage (`packages/core`), shared configuration (`packages/config`), the CLI, the MCP and HTTP servers, the Web UI, and the Pi and DeepSeek Harness adapters. The Web UI build emits a single `index.html` with bundled assets.
 
 ## License
 

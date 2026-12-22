@@ -1176,7 +1176,7 @@ const DOCS_EN = [
       },
       {
         t: "code",
-        text: "git clone https://github.com/wayblink/using-kanban.git\ncd using-kanban\npnpm install --frozen-lockfile\npnpm build\n(cd packages/cli && npm link)",
+        text: "git clone https://github.com/wayblink/kanbanplus.git\ncd kanbanplus\npnpm install --frozen-lockfile\npnpm build\n(cd packages/cli && npm link)",
       },
       {
         t: "code",
@@ -1543,7 +1543,7 @@ const DOCS_ZH = [
       },
       {
         t: "code",
-        text: "git clone https://github.com/wayblink/using-kanban.git\ncd using-kanban\npnpm install --frozen-lockfile\npnpm build\n(cd packages/cli && npm link)",
+        text: "git clone https://github.com/wayblink/kanbanplus.git\ncd kanbanplus\npnpm install --frozen-lockfile\npnpm build\n(cd packages/cli && npm link)",
       },
       {
         t: "code",

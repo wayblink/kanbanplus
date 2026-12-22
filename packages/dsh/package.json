@@ -15,10 +15,10 @@
     "ukb"
   ],
   "author": "wayblink",
-  "homepage": "https://github.com/wayblink/using-kanban#readme",
+  "homepage": "https://github.com/wayblink/kanbanplus#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/wayblink/using-kanban.git"
+    "url": "git+https://github.com/wayblink/kanbanplus.git"
   },
   "exports": {
     ".": "./index.js",

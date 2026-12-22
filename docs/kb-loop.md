@@ -1,0 +1,139 @@
+# `/kb-loop` — Continuous Multi-Model Delivery Loop
+
+`/kb-loop` turns a **single project's** KanbanPlus board into a self-driving, slot-based engineering pipeline inside DeepSeek Harness (or any agent runtime with subagent model routing).
+
+Instead of asking one agent session to remember a 20-step plan — or waiting for an entire batch of cards to finish before starting the next wave — `/kb-loop` coordinates **per-stage models** over isolated `git worktree` checkouts, refills freed slots immediately, and enforces an **independent read-only review gate** before any card is marked `done`.
+
+![KanbanPlus architecture and /kb-loop pipeline](kb-loop-architecture.png)
+
+---
+
+## Why a board-backed loop instead of a single chat?
+
+1. **Dependencies survive crashes and context resets.** The source of truth is KanbanPlus (`kb board --project <p>`), not an agent's ephemeral memory.
+2. **No straggler bottleneck.** Traditional wave/batch loops sit idle while one slow card finishes. `/kb-loop` uses a **sliding concurrency window** (`min–max`, e.g. `2–6`): the moment any subagent returns, its freed slot claims the next ready, non-conflicting card.
+3. **Separation of powers across models.** A model reviewing its own code often misses its own blind spots. `/kb-loop` lets you assign different models to `orchestrator`, `dev`, `fix`, and `review` — for example: **Gemini** as lead orchestrator, **DeepSeek** for parallel dev & post-review fixes, and **GPT** as an independent read-only reviewer.
+4. **Strict single-project blast radius.** `/kb-loop` locks onto exactly one `<project>` (or `<project>/<subproject>` / `#<umbrella>`) and refuses to scan or touch cards from other projects.
+
+---
+
+## Quick Start
+
+### 1. Link the skill (once per machine)
+
+```bash
+mkdir -p ~/.agents/skills
+ln -sfn /path/to/kanbanplus/packages/pi/skills/kb-loop ~/.agents/skills/kb-loop
+```
+
+### 2. Configure machine defaults (optional, recommended)
+
+Add a `loop` block to `~/.config/ukb/config.json` (KanbanPlus ignores unknown keys in older front doors, so existing CLI/Web/DSH configs remain compatible):
+
+```json
+{
+  "owner": "your-name",
+  "loop": {
+    "models": {
+      "orchestrator": "<gemini-provider>/<gemini-model>",
+      "dev": "<deepseek-provider>/<deepseek-model>",
+      "fix": "<deepseek-provider>/<deepseek-model>",
+      "review": "<gpt-provider>/<gpt-model>"
+    },
+    "concurrency": {
+      "min": 2,
+      "max": 6,
+      "reserveReview": 1
+    },
+    "projects": {
+      "my-repo": {
+        "models": {
+          "review": "<gpt-provider>/<gpt-model>:xhigh"
+        },
+        "concurrency": {
+          "min": 2,
+          "max": 4,
+          "reserveReview": 1
+        }
+      }
+    }
+  }
+}
+```
+
+You can also place project-specific overrides in `.kb-loop.json` at the repository root.
+
+**Resolution priority (highest wins, merged per field):**
+
+1. CLI flags (`--orchestrator-model`, `--dev-model`, `--fix-model`, `--review-model`, `--concurrency`, `--reserve-review`)
+2. Repository `.kb-loop.json` (or legacy `.ukb-loop.json`)
+3. Machine config `loop.projects.<project>`
+4. Machine config `loop.models` & `loop.concurrency`
+5. Built-in fallbacks (`concurrency: 1–6, reserveReview: 1`; independent model for `review`)
+
+### 3. Prepare cards with target files & acceptance criteria
+
+Every card you want `/kb-loop` to pick up should carry:
+- `--project <slug>` matching the repository;
+- `--body` listing **target files** (used for dynamic write-scope conflict avoidance) and **acceptance criteria** (verified by the independent reviewer);
+- `kb block <id> --by <upstream>` for ordering and `kb parent <id> --of <umbrella>` for grouping.
+
+```bash
+kb add "Add token refresh middleware" \
+  --project web-api \
+  --body "Target: src/auth/refresh.ts, tests/auth/refresh.test.ts. AC: rotates refresh token once, rejects reuse with 401."
+```
+
+### 4. Launch `/kb-loop`
+
+```text
+/kb-loop web-api
+```
+
+At startup, `/kb-loop` automatically:
+1. Locks the single target project (`web-api`);
+2. Discovers authorized models on your machine;
+3. Opens a **single 5-question interactive picker** pre-filled with your defaults (`(Recommended)`) so you can confirm or adjust `orchestrator`, `dev`, `fix`, `review`, and overall subagent concurrency (pass `--yes` / `-y` to skip the prompt);
+4. Validates all selected routes and begins filling slots immediately.
+
+---
+
+## Runtime Commands
+
+| Command | Effect |
+| :--- | :--- |
+| `/kb-loop <project>` | Lock `<project>`, confirm models & concurrency, start continuous loop |
+| `/kb-loop <project>/<subproject>` | Narrow to one workstream inside `<project>` |
+| `/kb-loop #<umbrella_id>` | Drive one umbrella and its nested children (locked to the umbrella's project) |
+| `/kb-loop <project> --yes` | Skip startup picker and run with resolved config/flags |
+| `/kb-loop <project> --concurrency 2-6` | Override subagent slot range (`min-max`, hard cap `8`) |
+| `/kb-loop <project> --review-model <provider>/<model>:high` | Override review model and optional reasoning effort |
+| `/kb-loop status` | Read-only snapshot: locked project, active models, slot usage (`running / max`), queued & remaining cards |
+| `/kb-loop stop` | Graceful pause: stops claiming new cards, waits for in-flight subagents to finish cleanly |
+
+---
+
+## How Sliding-Window Scheduling Works
+
+Whenever any subagent completes, the orchestrator runs two immediate steps:
+
+1. **Harvest**:
+   - `dev` / `fix` finished → `git rebase main`, run regression tests + lint + typecheck, `git merge --ff-only`, remove temporary worktree, run live smoke check if a service changed, move card to `review`.
+   - `review` returned **`PASS`** → `kb done <id>`, check umbrella completion, log milestone, immediately unlock downstream `blocked-by` cards.
+   - `review` returned **`CHANGES_REQUESTED`** → enqueue Must-Fix list into `fix` queue.
+2. **Refill freed slots immediately** (`free = max - running`), in strict priority order:
+   - **P1 · `review` queue**: verify merged work first to shorten cycle time and unblock dependencies;
+   - **P2 · `fix` queue**: open `card/<id>-fix*` worktree for conflict-free fix cards;
+   - **P3 · `dev` ready queue**: respecting `reserveReview`, claim the next ready `todo` leaf card whose target files do not overlap with any currently in-flight `dev`/`fix` card.
+
+---
+
+## Guardrails & When `/kb-loop` Pauses for a Human
+
+`/kb-loop` never guesses past real boundaries. It pauses and asks you when:
+- No single `<project>` can be unambiguously identified;
+- Any configured model is unauthorized, or the current session model does not match `orchestrator` (unless `--orchestrator-model current` is chosen);
+- A card requires creating an external repository, paid/production approval, or lacks target files / acceptance criteria;
+- The same card fails to converge after **3 consecutive review/fix rounds** (other independent cards keep moving; once only blocked cards remain, it stops and surfaces the exact disagreement).
+
+Full agent-executable protocol: [packages/pi/skills/kb-loop/SKILL.md](../packages/pi/skills/kb-loop/SKILL.md).

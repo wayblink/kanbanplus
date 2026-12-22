@@ -10,13 +10,13 @@
     "kanban"
   ],
   "author": "wayblink",
-  "homepage": "https://github.com/wayblink/using-kanban#readme",
+  "homepage": "https://github.com/wayblink/kanbanplus#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/wayblink/using-kanban.git"
+    "url": "git+https://github.com/wayblink/kanbanplus.git"
   },
   "bugs": {
-    "url": "https://github.com/wayblink/using-kanban/issues"
+    "url": "https://github.com/wayblink/kanbanplus/issues"
   },
   "pi": {
     "extensions": [

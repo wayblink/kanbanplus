@@ -45,7 +45,7 @@ Constraints worth knowing before you start:
 ## 2. Get the code
 
 ```bash
-git clone https://github.com/wayblink/using-kanban.git
+git clone https://github.com/wayblink/kanbanplus.git
 cd using-kanban
 git checkout main
 ```
@@ -92,13 +92,13 @@ compiler.
 ### Pulling the published image
 
 A `v*` tag (or a manual **Release** workflow run) publishes
-`ghcr.io/wayblink/using-kanban:<tag>` and `:latest`. If the package is private,
+`ghcr.io/wayblink/kanbanplus:<tag>` and `:latest`. If the package is private,
 sign in once with a GHCR token that can read packages:
 
 ```bash
 echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
-UKB_IMAGE=ghcr.io/wayblink/using-kanban:latest docker compose pull ukb
-UKB_IMAGE=ghcr.io/wayblink/using-kanban:latest docker compose up -d
+UKB_IMAGE=ghcr.io/wayblink/kanbanplus:latest docker compose pull ukb
+UKB_IMAGE=ghcr.io/wayblink/kanbanplus:latest docker compose up -d
 ```
 
 `docker compose build` still works and tags the local build with the same

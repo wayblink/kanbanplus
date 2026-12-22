@@ -26,7 +26,7 @@ services:
   ukb:
     # CD publishes this image on v* tags; `docker compose build` tags the local
     # build with the same name, and `docker compose pull ukb` uses the release.
-    image: ${UKB_IMAGE:-ghcr.io/wayblink/using-kanban:latest}
+    image: ${UKB_IMAGE:-ghcr.io/wayblink/kanbanplus:latest}
     build:
       context: .
       dockerfile: Dockerfile
