@@ -1,18 +1,19 @@
-# using-kanban
+# KanbanPlus
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
 [![CI](https://github.com/wayblink/using-kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wayblink/using-kanban/actions/workflows/ci.yml) [![Release](https://github.com/wayblink/using-kanban/actions/workflows/release.yml/badge.svg)](https://github.com/wayblink/using-kanban/actions/workflows/release.yml) [![dsh](https://img.shields.io/badge/dsh-%E2%89%A5%200.2.2--rc.1-4d6bfe)](packages/dsh/package.json) [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-> One kanban board for the humans steering the work and the agents doing it.
+> **KanbanPlus (`/kb`)** — One shared kanban board and multi-model delivery loop for the humans steering the work and the coding agents shipping it. *(Formerly `using-kanban` / `ukb`; `ukb` and `/ukb` remain full aliases.)*
 
-Using Kanban is a shared board where people create, assign and review work, and coding agents claim the same cards from their harness. A card exists once and is reachable from a terminal, a browser, an MCP client and DeepSeek Harness, so nobody keeps a second todo list. Run it on a laptop for one operator, or host it behind HTTPS and share it with a team.
+KanbanPlus is a shared, event-sourced kanban board where people create, prioritize and review work, and coding agents claim the same cards from their harness. Pair it with **`/kb-loop`** to turn a project's board into a continuous multi-model pipeline: one orchestrator model coordinates dependencies and git worktrees, parallel dev/fix subagents ship code and tests, and an independent read-only review model gates every `done` transition. Run it locally on a laptop, or host it behind HTTPS for a team.
 
 ![The board: five states, one umbrella card and its children](docs/web-ui.png)
 
 ## Features
 
-- **Four doors, one board.** The `ukb` CLI, the `/ukb` command and native tool in DeepSeek Harness, the Kanban sidebar panel, and the HTTP API behind the Web UI all read and write the same store. Card validation, transitions and attribution live in one engine (`packages/core`); every door is a thin layer over it, so no two surfaces can disagree about what a transition means.
+- **Four doors, one board.** The `kb` CLI (aliases `kanbanplus`, `ukb`), the `/kb` command and native tool in DeepSeek Harness, the KanbanPlus sidebar panel, and the HTTP API behind the Web UI all read and write the same store (`packages/core`), so no two surfaces can disagree about what a transition means.
+- **Continuous multi-model delivery (`/kb-loop`).** Scoped strictly to one `project`, `/kb-loop` prompts you at startup to pick per-stage models (`orchestrator`, `dev`, `fix`, `review`) and a subagent concurrency window (e.g. `2–6`). As soon as any slot frees up, the next non-conflicting ready card is claimed into an isolated git worktree — no wave barrier waiting on stragglers — and every card must pass an independent read-only review before `kb done`.
 - **The board is derived from an event log.** Every change is an appended event, and card states, history and insights are projections of that log. Card IDs and event IDs have separate sequences. Local storage is SQLite by default; JSONL, in-memory and Postgres are one flag away.
 - **Claim before work.** A card carries its target files and acceptance criteria in the body. Claiming moves it to `doing` and sets the assignee; a second claim on an owned card returns `claim_conflict` instead of silently reassigning.
 - **Five states with a real handoff.** `todo → doing → review → done`, plus `someday` for work that is parked rather than finished. Priorities (`high`, `normal`, `low`) order cards inside a column.
@@ -38,7 +39,7 @@ Using Kanban is a shared board where people create, assign and review work, and 
 
 ## Install
 
-You need Node.js 20+ and pnpm 10. The board is built from a checkout; there is no published npm package for the CLI yet, so `npm link` is what puts `ukb` on your `PATH`.
+You need Node.js 20+ and pnpm 10. The board is built from a checkout; `npm link` puts `kb` (and aliases `kanbanplus` and `ukb`) on your `PATH`.
 
 ```bash
 git clone https://github.com/wayblink/using-kanban.git
@@ -48,61 +49,72 @@ pnpm build
 (cd packages/cli && npm link)
 ```
 
-Check the result with `ukb doctor`, which prints the store path, the config file, and who you are acting as.
+Check the result with `kb doctor`, which prints the store path, the config file, and who you are acting as.
 
 ### DeepSeek Harness
 
 Write the workflow snippet into the project first, then add the bundle:
 
 ```bash
-ukb init --for dsh
+kb init --for dsh
 ```
 
-In DSH, open **Plugins → Add plugin** and pick `packages/dsh` in this checkout. DSH links the directory into its profile, so a `git pull` takes effect after a reload. The bundle is `@wayblink/using-kanban-dsh` and requires DSH `>= 0.2.2-rc.1`. There is no MCP entry to merge: the bundle registers the tool directly.
+In DSH, open **Plugins → Add plugin** and pick `packages/dsh` in this checkout. DSH links the directory into its profile, so a `git pull` takes effect after a reload. The bundle is `@wayblink/using-kanban-dsh` and requires DSH `>= 0.2.2-rc.1`. It registers `/kb` (with legacy `/ukb` alias), the native board tool, and the **KanbanPlus** sidebar panel. To enable `/kb-loop` globally in DSH, link `packages/pi/skills/kb-loop` into `~/.agents/skills/kb-loop`.
 
 ## Usage
 
 ### Start a board
 
 ```bash
-ukb add "Fix login validation" --project web --subproject auth --assignee codex
-ukb board --project web
-ukb web
+kb add "Fix login validation" --project web --subproject auth --assignee codex
+kb board --project web
+kb web
 ```
 
-The first write creates the local board. By default its store is `~/.ukb/`; pass `--dir <dir>` or set `UKB_DIR` to keep the board elsewhere, and the store then lives in `<dir>/.ukb/`. `ukb web` starts the API and Web UI and prints the URL to open.
+The first write creates the local board. By default its store is `~/.ukb/`; pass `--dir <dir>` or set `UKB_DIR` to keep the board elsewhere, and the store then lives in `<dir>/.ukb/`. `kb web` starts the API and Web UI and prints the URL to open.
 
 Use the repository name as `project` and a workstream such as `auth` as `subproject`, so one repo can hold several streams without becoming several projects. A subproject requires a project.
+
+### Autonomous multi-model loop (`/kb-loop`)
+
+Once cards and dependencies are on a project's board, run `/kb-loop <project>` (or `/kb-loop #<umbrella>`) inside DeepSeek Harness:
+
+- **Strict single-project boundary**: never scans or mutates cards outside the locked `<project>`.
+- **Interactive startup picker**: lets you confirm per-stage models (`orchestrator`, `dev`, `fix`, `review`) and your subagent concurrency window (e.g. `2–6`, with reserved review slots) before dispatch (`--yes` skips the prompt).
+- **Slot-driven continuous concurrency**: whenever any subagent finishes, the freed slot immediately claims the next ready, non-conflicting card in an isolated git worktree (`review → fix → dev` priority) instead of waiting for a whole batch to finish.
+- **Persistent machine defaults**: configure default models and concurrency under `loop` in `~/.config/ukb/config.json`, with optional per-project overrides in `loop.projects.<project>` or `.kb-loop.json`.
+
+See [packages/pi/skills/kb-loop/SKILL.md](packages/pi/skills/kb-loop/SKILL.md) for the full protocol.
 
 ### Workflow
 
 | State     | What happens                                                       |
 | --------- | ------------------------------------------------------------------ |
-| `todo`    | New work starts here. `ukb reopen <id>` sends a card back for rework. |
-| `doing`   | The assignee starts work with `ukb claim <id>`.                    |
-| `review`  | The assignee hands off with `ukb review <id>`.                     |
-| `done`    | The reviewer accepts with `ukb done <id>`.                         |
-| `someday` | `ukb move <id> someday` parks it and clears assignee and reviewer. |
+| `todo`    | New work starts here. `kb reopen <id>` sends a card back for rework. |
+| `doing`   | The assignee starts work with `kb claim <id>`.                     |
+| `review`  | The assignee hands off with `kb review <id>`.                      |
+| `done`    | The reviewer accepts with `kb done <id>`.                          |
+| `someday` | `kb move <id> someday` parks it and clears assignee and reviewer.  |
 
-`ukb mine` (or plain `ukb`) lists your open assignments. `ukb show <id>` includes the body, relations, notes and history.
+`kb mine` (or plain `kb`) lists your open assignments. `kb show <id>` includes the body, relations, notes and history.
 
 ### Everyday commands
 
-| I want to…                  | Run                                                        |
-| --------------------------- | ---------------------------------------------------------- |
-| See my open cards           | `ukb mine`                                                 |
-| See a project's board       | `ukb board --project web`                                  |
-| Create a card               | `ukb add "Title" --project web --assignee codex`           |
-| Read a card                 | `ukb show 12`                                              |
-| Start work                  | `ukb claim 12`                                             |
-| Hand off for review         | `ukb review 12`                                            |
-| Accept the work             | `ukb done 12`                                              |
-| Park work for later         | `ukb move 12 someday`                                      |
-| Make #12 wait on #11        | `ukb block 12 --by 11`                                     |
-| Make #12 part of umbrella #10 | `ukb parent 12 --of 10`                                  |
-| Attach a design doc         | `ukb note 12 "Design doc" --url docs/design.md`            |
+| I want to…                    | Run                                                        |
+| ----------------------------- | ---------------------------------------------------------- |
+| See my open cards             | `kb mine`                                                  |
+| See a project's board         | `kb board --project web`                                   |
+| Create a card                 | `kb add "Title" --project web --assignee codex`            |
+| Read a card                   | `kb show 12`                                               |
+| Start work                    | `kb claim 12`                                              |
+| Hand off for review           | `kb review 12`                                             |
+| Accept the work               | `kb done 12`                                               |
+| Park work for later           | `kb move 12 someday`                                       |
+| Make #12 wait on #11          | `kb block 12 --by 11`                                      |
+| Make #12 part of umbrella #10 | `kb parent 12 --of 10`                                     |
+| Attach a design doc           | `kb note 12 "Design doc" --url docs/design.md`             |
 
-`ukb help` has the full verb list. Dependencies are configured independently of umbrellas, and a card can be both a child and blocked by a third card.
+`kb help` has the full verb list (`ukb` and `kanbanplus` are aliases for `kb`). Dependencies are configured independently of umbrellas, and a card can be both a child and blocked by a third card.
 
 ### Web UI
 

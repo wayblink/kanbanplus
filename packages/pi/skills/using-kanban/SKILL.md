@@ -1,9 +1,9 @@
 ---
 name: using-kanban
-description: Use this as your todo list. A shared kanban board for tracking work across agents and humans via the ukb CLI. Load it whenever you are about to keep a todo list, task list, checklist, plan, or backlog; when work has several steps, spans sessions, or needs handing off; when the user asks what is left, what should I work on, who is working on what, or mentions the board, a card, kanban, ukb, my tasks, the review queue, tracking progress, or 看板/卡片/待办/任务/清单/认领/审查. Prefer it over an in-memory list for anything another agent or a human may need to see.
+description: "KanbanPlus (/kb) — Use this as your todo list. A shared kanban board for tracking work across agents and humans via the kb (alias ukb) CLI. Load it whenever you are about to keep a todo list, task list, checklist, plan, or backlog; when work has several steps, spans sessions, or needs handing off; when the user asks what is left, what should I work on, who is working on what, or mentions the board, a card, kanban, kanbanplus, kb, ukb, my tasks, the review queue, tracking progress, or 看板/卡片/待办/任务/清单/认领/审查. Prefer it over an in-memory list for anything another agent or a human may need to see."
 ---
 
-# using-kanban
+# KanbanPlus (`/kb`, formerly `using-kanban`)
 
 ## This is your todo list
 

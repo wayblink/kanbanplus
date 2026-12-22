@@ -1034,40 +1034,48 @@ export default function usingKanbanExtension(pi: ExtensionAPI): void {
     },
   });
 
+  const slashHandler = async (input: string, ctx: ExtensionCommandContext) => {
+    const tokens = splitTokens(input.trim());
+    if (isGuiNamespace(tokens[0])) {
+      await handleOverlayCommand(tokens.slice(1).join(" "), ctx);
+      return;
+    }
+    if (tokens[0]?.toLowerCase() === WEB_VERB) {
+      await handleWebCommand(tokens.slice(1), ctx);
+      return;
+    }
+    if (!ready()) {
+      ctx.ui.notify(notReady(), "error");
+      return;
+    }
+    const argv = tokens.length > 0 ? tokens : ["mine"];
+    try {
+      const { code, output } = await run([...IDENTITY, ...argv], ctx.signal);
+      ctx.ui.notify(output, code === 0 ? "info" : "error");
+      // A slash command is a human driving the board directly, which bypasses
+      // the tool — so `tool_execution_end` never fires for it. Without
+      // this the panel kept showing the pre-`done` board until the next agent
+      // turn, which reads exactly like a broken panel.
+      if (shouldRefreshAfterCommand(argv, code)) {
+        refreshOverlay();
+      }
+    } catch (error) {
+      ctx.ui.notify(
+        error instanceof Error ? error.message : String(error),
+        "error",
+      );
+    }
+  };
+
+  pi.registerCommand("kb", {
+    description:
+      "KanbanPlus board — no args: open cards; gui help: panel; web: Web UI",
+    handler: slashHandler,
+  });
+
   pi.registerCommand(TOOL_NAME, {
     description:
-      "using-kanban board — no args: open cards; gui help: panel; web: Web UI",
-    handler: async (input, ctx) => {
-      const tokens = splitTokens(input.trim());
-      if (isGuiNamespace(tokens[0])) {
-        await handleOverlayCommand(tokens.slice(1).join(" "), ctx);
-        return;
-      }
-      if (tokens[0]?.toLowerCase() === WEB_VERB) {
-        await handleWebCommand(tokens.slice(1), ctx);
-        return;
-      }
-      if (!ready()) {
-        ctx.ui.notify(notReady(), "error");
-        return;
-      }
-      const argv = tokens.length > 0 ? tokens : ["mine"];
-      try {
-        const { code, output } = await run([...IDENTITY, ...argv], ctx.signal);
-        ctx.ui.notify(output, code === 0 ? "info" : "error");
-        // A slash command is a human driving the board directly, which bypasses
-        // the `ukb` tool — so `tool_execution_end` never fires for it. Without
-        // this the panel kept showing the pre-`done` board until the next agent
-        // turn, which reads exactly like a broken panel.
-        if (shouldRefreshAfterCommand(argv, code)) {
-          refreshOverlay();
-        }
-      } catch (error) {
-        ctx.ui.notify(
-          error instanceof Error ? error.message : String(error),
-          "error",
-        );
-      }
-    },
+      "KanbanPlus board (legacy alias for /kb) — no args: open cards; gui help: panel; web: Web UI",
+    handler: slashHandler,
   });
 }

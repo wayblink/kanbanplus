@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "看板（ukb）",
-    "description": "把共享看板变成 Agent 工具：列出并读取卡片、开始前认领、走完审查、记录备注，并把看板规则放进系统提示。",
+    "title": "KanbanPlus（/kb）",
+    "description": "把共享看板变成 Agent 工具与侧边栏工作台：支持 /kb 命令、卡片认领、审查门禁、依赖与伞卡，以及 /kb-loop 多模型持续并发流水线。",
     "detail": "docs/DETAIL.md"
   }
 }

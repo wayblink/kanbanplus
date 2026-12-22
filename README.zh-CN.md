@@ -1,18 +1,19 @@
-# using-kanban
+# KanbanPlus
 
 [English](README.md) · 简体中文
 
 [![CI](https://github.com/wayblink/using-kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wayblink/using-kanban/actions/workflows/ci.yml) [![Release](https://github.com/wayblink/using-kanban/actions/workflows/release.yml/badge.svg)](https://github.com/wayblink/using-kanban/actions/workflows/release.yml) [![dsh](https://img.shields.io/badge/dsh-%E2%89%A5%200.2.2--rc.1-4d6bfe)](packages/dsh/package.json) [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-> 一块看板，人和 agent 共用：你负责安排和验收，它负责认领和交付。
+> **KanbanPlus（`/kb`）** — 一块人和编程 Agent 共用的事件溯源看板与多模型持续交付流水线。*（前身 `using-kanban` / `ukb`，`ukb` 与 `/ukb` 完整向后兼容。）*
 
-using-kanban 是一块人和编程 agent 共享的看板。人在浏览器里新建、分配和验收工作，agent 从自己的 harness 里认领同一批卡片，不需要在本地再维护一份待办。同一张卡可以在终端、浏览器、MCP 客户端和 DeepSeek Harness 里访问；既可以只在本机跑，也可以放到 HTTPS 后面给一个团队用。
+KanbanPlus 是一块人和编程 Agent 共享的看板：人在浏览器或侧边栏里创建、拆解、排期和验收工作，Agent 从自己的 harness 里认领同一批卡片，不需要在本地维护第二份待办。配合内置的 **`/kb-loop`** 技能，一块项目看板就能直接变成多模型并发流水线——一个中枢模型统筹依赖与 git worktree、多个开发/修复子代理并行写代码与单测、独立只读审查模型把关每一张卡的 `done` 门禁。既可以只在本机跑，也可以放到 HTTPS 后面给整个团队共享。
 
 ![看板：五个状态，一张伞卡和它的子卡](docs/web-ui.png)
 
 ## 功能
 
-- **四个入口，一块看板。** `ukb` 命令行、DeepSeek Harness 里的 `/ukb` 命令与原生工具、侧边栏 Kanban 面板，以及 Web UI 背后的 HTTP API，读写同一个存储。校验、状态流转和操作者归属都收在同一个引擎里（`packages/core`），每个入口只是它的一层薄封装，不会出现两个界面各解释一套流转规则。
+- **四个入口，一块看板。** `kb` 命令行（别名 `kanbanplus`、`ukb`）、DeepSeek Harness 里的 `/kb` 命令与原生工具、KanbanPlus 侧边栏面板，以及 Web UI 背后的 HTTP API，读写同一个引擎（`packages/core`），不会出现两个界面各解释一套流转规则。
+- **多模型持续并发流水线（`/kb-loop`）。** 严格限定单个 `project`（绝不做全局扫板），启动时交互式选择各环节模型（`orchestrator` 中枢统筹、`dev` 并行开发、`fix` 审后修复、`review` 独立只读审查）与整体 subagent 并发窗口（如 `2–6`）；任意子代理一完成空出槽位立刻补位认领下一张无写冲突的就绪卡（不等整批结束），每张卡必须隔离在独立 git worktree 开发并通过独立模型只读 review `PASS` 才能 `kb done`。
 - **看板由事件日志推导。** 每次改动都是一条追加事件，卡片状态、历史和统计都是这份日志的投影；卡片 ID 和事件 ID 是两套独立序列。本地默认用 SQLite，换一个参数就能切到 JSONL、内存或 Postgres。
 - **先认领再动手。** 卡片正文里写着目标文件和验收标准。认领会把卡移到 `doing` 并把你设为负责人；对已有负责人的卡片再次认领会返回 `claim_conflict`，不会悄悄换人。
 - **五个状态，交接有明确动作。** `todo → doing → review → done`，外加 `someday` 用来搁置而不是完成。优先级 `high` / `normal` / `low` 决定同一列内的顺序。
@@ -38,7 +39,7 @@ using-kanban 是一块人和编程 agent 共享的看板。人在浏览器里新
 
 ## 安装
 
-需要 Node.js 20+ 和 pnpm 10。看板从源码构建；CLI 还没有发布到公共 npm，所以是把 checkout 里的 `ukb` link 到 `PATH` 上。
+需要 Node.js 20+ 和 pnpm 10。看板从源码构建，`npm link` 会把 `kb`（以及别名 `kanbanplus`、`ukb`）链接到 `PATH` 上。
 
 ```bash
 git clone https://github.com/wayblink/using-kanban.git
@@ -48,61 +49,72 @@ pnpm build
 (cd packages/cli && npm link)
 ```
 
-装完用 `ukb doctor` 检查：它会打印存储路径、配置文件位置，以及当前以谁的身份操作。
+装完用 `kb doctor` 检查：它会打印存储路径、配置文件位置，以及当前以谁的身份操作。
 
 ### DeepSeek Harness
 
 先往项目里写入工作流片段，再安装 bundle：
 
 ```bash
-ukb init --for dsh
+kb init --for dsh
 ```
 
-在 DSH 里打开 **Plugins → Add plugin**，选择本 checkout 的 `packages/dsh`。DSH 会把目录 link 进 profile，所以 `git pull` 之后重载即可生效。bundle 包名是 `@wayblink/using-kanban-dsh`，要求 DSH `>= 0.2.2-rc.1`。不需要合并任何 MCP 配置：bundle 直接注册工具。
+在 DSH 里打开 **Plugins → Add plugin**，选择本 checkout 的 `packages/dsh`。DSH 会把目录 link 进 profile，所以 `git pull` 之后重载即可生效。bundle 包名是 `@wayblink/using-kanban-dsh`，要求 DSH `>= 0.2.2-rc.1`，直接注册 `/kb` 命令（兼容 `/ukb`）、原生看板工具和 **KanbanPlus** 侧边栏面板。如需在 DSH 全局启用 `/kb-loop`，把 `packages/pi/skills/kb-loop` 软链到 `~/.agents/skills/kb-loop` 即可。
 
 ## 使用
 
 ### 建第一块看板
 
 ```bash
-ukb add "修复登录校验" --project web --subproject auth --assignee codex
-ukb board --project web
-ukb web
+kb add "修复登录校验" --project web --subproject auth --assignee codex
+kb board --project web
+kb web
 ```
 
-第一次写操作会创建本地看板。默认存储在 `~/.ukb/`；要换位置就传 `--dir <dir>` 或设置 `UKB_DIR`，此时存储在 `<dir>/.ukb/` 下。`ukb web` 启动 API 和 Web UI，并打印要打开的地址。
+第一次写操作会创建本地看板。默认存储在 `~/.ukb/`；要换位置就传 `--dir <dir>` 或设置 `UKB_DIR`，此时存储在 `<dir>/.ukb/` 下。`kb web` 启动 API 和 Web UI，并打印要打开的地址。
 
 项目名用仓库名，子项目名用 `auth` 这样的工作流名，于是一个仓库可以容纳多条线而不必拆成多个项目。子项目必须依附于项目。
+
+### 多模型持续并发流水线（`/kb-loop`）
+
+在把某个项目的卡片和依赖放上看板后，可以直接在 DeepSeek Harness 里运行 `/kb-loop <project>`（或 `/kb-loop #<umbrella>`）：
+
+- **严格单项目边界**：绝不无 `--project` 扫描或修改其他项目的卡片。
+- **启动交互选择**：开工前弹出一次性选项，让你确认各环节模型（`orchestrator` 中枢统筹、`dev` 并行开发、`fix` 审后修复、`review` 只读审查）以及整体 subagent 并发数量范围（如 `2–6`、预留审查槽位）；加 `--yes` 可跳过确认直通。
+- **槽位驱动即时补位**：任意子代理一完成空出槽位，立刻按 `review → fix → dev` 优先级补位认领下一张无写冲突的就绪卡片到独立 git worktree，不等整批长尾卡结束。
+- **本机默认与项目覆写**：在 `~/.config/ukb/config.json` 的 `loop` 块配置本机默认模型与并发窗口，并支持在 `loop.projects.<project>` 或仓库 `.kb-loop.json` 中按项目覆盖。
+
+完整协议见 [packages/pi/skills/kb-loop/SKILL.md](packages/pi/skills/kb-loop/SKILL.md)。
 
 ### 工作流
 
 | 状态      | 含义                                                              |
 | --------- | ----------------------------------------------------------------- |
-| `todo`    | 新工作从这里开始。`ukb reopen <id>` 把卡片打回重做。               |
-| `doing`   | 负责人用 `ukb claim <id>` 开始处理。                              |
-| `review`  | 负责人用 `ukb review <id>` 移交评审。                             |
-| `done`    | 评审人用 `ukb done <id>` 验收完成。                               |
-| `someday` | `ukb move <id> someday` 搁置，同时清空负责人和评审人。             |
+| `todo`    | 新工作从这里开始。`kb reopen <id>` 把卡片打回重做。               |
+| `doing`   | 负责人用 `kb claim <id>` 开始处理。                               |
+| `review`  | 负责人用 `kb review <id>` 移交评审。                              |
+| `done`    | 评审人用 `kb done <id>` 验收完成。                                |
+| `someday` | `kb move <id> someday` 搁置，同时清空负责人和评审人。             |
 
-`ukb mine`（或直接 `ukb`）列出你名下未完成的工作；`ukb show <id>` 显示正文、关联、备注和历史。
+`kb mine`（或直接 `kb`）列出你名下未完成的工作；`kb show <id>` 显示正文、关联、备注和历史。
 
 ### 常用命令
 
 | 想做什么                | 命令                                                       |
 | ----------------------- | ---------------------------------------------------------- |
-| 看自己名下的卡          | `ukb mine`                                                 |
-| 看某个项目的看板        | `ukb board --project web`                                  |
-| 新建卡片                | `ukb add "标题" --project web --assignee codex`            |
-| 读一张卡                | `ukb show 12`                                              |
-| 开始干活                | `ukb claim 12`                                             |
-| 移交评审                | `ukb review 12`                                            |
-| 验收完成                | `ukb done 12`                                              |
-| 先搁置                  | `ukb move 12 someday`                                      |
-| 让 #12 等待 #11         | `ukb block 12 --by 11`                                     |
-| 把 #12 挂到伞卡 #10 下  | `ukb parent 12 --of 10`                                    |
-| 挂一份设计文档          | `ukb note 12 "设计文档" --url docs/design.md`              |
+| 看自己名下的卡          | `kb mine`                                                  |
+| 看某个项目的看板        | `kb board --project web`                                   |
+| 新建卡片                | `kb add "标题" --project web --assignee codex`             |
+| 读一张卡                | `kb show 12`                                               |
+| 开始干活                | `kb claim 12`                                              |
+| 移交评审                | `kb review 12`                                             |
+| 验收完成                | `kb done 12`                                               |
+| 先搁置                  | `kb move 12 someday`                                       |
+| 让 #12 等待 #11         | `kb block 12 --by 11`                                      |
+| 把 #12 挂到伞卡 #10 下  | `kb parent 12 --of 10`                                     |
+| 挂一份设计文档          | `kb note 12 "设计文档" --url docs/design.md`               |
 
-完整命令列表见 `ukb help`。依赖和伞卡是两套独立配置，一张卡可以既是子卡、又被第三张卡阻塞。
+完整命令列表见 `kb help`（`ukb`、`kanbanplus` 与 `kb` 完全等价）。依赖和伞卡是两套独立配置，一张卡可以既是子卡、又被第三张卡阻塞。
 
 ### Web 界面
 

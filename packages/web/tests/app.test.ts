@@ -510,10 +510,10 @@ describe("documentation content", () => {
   it("covers the whole product", () => {
     const titles = DOCS_SECTIONS.map((section) => section.title);
     for (const expected of [
-      "What is using-kanban?",
+      "What is KanbanPlus?",
       "The workflow",
       "Using this UI",
-      "The ukb CLI",
+      "The kb CLI",
       "Connecting an agent",
       "Local and shared boards",
       "Concepts",

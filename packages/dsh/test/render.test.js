@@ -361,7 +361,7 @@ test("the board panel renders a ready board", () => {
   assert.equal(tree.type, "div");
   const text = JSON.stringify(tree);
   for (const expected of [
-    "Kanban",
+    "KanbanPlus",
     "Refresh",
     "Filter cards",
     "Todo",

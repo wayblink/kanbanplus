@@ -1,7 +1,7 @@
 {
   "name": "@wayblink/using-kanban-cli",
   "version": "0.1.0",
-  "description": "ukb — command line for using-kanban, plus init --for installers for agent frameworks",
+  "description": "kb — KanbanPlus command line (shared kanban for humans and coding agents), plus init --for installers for agent frameworks",
   "author": "wayblink",
   "homepage": "https://github.com/wayblink/using-kanban#readme",
   "repository": {
@@ -15,6 +15,8 @@
   "type": "module",
   "keywords": [
     "kanban",
+    "kanbanplus",
+    "kb",
     "agents",
     "cli",
     "mcp"
@@ -32,6 +34,8 @@
     "./package.json": "./package.json"
   },
   "bin": {
+    "kb": "./dist/bin.js",
+    "kanbanplus": "./dist/bin.js",
     "ukb": "./dist/bin.js"
   },
   "files": [

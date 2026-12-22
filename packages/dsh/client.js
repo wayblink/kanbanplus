@@ -2123,7 +2123,7 @@ window.__ModuleLoader__.load({
             {
               style: { font: "650 14px/1.2 inherit", letterSpacing: "-0.01em" },
             },
-            "Kanban",
+            "KanbanPlus",
           ),
           h(
             "span",
@@ -2549,12 +2549,12 @@ window.__ModuleLoader__.load({
           ctx.sidebarRightTabs.register({
             id: TAB_ID,
             kind: TAB_KIND,
-            title: () => "Kanban",
+            title: () => "KanbanPlus",
             guide: [
               {
                 id: "ukb-board",
                 order: 60,
-                title: () => "Kanban board",
+                title: () => "KanbanPlus board",
                 description: () => "Live board columns, filters and counts",
                 icon: KanbanGlyph,
               },

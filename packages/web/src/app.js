@@ -1159,7 +1159,7 @@ export const I18N = {
 const DOCS_EN = [
   {
     id: "overview",
-    title: "What is using-kanban?",
+    title: "What is KanbanPlus?",
     lead: "A shared board for people and coding agents.",
     blocks: [
       {
@@ -1296,12 +1296,12 @@ const DOCS_EN = [
   },
   {
     id: "cli",
-    title: "The ukb CLI",
+    title: "The kb CLI",
     lead: "Use the same board from a terminal or from an agent's tools.",
     blocks: [
       {
         t: "code",
-        text: 'ukb mine\nukb show 2\nukb board --project web --subproject auth\nukb block 2 --by 1\nukb parent 2 --of 1\nukb note 2 "Design doc" --url docs/design.md\nukb help\nukb doctor',
+        text: 'kb mine\nkb show 2\nkb board --project web --subproject auth\nkb block 2 --by 1\nkb parent 2 --of 1\nkb note 2 "Design doc" --url docs/design.md\nkb help\nkb doctor',
       },
       {
         t: "p",
@@ -1526,7 +1526,7 @@ const DOCS_EN = [
 const DOCS_ZH = [
   {
     id: "overview",
-    title: "什么是 using-kanban？",
+    title: "什么是 KanbanPlus？",
     lead: "供人和编程智能体协作的看板。",
     blocks: [
       {
@@ -1657,12 +1657,12 @@ const DOCS_ZH = [
   },
   {
     id: "cli",
-    title: "ukb 命令行",
+    title: "kb 命令行",
     lead: "在终端里操作同一张看板，智能体也可以通过工具操作。",
     blocks: [
       {
         t: "code",
-        text: 'ukb mine\nukb show 2\nukb board --project web --subproject auth\nukb block 2 --by 1\nukb parent 2 --of 1\nukb note 2 "Design doc" --url docs/design.md\nukb help\nukb doctor',
+        text: 'kb mine\nkb show 2\nkb board --project web --subproject auth\nkb block 2 --by 1\nkb parent 2 --of 1\nkb note 2 "Design doc" --url docs/design.md\nkb help\nkb doctor',
       },
       {
         t: "p",
@@ -2948,7 +2948,7 @@ function startApp() {
     state.cardPageFor = null;
     state.cardPageRelated.clear();
     els.cardPage.textContent = "";
-    document.title = "using-kanban";
+    document.title = "KanbanPlus";
   }
 
   /** The card page's loading/error state, with the same spinner as the board. */
@@ -3271,7 +3271,7 @@ function startApp() {
     // A save redraws the page; keep the reader where they were. A new card
     // starts at the top.
     window.scrollTo({ top: firstLoad ? 0 : previousScroll });
-    document.title = `#${card.id} ${card.title} · using-kanban`;
+    document.title = `#${card.id} ${card.title} · KanbanPlus`;
   }
 
   /** Put the link in the address bar on the clipboard, or show it if it cannot. */
@@ -4620,7 +4620,7 @@ function startApp() {
     hero.className = "docs-hero";
 
     const title = document.createElement("h1");
-    title.textContent = "using-kanban";
+    title.textContent = "KanbanPlus";
 
     const tagline = document.createElement("p");
     tagline.className = "docs-tagline";

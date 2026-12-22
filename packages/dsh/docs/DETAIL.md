@@ -1,18 +1,16 @@
-# Kanban (ukb) for DeepSeek Harness
+# KanbanPlus (`/kb`) for DeepSeek Harness
 
-This bundle gives DeepSeek Harness the same board the Pi extension gives Pi — one
-`ukb` tool over the CLI, the `/ukb` command, and the guidance that makes the
-board the agent's todo list instead of a private in-memory list.
+This bundle brings **KanbanPlus** (formerly `using-kanban` / `ukb`) into DeepSeek Harness — the shared board tool over the CLI, the `/kb` command (with legacy `/ukb` alias), the right-sidebar panel, and the guidance that makes the board the agent's todo list instead of a private in-memory list.
 
 ## What it registers
 
-| Surface        | DSH mechanism              | What it does                                                                                                                                                                                                                            |
-| -------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ukb` tool     | `ctx.tools.register`       | 21 verbs through one typed schema: `mine`, `board`, `show`, `add`, `claim`, `review`, `done`, `reopen`, `move`, `edit`, `delete`, `block`/`unblock`, `parent`/`unparent`, `relate`/`unrelate`, `note`/`note-edit`/`note-remove`, `list` |
-| board guidance | `ctx.systemPrompt.section` | Claim before working, one card in `doing`, read the body first, umbrella/child rules                                                                                                                                                    |
-| `/ukb` command | `ctx.commands.register`    | No args lists your cards; `web` starts/reuses the full board UI and answers with its URL; `web stop` stops the one this Host started; anything else passes through to the CLI unchanged                                                 |
+| Surface          | DSH mechanism              | What it does                                                                                                                                                                                                                            |
+| ---------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ukb` tool       | `ctx.tools.register`       | 21 verbs through one typed schema: `mine`, `board`, `show`, `add`, `claim`, `review`, `done`, `reopen`, `move`, `edit`, `delete`, `block`/`unblock`, `parent`/`unparent`, `relate`/`unrelate`, `note`/`note-edit`/`note-remove`, `list` |
+| board guidance   | `ctx.systemPrompt.section` | Claim before working, one card in `doing`, read the body first, umbrella/child rules                                                                                                                                                    |
+| `/kb` (`/ukb`)   | `ctx.commands.register`    | No args lists your cards; `web` starts/reuses the full board UI and answers with its URL; `web stop` stops the one this Host started; anything else passes through to the `kb` CLI unchanged                                            |
 
-Every call runs the real `ukb` CLI with `--agent dsh --agent-type agent`, so
+Every call runs the real `kb` / `ukb` CLI with `--agent dsh --agent-type agent`, so
 attribution, validation, transitions and error codes are the CLI's, not a second
 implementation.
 
@@ -20,11 +18,10 @@ implementation.
 
 The CLI is resolved in this order, and the chosen source is logged at load:
 
-1. `ukb_path` in the bundle config, or `$UKB_BIN`.
-2. This checkout's `packages/cli/dist/bin.js`, run through the DSH executable
-   with `ELECTRON_RUN_AS_NODE=1` — the copy that matches the checkout you edit.
-3. `ukb` on `PATH`.
-4. `/opt/homebrew/bin/ukb`, `/usr/local/bin/ukb`, `~/.local/bin/ukb`.
+1. `ukb_path` in the bundle config, `$KB_BIN`, or `$UKB_BIN`.
+2. This checkout's `packages/cli/dist/bin.js`, run through a system `node`.
+3. `kb`, `kanbanplus`, or `ukb` on `PATH`.
+4. `/opt/homebrew/bin/{kb,kanbanplus,ukb}`, `/usr/local/bin/…`, `~/.local/bin/…`.
 
 ## Visualization
 

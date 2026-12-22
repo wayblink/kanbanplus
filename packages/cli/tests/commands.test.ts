@@ -475,21 +475,21 @@ describe("board commands", () => {
     expect(io.out.join("\n")).toContain("todo (1)");
 
     const help = await run(["help"], dir);
-    expect(help.out.join("\n")).toContain("ukb — using-kanban command line");
+    expect(help.out.join("\n")).toContain("kb — KanbanPlus command line");
   });
 
   it("documents the Pi panel in its own gui section", async () => {
-    // A panel you cannot discover is a panel you never use, and `ukb help` is
+    // A panel you cannot discover is a panel you never use, and `kb help` is
     // the one reference surface an operator already knows to look at.
     const help = await run(["help"], tempDir());
     const text = help.out.join("\n");
     const section = text.slice(text.indexOf("gui (the Pi panel"));
 
-    expect(section).toContain("/ukb gui [show]");
-    expect(section).toContain("/ukb gui more | less");
-    expect(section).toContain("/ukb gui hide");
-    expect(section).toContain("/ukb gui collapse | expand");
-    expect(section).toContain("/ukb gui help");
+    expect(section).toContain("/kb gui [show]");
+    expect(section).toContain("/kb gui more | less");
+    expect(section).toContain("/kb gui hide");
+    expect(section).toContain("/kb gui collapse | expand");
+    expect(section).toContain("/kb gui help");
     expect(section).toContain("scope: current-project | mine | all");
     expect(section).toContain("group: state | project | owner | none");
     // The retired spelling is deliberately absent: a deprecation belongs in the

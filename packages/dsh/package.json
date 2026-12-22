@@ -1,7 +1,7 @@
 {
   "name": "@wayblink/using-kanban-dsh",
   "version": "0.1.0",
-  "description": "DeepSeek Harness bundle for using-kanban — the ukb tool, /ukb command, and the board guidance the agent needs before it decides to keep a todo list",
+  "description": "DeepSeek Harness bundle for KanbanPlus — the shared kanban tool, /kb command (alias /ukb), sidebar panel, and board guidance",
   "license": "MIT",
   "type": "module",
   "private": true,
@@ -10,6 +10,8 @@
     "dsh-bundle",
     "agent-skill",
     "kanban",
+    "kanbanplus",
+    "kb",
     "ukb"
   ],
   "author": "wayblink",

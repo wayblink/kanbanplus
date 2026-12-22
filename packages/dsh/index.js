@@ -334,27 +334,39 @@ export function apply(ctx, rowConfig = {}) {
 
   const commands = ctx.get("commands");
   if (commands !== undefined) {
+    /** @param {{ rawInput?: string, signal?: AbortSignal }} input */
+    const handleSlashCommand = async ({ rawInput, signal }) => {
+      const tokens = splitTokens((rawInput ?? "").trim());
+      // `kb web` serves until signalled and must not be awaited here.
+      if (tokens[0] === "web") return handleWebCommand(tokens.slice(1));
+      const argv = tokens.length === 0 ? ["mine"] : tokens;
+      try {
+        const { code, output } = await invoke(argv, signal);
+        return commandResult(code === 0, output);
+      } catch (error) {
+        return commandResult(
+          false,
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    };
+
+    ctx.effect(() =>
+      commands.register({
+        name: "kb",
+        description:
+          "KanbanPlus — no args lists your cards; `web` starts (or reuses) the full board UI and answers with its URL; `help` prints the CLI help; any other input passes through to the kb CLI",
+        input: { hint: "[mine|board|show <id>|claim <id>|web|help]" },
+        handler: handleSlashCommand,
+      }),
+    );
     ctx.effect(() =>
       commands.register({
         name: "ukb",
         description:
-          "using-kanban — no args lists your cards; `web` starts (or reuses) the full board UI and answers with its URL; `help` prints the CLI help; any other input passes through to the ukb CLI",
+          "KanbanPlus (legacy alias for /kb) — no args lists your cards; `web` starts (or reuses) the full board UI; any other input passes through to the CLI",
         input: { hint: "[mine|board|show <id>|claim <id>|web|help]" },
-        handler: async ({ rawInput, signal }) => {
-          const tokens = splitTokens((rawInput ?? "").trim());
-          // `ukb web` serves until signalled and must not be awaited here.
-          if (tokens[0] === "web") return handleWebCommand(tokens.slice(1));
-          const argv = tokens.length === 0 ? ["mine"] : tokens;
-          try {
-            const { code, output } = await invoke(argv, signal);
-            return commandResult(code === 0, output);
-          } catch (error) {
-            return commandResult(
-              false,
-              error instanceof Error ? error.message : String(error),
-            );
-          }
-        },
+        handler: handleSlashCommand,
       }),
     );
   }

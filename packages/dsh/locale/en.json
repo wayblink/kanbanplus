@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Kanban (ukb)",
-    "description": "A shared kanban board as an agent tool: list and read cards, claim work before starting it, move it through review, and record notes — with the board guidance in the system prompt.",
+    "title": "KanbanPlus (/kb)",
+    "description": "Shared kanban board and sidebar for humans and coding agents: /kb command, claim-before-work, review gates, dependencies, umbrellas, and /kb-loop multi-model automation.",
     "detail": "docs/DETAIL.md"
   }
 }

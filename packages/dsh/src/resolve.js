@@ -85,7 +85,8 @@ export function resolveNode() {
  * @returns {UkbCommand | null}
  */
 export function resolveUkb(explicit) {
-  const configured = explicit?.trim() || process.env.UKB_BIN?.trim();
+  const configured =
+    explicit?.trim() || process.env.KB_BIN?.trim() || process.env.UKB_BIN?.trim();
   if (configured !== undefined && configured !== "") {
     const path = expandHome(configured);
     if (existsSync(path))
@@ -104,24 +105,27 @@ export function resolveUkb(explicit) {
     }
   }
 
+  const binNames = ["kb", "kanbanplus", "ukb"];
   for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
-    const candidate = join(dir, "ukb");
-    if (existsSync(candidate))
-      return { command: candidate, prefix: [], source: `PATH: ${candidate}` };
+    for (const binName of binNames) {
+      const candidate = join(dir, binName);
+      if (existsSync(candidate))
+        return { command: candidate, prefix: [], source: `PATH: ${candidate}` };
+    }
   }
 
   const home = homedir();
-  for (const candidate of [
-    "/opt/homebrew/bin/ukb",
-    "/usr/local/bin/ukb",
-    join(home, ".local", "bin", "ukb"),
-  ]) {
-    if (existsSync(candidate))
-      return {
-        command: candidate,
-        prefix: [],
-        source: `installed: ${candidate}`,
-      };
+  const installDirs = ["/opt/homebrew/bin", "/usr/local/bin", join(home, ".local", "bin")];
+  for (const dir of installDirs) {
+    for (const binName of binNames) {
+      const candidate = join(dir, binName);
+      if (existsSync(candidate))
+        return {
+          command: candidate,
+          prefix: [],
+          source: `installed: ${candidate}`,
+        };
+    }
   }
 
   if (existsSync(local)) {

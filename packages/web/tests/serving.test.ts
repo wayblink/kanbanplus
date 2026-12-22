@@ -45,7 +45,7 @@ describe("serving the default UI", () => {
     expect(index.status).toBe(200);
     expect(index.headers.get("content-type")).toContain("text/html");
     const html = await index.text();
-    expect(html).toContain("using-kanban");
+    expect(html).toContain("KanbanPlus");
     expect(html).toContain("./app.js");
 
     const css = await fetch(`${base}/style.css`);

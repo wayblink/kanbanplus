@@ -173,62 +173,62 @@ const COMMANDS = [
  * the help text in packages/pi/extensions/using-kanban/index.ts; the two are
  * pinned against each other by a test in packages/cli/tests/commands.test.ts.
  */
-const USAGE = `ukb — using-kanban command line
+const USAGE = `kb — KanbanPlus command line (aliases: kanbanplus, ukb)
 
-usage: ukb [command] [args]
+usage: kb [command] [args]
 
 board:
-  ukb                              your open cards (a call to act, not just a list)
-  ukb list                         every project on the board with its counts
-  ukb board [--project p] [--subproject s] [--json [--brief]]
+  kb                               your open cards (a call to act, not just a list)
+  kb list                          every project on the board with its counts
+  kb board [--project p] [--subproject s] [--json [--brief]]
                                      the whole board, or one project's slice
                                      (--json emits { projects, someday, todo,
                                      doing, review, done } for scripts and the
                                      overlay)
-  ukb show <id>                    card detail + event history
+  kb show <id>                     card detail + event history
 
 work:
-  ukb add "<title>" [--body "..."] [--assignee X] [--reviewer Y]
+  kb add "<title>" [--body "..."] [--assignee X] [--reviewer Y]
                                      [--project p] [--subproject s]
                                      [--priority high|normal|low]
-  ukb claim <id>                   todo → doing, assigned to you (do this first!)
-  ukb review <id> [<id> …]         → review, one line per card
-  ukb done <id> [<id> …]           → done
-  ukb reopen <id> [<id> …]         → todo
-  ukb move <id> <someday|todo|doing|review|done>
+  kb claim <id>                    todo → doing, assigned to you (do this first!)
+  kb review <id> [<id> …]          → review, one line per card
+  kb done <id> [<id> …]            → done
+  kb reopen <id> [<id> …]          → todo
+  kb move <id> <someday|todo|doing|review|done>
                                      someday parks a card for later: it leaves
                                      the to-do list and is unhooked from its
                                      owner (assignee and reviewer are cleared)
-  ukb edit <id> [--title T] [--body B] [--assignee X] [--reviewer Y]
+  kb edit <id> [--title T] [--body B] [--assignee X] [--reviewer Y]
                                      [--project p] [--subproject s]
                                      [--priority high|normal|low]
-  ukb delete <id> [<id> …]         creator only
-  ukb block <id> --by <id>         make a card wait on another
-  ukb unblock <id> --by <id>
-  ukb parent <id> --of <id>        make a card a child of an umbrella
-  ukb unparent <id>                make it a top-level card again
-  ukb relate <id> --with <id> --as upstream|downstream
+  kb delete <id> [<id> …]          creator only
+  kb block <id> --by <id>          make a card wait on another
+  kb unblock <id> --by <id>
+  kb parent <id> --of <id>         make a card a child of an umbrella
+  kb unparent <id>                 make it a top-level card again
+  kb relate <id> --with <id> --as upstream|downstream
                                      name the direction of a relation;
                                      "upstream" = the other card is a
                                      predecessor, "downstream" = a successor
-  ukb unrelate <id> --with <id>     drop the relation, either way round
-  ukb note <id> "design doc" [--url docs/design.md]
+  kb unrelate <id> --with <id>     drop the relation, either way round
+  kb note <id> "design doc" [--url docs/design.md]
                                      add a remark — a doc link, say
-  ukb note-edit <id> <noteId> ["…"] [--url …]
-  ukb note-remove <id> <noteId>
+  kb note-edit <id> <noteId> ["…"] [--url …]
+  kb note-remove <id> <noteId>
 
-gui (the Pi panel — /ukb gui, not a CLI verb):
-  /ukb gui [show] [scope=…] [group=…] [states=…] [project=…] [lines=<n>]
+gui (the Pi panel — /kb gui, legacy /ukb gui, not a CLI verb):
+  /kb gui [show] [scope=…] [group=…] [states=…] [project=…] [lines=<n>]
                                      mount the panel above the editor. On demand
                                      by default: the panel competes with the
                                      latest conversation, so you ask for it.
                                      Default scope is the current Git project.
-  /ukb gui more | less              grow / shrink the row budget
-  /ukb gui hide                     remove it
-  /ukb gui collapse | expand        one line / full height
-  /ukb gui split | split=off        add a second pane beside the flow
-  /ukb gui right scope=… states=…   address the right pane (left returns)
-  /ukb gui help
+  /kb gui more | less              grow / shrink the row budget
+  /kb gui hide                     remove it
+  /kb gui collapse | expand        one line / full height
+  /kb gui split | split=off        add a second pane beside the flow
+  /kb gui right scope=… states=…   address the right pane (left returns)
+  /kb gui help
   scope: current-project | mine | all | project:<slug>
   group: state | project | owner | none
   states: doing, todo, review, someday, done (default: doing/todo/review,
@@ -242,22 +242,22 @@ gui (the Pi panel — /ukb gui, not a CLI verb):
                                      names its own. Off by default.
 
 setup:
-  ukb web [--host H] [--port N] [--no-open]
+  kb web [--host H] [--port N] [--no-open]
                                      start the API + Web UI (--host 0.0.0.0
                                      needs an account or --allow-anonymous)
-  ukb web --allow-anonymous         bind a trusted network without accounts:
+  kb web --allow-anonymous          bind a trusted network without accounts:
                                      reads open, writes still need the token
                                      (never for the internet)
-  ukb web --doc-root <dir>[,<dir>]  let card notes link docs from there
-                                     in Pi, /ukb web opens the configured remote
+  kb web --doc-root <dir>[,<dir>]   let card notes link docs from there
+                                     in Pi, /kb web opens the configured remote
                                      board or runs the local server in the
-                                     background; /ukb web stop stops the local server
-  ukb init --for <framework> [--browser]
+                                     background; /kb web stop stops the local server
+  kb init --for <framework> [--browser]
                                      wire this project into an agent framework
                                      (--browser also adds the Playwright MCP server)
                                      pi registers the extension + skill package
-  ukb doctor                        check the environment
-  ukb migrate --to <url> [--token T] [--from <sqlite>] [--force] [--dry-run]
+  kb doctor                         check the environment
+  kb migrate --to <url> [--token T] [--from <sqlite>] [--force] [--dry-run]
                                      upload the local log over HTTP, keeping
                                      event and card ids (or --to postgres)
 
@@ -265,17 +265,17 @@ priority:
   high | normal | low   normal is the default. Rows sort high → normal → low
                                      inside each column. "not now" is not a
                                      priority — park a card with
-                                     ukb move <id> someday instead. The Pi
+                                     kb move <id> someday instead. The Pi
                                      panel always prints the tag; the CLI text
                                      prints it only when it is not normal,
                                      because its lines already carry six other
-                                     markers and ukb show states the priority
+                                     markers and kb show states the priority
                                      outright.
 
 scope:
   project names the code repository; subproject names a direction inside it,
   so one repo can hold several streams without becoming several projects.
-  ukb add "…" --project web --subproject auth
+  kb add "…" --project web --subproject auth
   A subproject needs a project. Clearing the project clears the direction.
 
 hierarchy:
@@ -286,36 +286,36 @@ hierarchy:
   a card can be both someone's child and blocked by a third card. The two ends
   move together: an umbrella goes to doing first, then its parts may be doing
   or review, and the umbrella cannot be reviewed or done until every part is
-  done. ukb board marks them ⤷#parent and ▸done/total.
+  done. kb board marks them ⤷#parent and ▸done/total.
 
 global flags:
   --dir <path>       board directory (default: home; the store is <dir>/.ukb)
-  --project <dir>    where "ukb init" writes the agent config (default: cwd)
+  --project <dir>    where "kb init" writes the agent config (default: cwd)
   --storage <kind>   sqlite (default) | jsonl | memory | postgres
   --pg-url <url>     postgres connection (or UKB_PG_URL / DATABASE_URL)
   --agent <name>     who you are (default: the machine's owner, see config)
   --agent-type <t>   human (default) | agent
 
 config: ~/.config/ukb/config.json — one file for the CLI, the MCP server,
-  ukb web and the Pi panel. It carries owner (override with UKB_OWNER), agent,
-  guidance and overlay. \`ukb doctor\` prints the path, the owner and who
-  you are acting as.
+  kb web and the Pi panel. It carries owner (override with UKB_OWNER), agent,
+  guidance, overlay and loop defaults. \`kb doctor\` prints the path, the owner
+  and who you are acting as.
 
 frameworks for init: claude-code, codex, opencode (anything else gets the generic setup)
 
 remote:
-  ukb --server <url> <command>      run against a shared board instead of the
+  kb --server <url> <command>       run against a shared board instead of the
                                      local store (or UKB_SERVER / server in
                                      ~/.config/ukb/config.json)
-  ukb login --server <url> [--token T]
+  kb login --server <url> [--token T]
                                      store a machine token for that server
                                      (otherwise reads it from stdin)
-  ukb logout --server <url>         forget that token
+  kb logout --server <url>          forget that token
 
 accounts:
-  ukb user add <name> [--role admin|member] [--password-stdin]
-  ukb user list | passwd <name> | remove <name>
-  ukb user token add <name> [--label <text>] | list | revoke <id>
+  kb user add <name> [--role admin|member] [--password-stdin]
+  kb user list | passwd <name> | remove <name>
+  kb user token add <name> [--label <text>] | list | revoke <id>
 
 The first account is an admin; machine tokens are shown once.
 `;
@@ -339,13 +339,13 @@ export async function runCommand(
     return 0;
   }
   if (flagBoolean(parsed.flags, "version") || flagBoolean(parsed.flags, "v")) {
-    io.stdout("ukb 0.1.0");
+    io.stdout("kb 0.1.0 (KanbanPlus)");
     return 0;
   }
 
   const command = parsed.command ?? "mine";
   if (!(COMMANDS as readonly string[]).includes(command)) {
-    throw new UsageError(`unknown command "${command}" — try: ukb help`);
+    throw new UsageError(`unknown command "${command}" — try: kb help`);
   }
 
   const dir = resolveDir(parsed.flags, io.env);
@@ -824,7 +824,7 @@ async function runWeb(
   });
 
   io.stdout("");
-  io.stdout(`using-kanban — ${running.url}`);
+  io.stdout(`KanbanPlus — ${running.url}`);
   io.stdout(`  store  ${dir}/.ukb (${storage})`);
   io.stdout(
     uiDir

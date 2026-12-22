@@ -100,7 +100,7 @@ test("the client module registers the panel, the chip and the tool view", () => 
   const [definition] = calls.tabs;
   assert.equal(definition.kind, "ukb-board");
   assert.equal(typeof definition.title, "function");
-  assert.equal(definition.title(""), "Kanban");
+  assert.equal(definition.title(""), "KanbanPlus");
   assert.ok(Array.isArray(definition.guide) && definition.guide.length === 1);
 
   const keys = calls.slots.join(",");
