@@ -1,7 +1,7 @@
 {
   "name": "@wayblink/kanbanplus-web",
-  "version": "0.1.0",
-  "description": "Default Web UI for using-kanban \u2014 zero-build, zero-dependency, drag & drop, live over SSE",
+  "version": "0.2.0",
+  "description": "Default Web UI for using-kanban — zero-build, zero-dependency, drag & drop, live over SSE",
   "author": "wayblink",
   "homepage": "https://github.com/wayblink/kanbanplus#readme",
   "repository": {
@@ -19,9 +19,6 @@
     "web-ui",
     "sse"
   ],
-  "publishConfig": {
-    "access": "public"
-  },
   "main": "./dist/index.html",
   "exports": {
     ".": "./dist/index.html",
@@ -44,5 +41,6 @@
   "devDependencies": {
     "@wayblink/kanbanplus-server": "workspace:*",
     "vitest": "^3.2.4"
-  }
+  },
+  "private": true
 }

@@ -23,8 +23,13 @@ const dir = join(base, "backups");
 mkdirSync(dir, { recursive: true });
 
 const require = createRequire(import.meta.url);
-const corePackage = require.resolve("@wayblink/kanbanplus-core/package.json");
-const Database = createRequire(corePackage)("better-sqlite3");
+let Database;
+try {
+  Database = require("better-sqlite3");
+} catch {
+  const corePackage = require.resolve("@wayblink/kanbanplus-core/package.json");
+  Database = createRequire(corePackage)("better-sqlite3");
+}
 
 const stamp = new Date().toISOString().replace(/[:.]/gu, "-");
 const target = join(dir, `board-${stamp}.db`);

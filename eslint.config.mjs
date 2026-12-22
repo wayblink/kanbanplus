@@ -9,6 +9,8 @@ export default [
       "**/node_modules/**",
       "**/.kanban/**",
       "**/coverage/**",
+      "packages/cli/app/**",
+      "packages/cli/web/**",
     ],
   },
   js.configs.recommended,

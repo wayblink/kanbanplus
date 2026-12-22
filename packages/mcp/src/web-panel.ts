@@ -1,8 +1,17 @@
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { startServer, type RunningServer } from "@wayblink/kanbanplus-server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ResolvedMcpOptions } from "./options.js";
+
+function resolveWebUiDir(): string {
+  const bundled = fileURLToPath(new URL("../web/index.html", import.meta.url));
+  if (existsSync(bundled)) return dirname(bundled);
+  const require = createRequire(import.meta.url);
+  return dirname(require.resolve("@wayblink/kanbanplus-web/dist/index.html"));
+}
 
 /** One local Web UI per MCP session, or the configured remote Web UI. */
 export function registerWebPanel(
@@ -40,10 +49,7 @@ export function registerWebPanel(
             "An in-memory board cannot be shared with a separate Web UI.",
           );
         if (running === null) {
-          const require = createRequire(import.meta.url);
-          const uiDir = dirname(
-            require.resolve("@wayblink/kanbanplus-web/dist/index.html"),
-          );
+          const uiDir = resolveWebUiDir();
           running = startServer({
             dir: options.dir,
             storage: options.storage,

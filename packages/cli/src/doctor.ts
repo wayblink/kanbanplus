@@ -8,7 +8,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { openKanban } from "@wayblink/kanbanplus-core";
 import {
   loadConfig,
@@ -83,38 +83,70 @@ export async function runDoctor(
     }
   }
 
-  // 4. mcp server package
-  try {
-    resolveFromHere("@wayblink/kanbanplus-mcp/package.json");
+  // 4. mcp server (bundled in kanbanplus, or sibling workspace package)
+  const bundledMcp = (() => {
+    try {
+      const candidate = fileURLToPath(new URL("./mcp-bin.js", import.meta.url));
+      return existsSync(candidate) ? candidate : null;
+    } catch {
+      return null;
+    }
+  })();
+  if (bundledMcp !== null) {
     checks.push({
       ok: true,
       label: "mcp server",
-      detail: "@wayblink/kanbanplus-mcp resolvable",
+      detail: "bundled kb-mcp ready",
     });
-  } catch {
-    checks.push({
-      ok: false,
-      label: "mcp server",
-      detail:
-        "not installed — agents cannot connect (pnpm add -D @wayblink/kanbanplus-mcp)",
-    });
+  } else {
+    try {
+      resolveFromHere("@wayblink/kanbanplus-mcp/package.json");
+      checks.push({
+        ok: true,
+        label: "mcp server",
+        detail: "@wayblink/kanbanplus-mcp resolvable",
+      });
+    } catch {
+      checks.push({
+        ok: false,
+        label: "mcp server",
+        detail: "not installed — reinstall kanbanplus or rebuild workspace",
+      });
+    }
   }
 
-  // 5. default web ui
-  try {
-    resolveFromHere("@wayblink/kanbanplus-web/dist/index.html");
+  // 5. default web ui (bundled in kanbanplus, or sibling workspace package)
+  const bundledUi = (() => {
+    try {
+      const candidate = fileURLToPath(
+        new URL("../web/index.html", import.meta.url),
+      );
+      return existsSync(candidate) ? candidate : null;
+    } catch {
+      return null;
+    }
+  })();
+  if (bundledUi !== null) {
     checks.push({
       ok: true,
       label: "web ui",
-      detail: "default UI resolvable (ukb web)",
+      detail: "default UI bundled (kb web)",
     });
-  } catch {
-    checks.push({
-      ok: false,
-      label: "web ui",
-      detail:
-        "not installed — ukb web runs API-only (pnpm add -D @wayblink/kanbanplus-web)",
-    });
+  } else {
+    try {
+      resolveFromHere("@wayblink/kanbanplus-web/dist/index.html");
+      checks.push({
+        ok: true,
+        label: "web ui",
+        detail: "default UI resolvable (kb web)",
+      });
+    } catch {
+      checks.push({
+        ok: false,
+        label: "web ui",
+        detail: "not installed — kb web runs API-only",
+      });
+    }
   }
 
   // 6. framework wiring in this project

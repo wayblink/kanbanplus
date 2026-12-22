@@ -1,1 +1,3 @@
 pnpm-lock.yaml
+packages/cli/app/
+packages/cli/web/

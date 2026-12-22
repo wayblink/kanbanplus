@@ -1,6 +1,6 @@
 {
   "name": "@wayblink/kanbanplus-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MCP stdio server exposing the using-kanban board to any MCP-capable agent",
   "author": "wayblink",
   "homepage": "https://github.com/wayblink/kanbanplus#readme",
@@ -19,9 +19,6 @@
     "mcp",
     "model-context-protocol"
   ],
-  "publishConfig": {
-    "access": "public"
-  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -60,5 +57,6 @@
     "tsup": "^8.3.5",
     "typescript": "^5.7.3",
     "vitest": "^3.2.4"
-  }
+  },
+  "private": true
 }

@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   CARD_PRIORITIES,
   KanbanError,
@@ -339,7 +340,7 @@ export async function runCommand(
     return 0;
   }
   if (flagBoolean(parsed.flags, "version") || flagBoolean(parsed.flags, "v")) {
-    io.stdout("kb 0.1.0 (KanbanPlus)");
+    io.stdout("kb 0.2.0 (KanbanPlus)");
     return 0;
   }
 
@@ -875,6 +876,8 @@ async function resolveDefaultUiDir(): Promise<string | undefined> {
   try {
     const url = hereUrl();
     if (!url) return undefined;
+    const bundled = fileURLToPath(new URL("../web/index.html", url));
+    if (existsSync(bundled)) return dirname(bundled);
     // require.resolve returns a filesystem path, not a URL.
     const require = createRequire(url);
     return dirname(require.resolve("@wayblink/kanbanplus-web/dist/index.html"));

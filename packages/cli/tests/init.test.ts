@@ -197,7 +197,8 @@ describe("ukb init", () => {
     const text = out.join("\n");
     expect(text).toContain('No dedicated installer for "deepseek"');
     expect(text).toContain('"mcpServers"');
-    expect(text).toContain('"@wayblink/kanbanplus-mcp"');
+    expect(text).toContain('"kanbanplus"');
+    expect(text).toContain('"kb-mcp"');
     // The docs snippet still lands, because most harnesses read it.
     expect(readFileSync(join(project, "AGENTS.md"), "utf8")).toContain(
       "using-kanban:start",
@@ -255,7 +256,9 @@ describe("ukb init --local", () => {
     // no --dir: centralised store, projects separated by the `project` field
     expect(entry.args).toEqual([
       "-y",
-      "@wayblink/kanbanplus-mcp",
+      "-p",
+      "kanbanplus",
+      "kb-mcp",
       "--agent",
       "claude-code",
     ]);

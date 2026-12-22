@@ -1,7 +1,7 @@
 {
   "name": "kanbanplus",
-  "version": "0.1.0",
-  "description": "kb — KanbanPlus command line (shared kanban for humans and coding agents), plus init --for installers for agent frameworks",
+  "version": "0.2.0",
+  "description": "KanbanPlus (kb) — All-in-one shared kanban board for humans and coding agents: CLI, Web UI, HTTP/SSE server, and MCP server",
   "author": "wayblink",
   "homepage": "https://github.com/wayblink/kanbanplus#readme",
   "repository": {
@@ -36,10 +36,16 @@
   "bin": {
     "kb": "./dist/bin.js",
     "kanbanplus": "./dist/bin.js",
-    "ukb": "./dist/bin.js"
+    "ukb": "./dist/bin.js",
+    "kb-mcp": "./dist/mcp-bin.js",
+    "ukb-mcp": "./dist/mcp-bin.js",
+    "kb-server": "./dist/server-bin.js",
+    "ukb-server": "./dist/server-bin.js"
   },
   "files": [
     "dist",
+    "web",
+    "app",
     "README.md"
   ],
   "scripts": {
@@ -51,16 +57,20 @@
     "prepublishOnly": "pnpm build"
   },
   "dependencies": {
-    "@wayblink/kanbanplus-config": "workspace:*",
-    "@wayblink/kanbanplus-core": "workspace:*",
-    "@wayblink/kanbanplus-mcp": "workspace:*",
-    "@wayblink/kanbanplus-server": "workspace:*",
-    "@wayblink/kanbanplus-web": "workspace:*"
+    "@modelcontextprotocol/sdk": "^1.18.0",
+    "better-sqlite3": "^12.4.1",
+    "pg": "^8.23.1",
+    "zod": "^3.25.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",
     "tsup": "^8.3.5",
     "typescript": "^5.7.3",
-    "vitest": "^3.2.4"
+    "vitest": "^3.2.4",
+    "@wayblink/kanbanplus-config": "workspace:*",
+    "@wayblink/kanbanplus-core": "workspace:*",
+    "@wayblink/kanbanplus-mcp": "workspace:*",
+    "@wayblink/kanbanplus-server": "workspace:*",
+    "@wayblink/kanbanplus-web": "workspace:*"
   }
 }

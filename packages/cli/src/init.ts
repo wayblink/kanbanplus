@@ -75,7 +75,7 @@ function mcpEntry(
   }
   return {
     command: "npx",
-    args: ["-y", "@wayblink/kanbanplus-mcp", "--agent", agent],
+    args: ["-y", "-p", "kanbanplus", "kb-mcp", "--agent", agent],
   };
 }
 

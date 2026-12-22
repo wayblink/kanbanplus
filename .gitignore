@@ -5,3 +5,5 @@ coverage/
 *.log
 .DS_Store
 .playwright-mcp/
+/packages/cli/web/
+/packages/cli/app/
