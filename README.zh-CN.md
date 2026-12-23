@@ -107,7 +107,7 @@ kb init --for dsh
 在 DeepSeek Harness 的 **Plugins** 中安装 **`@wayblink/kanbanplus-dsh`**（或在本地开发时选择仓库中的 `packages/dsh`，要求 DSH `>= 0.2.2-rc.1`）；如需全局启用 `/kb-loop`，将 `packages/pi/skills/kb-loop` 软链到 `~/.agents/skills/kb-loop`（或安装 `@wayblink/kanbanplus-pi`）。安装后即可获得：
 
 - `/kb` 斜杠命令（兼容 `/ukb`）与原生看板工具；
-- **KanbanPlus** 右侧边栏面板与输入框实时计数 chip；
+- **KanbanPlus** 右侧边栏面板、顶栏右上角快捷入口与输入框实时计数 chip；
 - **`/kb-loop <project>`** 交互式多模型持续并发流水线。
 
 ---

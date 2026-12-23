@@ -62,6 +62,12 @@ The bundle also ships a browser half (`client.js`, declared through `dsh.client`
   all three are zero; clicking it opens the panel. Its counts follow the Session
   workspace's project through the same rule the panel uses, and name that project
   on the chip; a workspace naming no project falls back to the whole board.
+- **Session-header shortcut** — a 28px Kanban icon in the top-right utility row
+  (`conversation.session.header.utilities`, after the shipped and installed
+  utility controls) opens or focuses the right-sidebar panel with
+  `ctx.sidebarRight.openTab('ukb-board')`. It never reads board data, so it is
+  present while the board loads, when the request fails, and when there are no
+  cards. Its accessible name and native tooltip are `Open KanbanPlus board`.
 
 The panel and chip read one Host route, `GET /api/ukb/board` (optional
 `?project=`), which runs `ukb board --json --brief` and caches the result for four

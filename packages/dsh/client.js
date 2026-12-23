@@ -5438,6 +5438,72 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /* ------------------------------ header shortcut --------------------------- */
+
+    const HEADER_SHORTCUT_CSS = `
+.kp-header-shortcut {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, currentColor);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.kp-header-shortcut:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12));
+  color: var(--dsw-alias-label-primary, currentColor);
+}
+.kp-header-shortcut:focus-visible {
+  outline: 2px solid var(--dsw-alias-interactive-bg-hover-accent, var(--dsw-alias-brand-primary, currentColor));
+  outline-offset: -1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .kp-header-shortcut { transition: none; }
+}
+`;
+
+    /**
+     * The permanent way into the board from the session header's top-right
+     * utility row. It deliberately does not read the board: the shortcut must
+     * be there before the first card exists, and also while the board request
+     * is loading or failing.
+     */
+    function HeaderShortcut() {
+      const open = useCallback(() => {
+        try {
+          ctxRef.current.sidebarRight.openTab(TAB_KIND);
+        } catch (error) {
+          console.warn("[ukb] could not open the board panel", error);
+        }
+      }, []);
+      return h(
+        "span",
+        {
+          style: { display: "inline-flex", alignItems: "center" },
+          "data-ukb-header-shortcut": "true",
+        },
+        h("style", null, HEADER_SHORTCUT_CSS),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "kp-header-shortcut",
+            "aria-label": "Open KanbanPlus board",
+            title: "Open KanbanPlus board",
+            onClick: open,
+          },
+          h(KanbanGlyph, { size: 16 }),
+        ),
+      );
+    }
+
     /* ---------------------------------- chip ---------------------------------- */
 
     function BoardChip(props = {}) {
@@ -5705,6 +5771,18 @@ window.__ModuleLoader__.load({
             ctx.slots.register(
               { name: "sidebar.right.pane.tab", key: TAB_ID },
               BoardPanel,
+            ),
+          ),
+        );
+        ctx.effect(() =>
+          ctx.slots.inject("conversation.session.header.utilities", () =>
+            ctx.slots.register(
+              {
+                name: "conversation.session.header.utilities",
+                id: "ukb-quick-entry",
+                order: 30,
+              },
+              HeaderShortcut,
             ),
           ),
         );

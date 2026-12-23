@@ -1195,6 +1195,7 @@ function loadClient(hookValues, state, options = {}) {
   const registered = new Map();
   const effects = [];
   const fetched = [];
+  const openTabCalls = [];
   const themeListeners = new Map();
   const storage = options.storage ?? new Map();
   const themeService =
@@ -1216,7 +1217,11 @@ function loadClient(hookValues, state, options = {}) {
       },
     },
     sidebarRightTabs: { register: () => () => {} },
-    sidebarRight: { openTab: () => {} },
+    sidebarRight: {
+      openTab: (kind, options) => {
+        openTabCalls.push({ kind, options });
+      },
+    },
     on(event, listener) {
       const listeners = themeListeners.get(event) ?? new Set();
       listeners.add(listener);
@@ -1343,6 +1348,7 @@ function loadClient(hookValues, state, options = {}) {
     };
   };
   registered.fetched = fetched;
+  registered.openTabCalls = openTabCalls;
   registered.emitTheme = (snapshot) => {
     for (const listener of themeListeners.get("theme/change") ?? []) {
       listener(snapshot);
@@ -3617,4 +3623,46 @@ test("Tasks Panel stays in the board scroll region after a board error", () => {
   assert.ok(
     textOf(scroll).includes("Could not read the board: board backend down"),
   );
+});
+
+/** Render the session-header shortcut registered for the KanbanPlus panel. */
+function renderHeaderQuickEntry({ state = board(), props = {} } = {}) {
+  const registered = loadClient([], state);
+  const entry = registered.get(
+    "conversation.session.header.utilities:ukb-quick-entry",
+  );
+  assert.equal(
+    typeof entry,
+    "function",
+    "header quick entry must be registered",
+  );
+  return { registered, tree: registered.render(entry, props) };
+}
+
+test("the header quick entry opens the KanbanPlus panel", () => {
+  const { registered, tree } = renderHeaderQuickEntry();
+  const button = elementNodes(tree).find((node) => node.type === "button");
+  assert.ok(button, "the quick entry is a real button");
+  assert.equal(button.props.type, "button");
+  assert.equal(button.props["aria-label"], "Open KanbanPlus board");
+  assert.equal(button.props.title, "Open KanbanPlus board");
+  assert.ok(
+    elementNodes(button).some((node) => node.type?.name === "KanbanGlyph"),
+    "the entry carries the Kanban icon",
+  );
+  button.props.onClick();
+  assert.deepEqual(
+    registered.openTabCalls.map((call) => call.kind),
+    ["ukb-board"],
+  );
+});
+
+test("the header quick entry is always there, even with an empty board", () => {
+  const { tree } = renderHeaderQuickEntry({
+    state: boardOf({}),
+    props: {},
+  });
+  const button = elementNodes(tree).find((node) => node.type === "button");
+  assert.ok(button, "an empty board must not hide the entry");
+  assert.equal(button.props.disabled, undefined);
 });

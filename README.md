@@ -107,7 +107,7 @@ kb init --for dsh
 In DeepSeek Harness, install **`@wayblink/kanbanplus-dsh`** from **Plugins** (or pick `packages/dsh` from a local checkout; requires DSH `>= 0.2.2-rc.1`). To enable `/kb-loop` globally in DSH, link `packages/pi/skills/kb-loop` into `~/.agents/skills/kb-loop` (or install `@wayblink/kanbanplus-pi`). You immediately get:
 
 - `/kb` slash command (legacy `/ukb` alias preserved) and native board tool;
-- **KanbanPlus** right-sidebar panel & live composer chip;
+- **KanbanPlus** right-sidebar panel, top-right header shortcut & live composer chip;
 - **`/kb-loop <project>`** interactive multi-model delivery loop.
 
 ---
