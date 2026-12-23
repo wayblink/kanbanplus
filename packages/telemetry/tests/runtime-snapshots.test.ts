@@ -198,13 +198,27 @@ describe("runtime agent snapshots", () => {
     const runtimeDir = join(dir, ".ukb", "runtime-agents");
     mkdirSync(runtimeDir, { recursive: true });
     const unknown = join(runtimeDir, "operator-notes.json");
+    const unknownValid = join(runtimeDir, "operator-snapshot.json");
+    const legacyName = join(runtimeDir, "legacy-writer.json");
     const corrupt = join(runtimeDir, "broken.json");
     writeFileSync(unknown, "do not delete", "utf8");
+    writeFileSync(
+      unknownValid,
+      JSON.stringify(snapshot("operator", "pi", [agent("operator-agent")])),
+      "utf8",
+    );
+    writeFileSync(
+      legacyName,
+      JSON.stringify(snapshot("legacy-writer", "pi", [agent("legacy-agent")])),
+      "utf8",
+    );
     writeFileSync(corrupt, "{not json", "utf8");
     const staleTmp = join(runtimeDir, ".writer.json.tmp-old");
     writeFileSync(staleTmp, "partial", "utf8");
     const old = new Date(Date.now() - 10 * 60_000);
     utimesSync(unknown, old, old);
+    utimesSync(unknownValid, old, old);
+    utimesSync(legacyName, old, old);
     utimesSync(corrupt, old, old);
     utimesSync(staleTmp, old, old);
 
@@ -217,11 +231,36 @@ describe("runtime agent snapshots", () => {
     }
     expect(readRuntimeAgentsSnapshot(dir).state).toBe("missing");
     expect(readdirSync(runtimeDir).sort()).toEqual(
-      ["broken.json", "operator-notes.json"].sort(),
+      [
+        "broken.json",
+        "operator-notes.json",
+        "operator-snapshot.json",
+        "legacy-writer.json",
+      ].sort(),
     );
 
     writeRuntimeAgentSnapshot(dir, snapshot("fresh", "pi", [agent("fresh")]));
-    expect(readdirSync(runtimeDir)).toHaveLength(3);
+    expect(readdirSync(runtimeDir)).toHaveLength(5);
+  });
+
+  it("reads legacy unsuffixed snapshots but never auto-deletes them", () => {
+    const dir = tempDir();
+    const runtimeDir = join(dir, ".ukb", "runtime-agents");
+    const path = join(runtimeDir, "legacy-writer.json");
+    mkdirSync(runtimeDir, { recursive: true });
+    writeFileSync(
+      path,
+      JSON.stringify(snapshot("legacy-writer", "pi", [agent("legacy-agent")])),
+      "utf8",
+    );
+
+    expect(readRuntimeAgentsSnapshot(dir, T0).agents).toEqual([
+      expect.objectContaining({ id: "legacy-agent" }),
+    ]);
+    expect(
+      readRuntimeAgentsSnapshot(dir, new Date(T0.getTime() + 61_000)).state,
+    ).toBe("missing");
+    expect(exists(path)).toBe(true);
   });
 
   it("ignores a corrupt writer without hiding a valid writer", () => {
@@ -313,6 +352,45 @@ describe("runtime agent snapshots", () => {
     const tied = readRuntimeAgentsSnapshot(dir, T0);
     expect(tied.agents.filter((entry) => entry.id === "tie-id")).toEqual([
       expect.objectContaining({ model: "codex/model" }),
+    ]);
+  });
+
+  it("keeps a newer agent state when another writer only has a newer snapshot", () => {
+    const dir = tempDir();
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot(
+        "writer-a",
+        "codex",
+        [
+          agent("main", {
+            model: "old/state",
+            status: "idle",
+            updatedAt: new Date(T0.getTime() - 86_400_000).toISOString(),
+          }),
+        ],
+        new Date(T0.getTime() + 10_000),
+      ),
+    );
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot("writer-b", "codex", [
+        agent("main", {
+          model: "new/state",
+          status: "running",
+          updatedAt: new Date(T0.getTime() + 1_000).toISOString(),
+        }),
+      ]),
+    );
+
+    expect(
+      readRuntimeAgentsSnapshot(dir, new Date(T0.getTime() + 10_000)).agents,
+    ).toEqual([
+      expect.objectContaining({
+        id: "main",
+        model: "new/state",
+        status: "running",
+      }),
     ]);
   });
 
@@ -423,15 +501,21 @@ describe("runtime agent snapshots", () => {
     }
   });
 
-  it("normalizes agent timestamps outside the snapshot clock-skew window", () => {
+  it("normalizes only agent timestamps further than the clock-skew window into the future", () => {
     const dir = tempDir();
     const future = new Date(T0.getTime() + 365 * 24 * 60 * 60_000);
     const ancient = new Date(T0.getTime() - 365 * 24 * 60 * 60_000);
+    const boundary = new Date(T0.getTime() + 60_000);
+    const beyondBoundary = new Date(T0.getTime() + 60_001);
     writeRuntimeAgentSnapshot(
       dir,
       snapshot("clock", "pi", [
         agent("future", { updatedAt: future.toISOString() }),
         agent("ancient", { updatedAt: ancient.toISOString() }),
+        agent("boundary", { updatedAt: boundary.toISOString() }),
+        agent("beyond-boundary", {
+          updatedAt: beyondBoundary.toISOString(),
+        }),
         agent("within", {
           updatedAt: new Date(T0.getTime() + 30_000).toISOString(),
         }),
@@ -442,6 +526,8 @@ describe("runtime agent snapshots", () => {
     ) as RuntimeAgentSnapshot;
     expect(raw.agents.map((entry) => entry.updatedAt)).toEqual([
       T0.toISOString(),
+      ancient.toISOString(),
+      boundary.toISOString(),
       T0.toISOString(),
       new Date(T0.getTime() + 30_000).toISOString(),
     ]);

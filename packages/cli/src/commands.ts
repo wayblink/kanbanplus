@@ -269,12 +269,17 @@ setup:
                                      upload the local log over HTTP, keeping
                                      event and card ids (or --to postgres)
   kb heartbeat --writer-id <id> --source <harness> (--agent-id <id> | --clear | --agents-json '<JSON array>')
-                                      [--model <id>] [--cwd <path>] [--project <slug>]
-                                      [--kind main|subagent] [--status running|idle]
-                                      [--parent-id <id>]
-                                       atomically publish one, multiple, or zero
-                                       runtime agents; writer id identifies the
-                                       stable writer/session, not one agent
+                                       [--model <id>] [--cwd <path>] [--project <slug>]
+                                       [--kind main|subagent] [--status running|idle]
+                                       [--parent-id <id>]
+                                        atomically publish one, multiple, or zero
+                                        runtime agents; writer id identifies the
+                                        stable writer/session, not one agent
+  --agents-json item:
+                                       {"agentId":"main","model":null,"cwd":"/path",
+                                        "project":null,"kind":"main","status":"running",
+                                        "updatedAt":"2026-12-23T08:00:00.000Z","parentId":null}
+                                       project and parentId may be omitted
 
 priority:
   high | normal | low   normal is the default. Rows sort high → normal → low
@@ -791,6 +796,77 @@ function liveAgentsForPulse(dir: string) {
   return runtime.state === "missing" ? undefined : runtime.agents;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseHeartbeatAgents(raw: string): RuntimeAgentSample[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    throw new UsageError("--agents-json expects a valid JSON array");
+  }
+  if (!Array.isArray(parsed)) {
+    throw new UsageError("--agents-json expects a JSON array");
+  }
+  return parsed.map((value, index) => {
+    const field = (name: string) => `--agents-json agent[${index}].${name}`;
+    if (!isRecord(value)) {
+      throw new UsageError(`--agents-json agent[${index}] must be an object`);
+    }
+    if (typeof value.agentId !== "string" || value.agentId.trim() === "") {
+      throw new UsageError(`${field("agentId")} must be a non-empty string`);
+    }
+    if (value.model !== null && typeof value.model !== "string") {
+      throw new UsageError(`${field("model")} must be a string or null`);
+    }
+    if (typeof value.cwd !== "string") {
+      throw new UsageError(`${field("cwd")} must be a string`);
+    }
+    if (
+      value.project !== undefined &&
+      value.project !== null &&
+      typeof value.project !== "string"
+    ) {
+      throw new UsageError(`${field("project")} must be a string or null`);
+    }
+    if (value.kind !== "main" && value.kind !== "subagent") {
+      throw new UsageError(`${field("kind")} must be main | subagent`);
+    }
+    if (value.status !== "running" && value.status !== "idle") {
+      throw new UsageError(`${field("status")} must be running | idle`);
+    }
+    if (
+      typeof value.updatedAt !== "string" ||
+      !Number.isFinite(Date.parse(value.updatedAt))
+    ) {
+      throw new UsageError(`${field("updatedAt")} must be an ISO timestamp`);
+    }
+    if (
+      value.parentId !== undefined &&
+      value.parentId !== null &&
+      typeof value.parentId !== "string"
+    ) {
+      throw new UsageError(`${field("parentId")} must be a string or null`);
+    }
+    return {
+      agentId: value.agentId.trim(),
+      model: value.model,
+      cwd: value.cwd,
+      ...(value.project === undefined
+        ? {}
+        : { project: value.project as string | null }),
+      kind: value.kind,
+      status: value.status,
+      updatedAt: value.updatedAt,
+      ...(value.parentId === undefined
+        ? {}
+        : { parentId: value.parentId as string | null }),
+    };
+  });
+}
+
 function runHeartbeat(
   flags: Record<string, string | true>,
   io: Io,
@@ -798,9 +874,28 @@ function runHeartbeat(
 ): number {
   const writerId = flagString(flags, "writer-id")?.trim();
   const source = flagString(flags, "source")?.trim();
-  const agentId = flagString(flags, "agent-id")?.trim();
-  const clear = flags.clear === true;
-  const agentsJson = flagString(flags, "agents-json");
+  const rawAgentId = flagString(flags, "agent-id");
+  if (flags["agent-id"] !== undefined && rawAgentId === undefined) {
+    throw new UsageError("--agent-id expects a non-empty string");
+  }
+  const agentId = rawAgentId?.trim();
+  if (rawAgentId !== undefined && !agentId) {
+    throw new UsageError("--agent-id expects a non-empty string");
+  }
+  if (
+    flags.clear !== undefined &&
+    flags.clear !== true &&
+    flags.clear !== "true" &&
+    flags.clear !== "false"
+  ) {
+    throw new UsageError("--clear expects true | false");
+  }
+  const clear = flags.clear === true || flags.clear === "true";
+  const rawAgentsJson = flagString(flags, "agents-json");
+  if (flags["agents-json"] !== undefined && rawAgentsJson === undefined) {
+    throw new UsageError("--agents-json expects a JSON array");
+  }
+  const agentsJson = rawAgentsJson;
   if (!writerId || !source) {
     throw new UsageError(
       "ukb heartbeat needs --writer-id <id> --source <harness> and one of --agent-id, --agents-json, --clear",
@@ -816,16 +911,7 @@ function runHeartbeat(
   }
   let batchAgents: RuntimeAgentSample[] = [];
   if (agentsJson !== undefined) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(agentsJson) as unknown;
-    } catch {
-      throw new UsageError("--agents-json expects a valid JSON array");
-    }
-    if (!Array.isArray(parsed)) {
-      throw new UsageError("--agents-json expects a JSON array");
-    }
-    batchAgents = parsed as RuntimeAgentSample[];
+    batchAgents = parseHeartbeatAgents(agentsJson);
   }
   const kind = flagString(flags, "kind") ?? "main";
   if (kind !== "main" && kind !== "subagent") {

@@ -35,6 +35,7 @@ import {
   polylinePath,
   previewCards,
   resolveDocRef,
+  runtimeSourceChipProps,
   rewriteDocRefs,
   sortCards,
   searchQuery,
@@ -66,6 +67,17 @@ describe("live source compatibility", () => {
     expect(isRuntimeLiveSource("dsh")).toBe(true);
     expect(isRuntimeLiveSource("board")).toBe(false);
     expect(isRuntimeLiveSource(undefined)).toBe(false);
+  });
+
+  it("renders legacy dsh telemetry with the runtime source chip", () => {
+    expect(runtimeSourceChipProps("dsh")).toEqual({
+      className: "cockpit-source-chip runtime",
+      labelKey: "insights.liveSourceRuntime",
+    });
+    expect(runtimeSourceChipProps("board")).toEqual({
+      className: "cockpit-source-chip board",
+      labelKey: "insights.liveSourceBoard",
+    });
   });
 });
 

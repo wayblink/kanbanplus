@@ -487,6 +487,8 @@ describe("board commands", () => {
 
     const help = await run(["help"], dir);
     expect(help.out.join("\n")).toContain("kb — KanbanPlus command line");
+    expect(help.out.join("\n")).toContain('"agentId":"main"');
+    expect(help.out.join("\n")).toContain('"parentId":null');
   });
 
   it("documents the Pi panel in its own gui section", async () => {
@@ -617,7 +619,7 @@ describe("board commands", () => {
       dir,
     );
     await run(
-      ["heartbeat", "--writer-id", "session", "--source", "pi", "--clear"],
+      ["heartbeat", "--writer-id", "session", "--source", "pi", "--clear=true"],
       dir,
     );
     expect(readRuntimeAgentsSnapshot(dir)).toEqual({
@@ -628,6 +630,27 @@ describe("board commands", () => {
       readFileSync(runtimeSnapshotPath(dir, "session"), "utf8"),
     ) as RuntimeAgentSnapshot;
     expect(raw.agents).toEqual([]);
+  });
+
+  it("reports an empty --agent-id as a usage error", async () => {
+    const dir = tempDir();
+    await expect(
+      runCommand(
+        [
+          "heartbeat",
+          "--writer-id",
+          "session",
+          "--source",
+          "pi",
+          "--agent-id",
+          "",
+        ],
+        makeIo(dir),
+      ),
+    ).rejects.toMatchObject({
+      name: "UsageError",
+      message: expect.stringMatching(/--agent-id.*non-empty/iu),
+    });
   });
 
   it("writes multiple agents from one JSON batch atomically", async () => {
@@ -745,6 +768,66 @@ describe("board commands", () => {
         makeIo(dir),
       ),
     ).rejects.toThrow(/runs on the machine that owns the store/u);
+  });
+
+  it("reports the agent index and field for invalid --agents-json entries", async () => {
+    const dir = tempDir();
+    const validAgent = {
+      agentId: "main",
+      model: null,
+      cwd: dir,
+      kind: "main",
+      status: "running",
+      updatedAt: new Date().toISOString(),
+    };
+    const invalidAgents: Array<[unknown, RegExp]> = [
+      [null, /agent\[0\].*object/iu],
+      [{ ...validAgent, agentId: undefined }, /agent\[0\]\.agentId/iu],
+      [{ ...validAgent, agentId: 42 }, /agent\[0\]\.agentId/iu],
+      [{ ...validAgent, cwd: undefined }, /agent\[0\]\.cwd/iu],
+      [{ ...validAgent, kind: "worker" }, /agent\[0\]\.kind/iu],
+      [{ ...validAgent, status: "paused" }, /agent\[0\]\.status/iu],
+      [{ ...validAgent, updatedAt: "not-a-date" }, /agent\[0\]\.updatedAt/iu],
+      [{ ...validAgent, model: 42 }, /agent\[0\]\.model/iu],
+      [{ ...validAgent, project: 42 }, /agent\[0\]\.project/iu],
+      [{ ...validAgent, parentId: 42 }, /agent\[0\]\.parentId/iu],
+    ];
+    for (const [entry, message] of invalidAgents) {
+      await expect(
+        runCommand(
+          [
+            "heartbeat",
+            "--writer-id",
+            "batch",
+            "--source",
+            "codex",
+            "--agents-json",
+            JSON.stringify([entry]),
+          ],
+          makeIo(dir),
+        ),
+      ).rejects.toMatchObject({
+        name: "UsageError",
+        message: expect.stringMatching(message),
+      });
+    }
+    await expect(
+      runCommand(
+        [
+          "heartbeat",
+          "--writer-id",
+          "batch",
+          "--source",
+          "codex",
+          "--agents-json",
+          JSON.stringify([validAgent, { ...validAgent, cwd: 42 }]),
+        ],
+        makeIo(dir),
+      ),
+    ).rejects.toMatchObject({
+      name: "UsageError",
+      message: expect.stringMatching(/agent\[1\]\.cwd/iu),
+    });
   });
 
   it("keeps the gui section in step with the Pi extension's own help", async () => {

@@ -339,6 +339,17 @@ export function isRuntimeLiveSource(source) {
   return source === "runtime" || source === "dsh";
 }
 
+/** Presentation shared by the cockpit source chip and its render regression. */
+export function runtimeSourceChipProps(source) {
+  const runtime = isRuntimeLiveSource(source);
+  return {
+    className: `cockpit-source-chip ${runtime ? "runtime" : "board"}`,
+    labelKey: runtime
+      ? "insights.liveSourceRuntime"
+      : "insights.liveSourceBoard",
+  };
+}
+
 const HTML_ESCAPES = {
   "&": "&amp;",
   "<": "&lt;",
@@ -4315,18 +4326,11 @@ function startApp() {
       insightEl("h2", "cockpit-heading", t("insights.pulseTitle")),
       insightEl("span", "cockpit-sub", t("insights.pulseLead")),
     );
+    const sourceChip = runtimeSourceChipProps(live.source);
     const controls = insightEl("div", "cockpit-controls");
     controls.append(
       pulseProjectSelect(data.projects ?? []),
-      insightEl(
-        "span",
-        `cockpit-source-chip ${liveFromRuntime ? "runtime" : "board"}`,
-        t(
-          liveFromRuntime
-            ? "insights.liveSourceRuntime"
-            : "insights.liveSourceBoard",
-        ),
-      ),
+      insightEl("span", sourceChip.className, t(sourceChip.labelKey)),
       insightEl("span", "cockpit-live-pill", "LIVE · SSE"),
     );
     head.append(titleWrap, controls);

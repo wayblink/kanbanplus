@@ -13,6 +13,9 @@
  *
  * TTL is measured from the writer snapshot's `updatedAt` (default 60 seconds).
  * A small clock-skew allowance accepts timestamps up to 60 seconds in the future.
+ * Agent timestamps further into the future than that allowance are normalized
+ * to the snapshot time on both write and read; valid past timestamps are kept so
+ * an old agent state cannot become fresh merely because its writer file is new.
  * Agent `status` is supplied by the writer: `running` is active work; `idle` is
  * online but not currently executing. An idle main agent with a running descendant
  * is counted as orchestrating by Insights, not as idle.
@@ -165,7 +168,7 @@ function parseAgent(
   const agentTime = timestamp(value.updatedAt);
   if (strict && agentTime === null) return null;
   const updatedAt =
-    agentTime === null || Math.abs(agentTime - snapshotTime) > CLOCK_SKEW_MS
+    agentTime === null || agentTime > snapshotTime + CLOCK_SKEW_MS
       ? snapshotUpdatedAt
       : (value.updatedAt as string);
   return {
@@ -286,13 +289,10 @@ function readJson(path: string): unknown {
 }
 
 function isManagedSnapshotName(name: string): boolean {
-  // Accept the original unsuffixed spelling during migration, plus the
-  // collision-resistant spelling written by this version. Other JSON is not
-  // ours to remove merely because it lives in the runtime directory.
-  return (
-    /^[a-z0-9][a-z0-9._-]*-[a-f0-9]{12}\.json$/u.test(name) ||
-    /^[A-Za-z0-9._-]{1,80}\.json$/u.test(name)
-  );
+  // Only filenames produced by this version are safe to auto-remove. Legacy
+  // unsuffixed snapshots remain readable, but an unknown JSON document that
+  // happens to live in this directory is not ours to delete.
+  return /^[a-z0-9][a-z0-9._-]*-[a-f0-9]{12}\.json$/u.test(name);
 }
 
 function removeIfPresent(path: string): void {
@@ -317,10 +317,9 @@ export function readRuntimeAgentsSnapshot(
   const runtimeDir = join(dir, RUNTIME_DIR, RUNTIME_FILES_DIR);
   let names: string[] = [];
   try {
-    names = readdirSync(runtimeDir, { withFileTypes: true })
-      .filter((entry) => entry.isFile())
-      .map((entry) => entry.name)
-      .sort();
+    // Do not rely on Dirent.isFile(): NFS and some network filesystems report
+    // d_type as unknown. Filter by suffix, then let statSync verify the type.
+    names = readdirSync(runtimeDir).sort();
   } catch {
     // A missing directory is the normal "no runtime" state.
   }
@@ -330,7 +329,10 @@ export function readRuntimeAgentsSnapshot(
     if (!/^\..+\.json\.tmp-/u.test(name)) continue;
     const path = join(runtimeDir, name);
     try {
-      if (statSync(path).mtimeMs < oldestTemporaryFile) removeIfPresent(path);
+      const stat = statSync(path);
+      if (stat.isFile() && stat.mtimeMs < oldestTemporaryFile) {
+        removeIfPresent(path);
+      }
     } catch {
       // A concurrent writer or reader already removed it.
     }
@@ -344,6 +346,7 @@ export function readRuntimeAgentsSnapshot(
     } catch {
       continue;
     }
+    if (!before.isFile()) continue;
     const parsed = parseSnapshot(readJson(path));
     if (parsed) {
       if (isFresh(parsed.updatedAt, now, maxAgeMs)) {
@@ -354,8 +357,10 @@ export function readRuntimeAgentsSnapshot(
       ) {
         try {
           const after = statSync(path);
-          // A writer may have atomically replaced an expired snapshot while we
-          // were reading it. Never unlink that newer, active document.
+          // Reduce the stat→unlink race by refusing to remove a file whose
+          // identity or metadata changed while we were reading it. This is a
+          // best-effort guard, not a guarantee against a replacement after the
+          // second stat.
           if (
             after.ino === before.ino &&
             after.mtimeMs === before.mtimeMs &&
