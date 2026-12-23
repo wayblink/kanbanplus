@@ -237,12 +237,35 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * Resolve the optional theme service without reading a Cordis property
+     * that was not injected: `ctx.theme` throws until a plugin declares it in
+     * `inject`, while `ctx.get("theme")` is the supported optional lookup.
+     */
     function hostColorScheme(ctx) {
+      let theme;
+      if (typeof ctx?.get === "function") {
+        try {
+          theme = ctx.get("theme");
+        } catch {
+          theme = undefined;
+        }
+      }
+      if (theme === undefined) {
+        try {
+          theme = ctx?.theme;
+        } catch {
+          theme = undefined;
+        }
+      }
       try {
-        const theme = ctx?.theme ?? ctx?.get?.("theme");
-        return theme?.getTheme().active.colorScheme === "dark"
-          ? "dark"
-          : "light";
+        const snapshot =
+          typeof theme?.getTheme === "function" ? theme.getTheme() : theme;
+        const scheme =
+          snapshot === "dark" || snapshot === "light"
+            ? snapshot
+            : (snapshot?.active?.colorScheme ?? snapshot?.colorScheme);
+        return scheme === "dark" ? "dark" : "light";
       } catch {
         return "light";
       }
@@ -305,6 +328,64 @@ window.__ModuleLoader__.load({
         "--dsw-alias-state-success-primary": palette.success,
         "--dsw-alias-state-warn-primary": palette.warn,
         "--dsw-alias-state-error-primary": palette.danger,
+      };
+    }
+
+    /**
+     * Tooltip and state-pill colours are explicit per scheme. The Host's
+     * `--dsw-alias-bg-overlay` is mid-gray in its dark theme (#61666b), so
+     * small semantic labels mixed onto it drop below WCAG AA 4.5:1. The
+     * foreground/background pairs below are verified in render.test.js.
+     */
+    const COCKPIT_THEME = {
+      light: {
+        surface: "#ffffff",
+        text: "#172033",
+        muted: "#4b5563",
+        projectBg: "#e0f2fe",
+        projectText: "#075985",
+        stateBg: "#eef2f7",
+        stateText: "#172033",
+        doneBg: "#dcfce7",
+        doneText: "#065f46",
+        reviewBg: "#ede9fe",
+        reviewText: "#5b21b6",
+        doingBg: "#e0f2fe",
+        doingText: "#075985",
+      },
+      dark: {
+        surface: "#0f172a",
+        text: "#e6edf8",
+        muted: "#b7c4d8",
+        projectBg: "#12354a",
+        projectText: "#a5e3ff",
+        stateBg: "#263244",
+        stateText: "#f1f5f9",
+        doneBg: "#123a30",
+        doneText: "#8ff0c8",
+        reviewBg: "#2e2356",
+        reviewText: "#d8ccff",
+        doingBg: "#12354a",
+        doingText: "#a5e3ff",
+      },
+    };
+
+    function cockpitThemeStyle(dark) {
+      const palette = COCKPIT_THEME[dark ? "dark" : "light"];
+      return {
+        "--kp-tip-surface": palette.surface,
+        "--kp-tip-text": palette.text,
+        "--kp-tip-muted": palette.muted,
+        "--kp-tip-proj-bg": palette.projectBg,
+        "--kp-tip-proj-text": palette.projectText,
+        "--kp-tip-state-bg": palette.stateBg,
+        "--kp-tip-state-text": palette.stateText,
+        "--kp-tip-done-bg": palette.doneBg,
+        "--kp-tip-done-text": palette.doneText,
+        "--kp-tip-review-bg": palette.reviewBg,
+        "--kp-tip-review-text": palette.reviewText,
+        "--kp-tip-doing-bg": palette.doingBg,
+        "--kp-tip-doing-text": palette.doingText,
       };
     }
 
@@ -3176,9 +3257,9 @@ window.__ModuleLoader__.load({
   padding: 11px 13px;
   border-radius: 12px;
   border: 1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary, #34d399) 45%, transparent);
-  background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.95)));
+  background: var(--kp-tip-surface, var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.95))));
   box-shadow: 0 14px 36px rgba(15, 23, 42, 0.24);
-  color: var(--dsw-alias-label-primary, #f8fafc);
+  color: var(--kp-tip-text, var(--dsw-alias-label-primary, #f8fafc));
   pointer-events: none;
 }
 .kp-cockpit .kp-tip-top {
@@ -3192,13 +3273,13 @@ window.__ModuleLoader__.load({
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
   font-weight: 700;
-  color: var(--dsw-alias-label-secondary, #94a3b8);
+  color: var(--kp-tip-muted, var(--dsw-alias-label-secondary, #94a3b8));
 }
 .kp-cockpit .kp-tip-proj {
   padding: 2px 7px;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 16%, transparent);
-  color: var(--kp-accent-text, var(--dsw-alias-brand-primary, #7dd3fc));
+  background: var(--kp-tip-proj-bg, color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 16%, transparent));
+  color: var(--kp-tip-proj-text, var(--kp-accent-text, var(--dsw-alias-brand-primary, #7dd3fc)));
   font-size: 10.5px;
   font-weight: 600;
 }
@@ -3207,7 +3288,7 @@ window.__ModuleLoader__.load({
   font-size: 12.5px;
   font-weight: 650;
   line-height: 1.4;
-  color: var(--dsw-alias-label-primary, #f8fafc);
+  color: var(--kp-tip-text, var(--dsw-alias-label-primary, #f8fafc));
   overflow-wrap: anywhere;
 }
 .kp-cockpit .kp-tip-flow {
@@ -3221,22 +3302,22 @@ window.__ModuleLoader__.load({
 .kp-cockpit .kp-tip-state {
   padding: 2px 7px;
   border-radius: 5px;
-  background: color-mix(in srgb, var(--dsw-alias-label-secondary, #94a3b8) 18%, transparent);
-  color: var(--dsw-alias-label-primary, #e2e8f0);
+  background: var(--kp-tip-state-bg, color-mix(in srgb, var(--dsw-alias-label-secondary, #94a3b8) 18%, transparent));
+  color: var(--kp-tip-state-text, var(--dsw-alias-label-primary, #e2e8f0));
 }
 .kp-cockpit .kp-tip-to-done {
-  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #34d399) 18%, transparent);
-  color: var(--kp-success-text, var(--dsw-alias-state-success-primary, #6ee7b7));
+  background: var(--kp-tip-done-bg, color-mix(in srgb, var(--dsw-alias-state-success-primary, #34d399) 18%, transparent));
+  color: var(--kp-tip-done-text, var(--kp-success-text, var(--dsw-alias-state-success-primary, #6ee7b7)));
 }
 .kp-cockpit .kp-tip-to-review {
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #a78bfa) 18%, transparent);
-  color: color-mix(in srgb, var(--dsw-alias-brand-primary, #a78bfa) 70%, var(--dsw-alias-label-primary, #c4b5fd));
+  background: var(--kp-tip-review-bg, color-mix(in srgb, var(--dsw-alias-brand-primary, #a78bfa) 18%, transparent));
+  color: var(--kp-tip-review-text, color-mix(in srgb, var(--dsw-alias-brand-primary, #a78bfa) 70%, var(--dsw-alias-label-primary, #c4b5fd)));
 }
 .kp-cockpit .kp-tip-to-doing {
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 18%, transparent);
-  color: var(--kp-accent-text, var(--dsw-alias-brand-primary, #7dd3fc));
+  background: var(--kp-tip-doing-bg, color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 18%, transparent));
+  color: var(--kp-tip-doing-text, var(--kp-accent-text, var(--dsw-alias-brand-primary, #7dd3fc)));
 }
-.kp-cockpit .kp-tip-arrow { color: var(--kp-muted-text, var(--dsw-alias-label-tertiary, #64748b)); }
+.kp-cockpit .kp-tip-arrow { color: var(--kp-tip-muted, var(--kp-muted-text, var(--dsw-alias-label-tertiary, #64748b))); }
 .kp-cockpit .kp-tip-foot {
   display: flex;
   justify-content: space-between;
@@ -3244,7 +3325,7 @@ window.__ModuleLoader__.load({
   padding-top: 6px;
   border-top: 1px solid var(--dsw-alias-border-l2, rgba(148, 163, 184, 0.16));
   font-size: 10.5px;
-  color: var(--dsw-alias-label-secondary, #94a3b8);
+  color: var(--kp-tip-muted, var(--dsw-alias-label-secondary, #94a3b8));
 }
 @container kp-cockpit (max-width: 760px) {
   .kp-cockpit .kp-row-live,
@@ -3272,11 +3353,29 @@ window.__ModuleLoader__.load({
 `;
 
     const COCKPIT_ACTIONS = [
-      { key: "claim", label: "Claim", color: "#38bdf8" },
-      { key: "review", label: "Review", color: "#a78bfa" },
-      { key: "done", label: "Done", color: "#34d399" },
-      { key: "move", label: "Other moves", color: "#fbbf24" },
+      { key: "claim", label: "Claim" },
+      { key: "review", label: "Review" },
+      { key: "done", label: "Done" },
+      { key: "move", label: "Other moves" },
     ];
+
+    // One hue per action and per scheme. The dark set belongs to the midnight
+    // surface; the light set is deliberately deeper so dots and legend swatches
+    // clear 3:1 on white and on the light panel's #f3f6fb base.
+    const SCATTER_COLORS = {
+      light: {
+        claim: "#0369a1",
+        review: "#6d28d9",
+        done: "#047857",
+        move: "#b45309",
+      },
+      dark: {
+        claim: "#7dd3fc",
+        review: "#c4b5fd",
+        done: "#34d399",
+        move: "#fbbf24",
+      },
+    };
 
     /** Inject the cockpit stylesheet once; a no-op without a DOM. */
     function useCockpitStyle() {
@@ -3760,6 +3859,7 @@ window.__ModuleLoader__.load({
       collapsed = false,
       setCollapsed,
       onOpenCard,
+      dark = false,
     }) {
       // Live status and historical numbers share a payload but not a lifetime:
       // a range switch keeps the live snapshot while the new history loads,
@@ -3767,6 +3867,7 @@ window.__ModuleLoader__.load({
       // reachable.
       const rawPulse = pulseInput ?? data?.last24h ?? null;
       const hasPulse = rawPulse !== null && typeof rawPulse === "object";
+      const scatterColors = SCATTER_COLORS[dark ? "dark" : "light"];
       const pulse = hasPulse ? rawPulse : EMPTY_COCKPIT_PULSE;
       const liveData = liveInput ?? data?.live ?? null;
       const live =
@@ -4085,7 +4186,7 @@ window.__ModuleLoader__.load({
               "aria-pressed": off ? "false" : "true",
               onClick: () => toggleAction(spec.key),
             },
-            h("i", { style: { background: spec.color } }),
+            h("i", { style: { background: scatterColors[spec.key] } }),
             spec.label,
             h(
               "span",
@@ -4222,12 +4323,12 @@ window.__ModuleLoader__.load({
               },
               h("stop", {
                 offset: "0%",
-                stopColor: "#38bdf8",
+                stopColor: scatterColors.claim,
                 stopOpacity: 0.22,
               }),
               h("stop", {
                 offset: "100%",
-                stopColor: "#38bdf8",
+                stopColor: scatterColors.claim,
                 stopOpacity: 0.01,
               }),
             ),
@@ -4302,11 +4403,14 @@ window.__ModuleLoader__.load({
         );
 
         const colorByAction = Object.fromEntries(
-          COCKPIT_ACTIONS.map((action) => [action.key, action.color]),
+          COCKPIT_ACTIONS.map((action) => [
+            action.key,
+            scatterColors[action.key] ?? scatterColors.move,
+          ]),
         );
         for (const entry of placed) {
           const item = entry.item;
-          const color = colorByAction[item.action] ?? "#fbbf24";
+          const color = colorByAction[item.action] ?? scatterColors.move;
           const hiddenDot = hidden.has(item.action);
           const label = `#${item.cardId} ${item.title}: ${item.from} to ${item.to}`;
           svgChildren.push(
@@ -4813,6 +4917,7 @@ window.__ModuleLoader__.load({
             background: P.base,
             color: P.text,
             ...panelThemeStyle(themeMode, dark),
+            ...cockpitThemeStyle(dark),
           },
         },
         h(
@@ -4983,6 +5088,7 @@ window.__ModuleLoader__.load({
               collapsed: Boolean(cockpitCollapsed),
               setCollapsed: toggleCockpit,
               onOpenCard: openCardFromCockpit,
+              dark,
             })
           : null,
         status === "loading"

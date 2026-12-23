@@ -1197,6 +1197,9 @@ function loadClient(hookValues, state, options = {}) {
   const fetched = [];
   const themeListeners = new Map();
   const storage = options.storage ?? new Map();
+  const themeService =
+    options.theme === undefined ? null : { getTheme: () => options.theme };
+  const themeViaGet = options.themeViaGet === true && themeService !== null;
   const context = {
     effect: (fn) => {
       const disposer = fn();
@@ -1214,13 +1217,6 @@ function loadClient(hookValues, state, options = {}) {
     },
     sidebarRightTabs: { register: () => () => {} },
     sidebarRight: { openTab: () => {} },
-    ...(options.theme === undefined
-      ? {}
-      : {
-          theme: {
-            getTheme: () => options.theme,
-          },
-        }),
     on(event, listener) {
       const listeners = themeListeners.get(event) ?? new Set();
       listeners.add(listener);
@@ -1228,6 +1224,22 @@ function loadClient(hookValues, state, options = {}) {
       return () => listeners.delete(listener);
     },
   };
+  if (themeService !== null) {
+    if (themeViaGet) {
+      context.get = (name) => (name === "theme" ? themeService : undefined);
+      // Define after the literal: spreading an accessor would invoke it.
+      Object.defineProperty(context, "theme", {
+        enumerable: true,
+        // Cordis 4.2.1 throws when reading a service that was not injected;
+        // optional lookups use ctx.get instead and do not depend on inject.
+        get() {
+          throw new Error('cannot get property "theme" without inject');
+        },
+      });
+    } else {
+      context.theme = themeService;
+    }
+  }
 
   let hookIndex = 0;
   const React = {
@@ -1235,9 +1247,14 @@ function loadClient(hookValues, state, options = {}) {
     // Hooks read the caller's array by position, and the setter writes it
     // back, so a test can click a control and render again to see the state
     // change. `render` resets the cursor: the panel is re-called per click.
-    useState: () => {
+    useState: (initial) => {
       const index = hookIndex;
       hookIndex += 1;
+      // Mirror React: an omitted slot means the component's lazy initializer
+      // runs. Existing tests pre-fill state slots, so they keep their values.
+      if (!(index in hookValues)) {
+        hookValues[index] = typeof initial === "function" ? initial() : initial;
+      }
       return [
         hookValues[index],
         (next) => {
@@ -1281,11 +1298,15 @@ function loadClient(hookValues, state, options = {}) {
     setInterval: () => 0,
     clearInterval: () => {},
     location: { origin: "http://example", href: "http://example/" },
-    localStorage: {
-      getItem: (key) => storage.get(key) ?? null,
-      setItem: (key, value) => storage.set(key, value),
-      removeItem: (key) => storage.delete(key),
-    },
+    ...(options.noLocalStorage === true
+      ? {}
+      : {
+          localStorage: options.localStorage ?? {
+            getItem: (key) => storage.get(key) ?? null,
+            setItem: (key, value) => storage.set(key, value),
+            removeItem: (key) => storage.delete(key),
+          },
+        }),
     URL,
     console,
   };
@@ -1350,6 +1371,7 @@ function panelStateSlots({
   cockpitNonce = 0,
   themeMode = "system",
   hostScheme = "light",
+  deferThemeInit = false,
 } = {}) {
   return [
     {
@@ -1376,8 +1398,9 @@ function panelStateSlots({
     hiddenActions,
     tip,
     cockpitCollapsed,
-    themeMode,
-    hostScheme,
+    // Under deferThemeInit the theme slots are left unset so usePanelTheme's
+    // own useState initializers read storage and the Host context.
+    ...(deferThemeInit ? [] : [themeMode, hostScheme]),
   ];
 }
 
@@ -1398,6 +1421,9 @@ function renderPanel(options = {}) {
       fetch: options.fetch,
       storage: options.storage,
       theme: options.theme,
+      themeViaGet: options.themeViaGet,
+      localStorage: options.localStorage,
+      noLocalStorage: options.noLocalStorage,
     },
   );
   const panel = registered.get(
@@ -1429,6 +1455,9 @@ function interactivePanel(options = {}) {
       fetch: options.fetch,
       storage: options.storage,
       theme: options.theme,
+      themeViaGet: options.themeViaGet,
+      localStorage: options.localStorage,
+      noLocalStorage: options.noLocalStorage,
       windowOpen: options.windowOpen,
       createElement: options.createElement,
     },
@@ -1921,6 +1950,423 @@ test("theme storage and Host scheme readers handle saved, invalid and missing va
     "the optional theme service can be resolved through ctx.get",
   );
   assert.equal(saved.internals.hostColorScheme({}), "light");
+});
+
+/** The theme control in the panel header, as a clickable element. */
+function themeControl(tree) {
+  const button = elementNodes(tree).find(
+    (node) => node.props?.["data-action"] === "cycle-theme",
+  );
+  assert.ok(button, "the theme cycle control is rendered");
+  return button;
+}
+
+test("an uninjected Host theme getter still starts in follow-dark", () => {
+  const panel = interactivePanel({
+    theme: themeSnapshot("dark"),
+    themeViaGet: true,
+    deferThemeInit: true,
+  });
+  let dispose = () => {};
+  try {
+    let tree = panel.render();
+    dispose = panel.flushEffects();
+    assert.equal(
+      tree.props["data-kp-theme"],
+      "dark",
+      "the mount initializer resolves the optional theme service through ctx.get",
+    );
+    assert.equal(tree.props["data-kp-theme-mode"], "system");
+    assert.match(textOf(themeControl(tree)), /Follow DSH/);
+
+    themeControl(tree).props.onClick();
+    tree = panel.render();
+    assert.equal(
+      tree.props["data-kp-theme"],
+      "light",
+      "the first click forces light",
+    );
+    assert.equal(tree.props["data-kp-theme-mode"], "light");
+
+    themeControl(tree).props.onClick();
+    tree = panel.render();
+    assert.equal(tree.props["data-kp-theme"], "dark");
+
+    themeControl(tree).props.onClick();
+    tree = panel.render();
+    assert.equal(
+      tree.props["data-kp-theme-mode"],
+      "system",
+      "a third click returns to Follow DSH",
+    );
+    assert.equal(
+      tree.props["data-kp-theme"],
+      "dark",
+      "returning to follow remembers the Host dark scheme without a theme/change event",
+    );
+  } finally {
+    dispose();
+  }
+});
+
+test("hostColorScheme prefers ctx.get and tolerates a throwing property getter", () => {
+  const client = loadClient([], board(), {
+    theme: themeSnapshot("dark"),
+    themeViaGet: true,
+  });
+  const service = { getTheme: () => themeSnapshot("dark") };
+  const cordisLike = {
+    get(name) {
+      return name === "theme" ? service : undefined;
+    },
+    get theme() {
+      throw new Error('cannot get property "theme" without inject');
+    },
+  };
+  assert.equal(client.internals.hostColorScheme(cordisLike), "dark");
+  assert.equal(
+    client.internals.hostColorScheme({
+      get: () => ({ colorScheme: "dark" }),
+    }),
+    "dark",
+    "a theme service exposing its scheme directly is understood",
+  );
+  assert.equal(client.internals.hostColorScheme({ get: () => "dark" }), "dark");
+  assert.equal(
+    client.internals.hostColorScheme({
+      get: () => {
+        throw new Error("theme service unavailable");
+      },
+    }),
+    "light",
+    "a missing optional theme service falls back to light without throwing",
+  );
+  assert.equal(
+    client.internals.hostColorScheme({
+      get theme() {
+        throw new Error('cannot get property "theme" without inject');
+      },
+    }),
+    "light",
+    "a throwing property getter without ctx.get is still caught",
+  );
+});
+
+test("a saved theme choice survives a real remount through the mount initializer", () => {
+  const storage = new Map();
+  const first = interactivePanel({
+    storage,
+    theme: themeSnapshot("dark"),
+    themeViaGet: true,
+    deferThemeInit: true,
+  });
+  let tree = first.render();
+  let dispose = first.flushEffects();
+  try {
+    assert.equal(tree.props["data-kp-theme"], "dark");
+    themeControl(tree).props.onClick();
+    tree = first.render();
+    assert.equal(tree.props["data-kp-theme-mode"], "light");
+    assert.equal(tree.props["data-kp-theme"], "light");
+    assert.equal(storage.get("ukb.panel.theme"), "light");
+  } finally {
+    dispose();
+  }
+
+  const second = interactivePanel({
+    storage,
+    theme: themeSnapshot("light"),
+    themeViaGet: true,
+    deferThemeInit: true,
+  });
+  tree = second.render();
+  dispose = second.flushEffects();
+  try {
+    assert.equal(
+      tree.props["data-kp-theme-mode"],
+      "light",
+      "the remount reads the persisted light override instead of defaulting to follow",
+    );
+    assert.equal(tree.props["data-kp-theme"], "light");
+    themeControl(tree).props.onClick();
+    tree = second.render();
+    assert.equal(tree.props["data-kp-theme-mode"], "dark");
+    themeControl(tree).props.onClick();
+    tree = second.render();
+    assert.equal(tree.props["data-kp-theme-mode"], "system");
+    assert.equal(
+      tree.props["data-kp-theme"],
+      "light",
+      "follow after remount adopts the current light Host",
+    );
+    assert.equal(storage.has("ukb.panel.theme"), false);
+  } finally {
+    dispose();
+  }
+});
+
+test("the theme control works without localStorage", () => {
+  const panel = interactivePanel({
+    theme: themeSnapshot("dark"),
+    themeViaGet: true,
+    deferThemeInit: true,
+    noLocalStorage: true,
+  });
+  let dispose = () => {};
+  try {
+    let tree = panel.render();
+    dispose = panel.flushEffects();
+    assert.equal(tree.props["data-kp-theme-mode"], "system");
+    assert.equal(tree.props["data-kp-theme"], "dark");
+    themeControl(tree).props.onClick();
+    tree = panel.render();
+    assert.equal(tree.props["data-kp-theme-mode"], "light");
+    assert.equal(tree.props["data-kp-theme"], "light");
+    themeControl(tree).props.onClick();
+    tree = panel.render();
+    assert.equal(tree.props["data-kp-theme-mode"], "dark");
+    themeControl(tree).props.onClick();
+    tree = panel.render();
+    assert.equal(tree.props["data-kp-theme-mode"], "system");
+    assert.equal(tree.props["data-kp-theme"], "dark");
+  } finally {
+    dispose();
+  }
+});
+
+test("a storage API throwing on read, write and remove never disables theming", () => {
+  const calls = { read: 0, write: 0, remove: 0 };
+  const localStorage = {
+    getItem() {
+      calls.read += 1;
+      throw new Error("storage blocked");
+    },
+    setItem() {
+      calls.write += 1;
+      throw new Error("storage blocked");
+    },
+    removeItem() {
+      calls.remove += 1;
+      throw new Error("storage blocked");
+    },
+  };
+  const panel = interactivePanel({
+    theme: themeSnapshot("light"),
+    themeViaGet: true,
+    deferThemeInit: true,
+    localStorage,
+  });
+  let dispose = () => {};
+  try {
+    let tree = panel.render();
+    dispose = panel.flushEffects();
+    assert.equal(tree.props["data-kp-theme-mode"], "system");
+    assert.equal(tree.props["data-kp-theme"], "light");
+    assert.ok(calls.read >= 1, "the saved-mode read was attempted and caught");
+
+    themeControl(tree).props.onClick();
+    tree = panel.render();
+    assert.equal(tree.props["data-kp-theme-mode"], "light");
+    assert.ok(calls.write >= 1, "the light write was attempted and caught");
+
+    themeControl(tree).props.onClick();
+    tree = panel.render();
+    assert.equal(tree.props["data-kp-theme-mode"], "dark");
+    themeControl(tree).props.onClick();
+    tree = panel.render();
+    assert.equal(tree.props["data-kp-theme-mode"], "system");
+    assert.ok(
+      calls.remove >= 1,
+      "the follow-mode remove was attempted and caught",
+    );
+  } finally {
+    dispose();
+  }
+});
+
+/** sRGB hex channels accepted by the WCAG contrast helpers below. */
+function hexChannels(color) {
+  assert.match(
+    color,
+    /^#[0-9a-fA-F]{6}$/,
+    `expected a six-digit hex color, got ${color}`,
+  );
+  return [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16));
+}
+
+function relativeLuminance(color) {
+  const linear = hexChannels(color).map((channel) => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+}
+
+function contrastRatio(foreground, background) {
+  const [lighter, darker] = [
+    relativeLuminance(foreground),
+    relativeLuminance(background),
+  ].sort((a, b) => b - a);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/** A board + cockpit answer covering every scatter action. */
+function contrastState() {
+  const state = board();
+  state.live = {
+    doing: 1,
+    review: 1,
+    todo: 1,
+    activeAgents: 1,
+    mainAgents: 1,
+    subagents: 0,
+    source: "runtime",
+    models: [],
+  };
+  const now = Date.now();
+  state.last24h = pulse24h([
+    transition(1, 601, "claim", "todo", "doing", {
+      title: "Claim dot",
+      ts: new Date(now - 4 * 60_000).toISOString(),
+    }),
+    transition(2, 602, "review", "doing", "review", {
+      title: "Review dot",
+      ts: new Date(now - 3 * 60_000).toISOString(),
+    }),
+    transition(3, 603, "done", "review", "done", {
+      title: "Done dot",
+      ts: new Date(now - 2 * 60_000).toISOString(),
+    }),
+    transition(4, 604, "move", "todo", "review", {
+      title: "Move dot",
+      ts: new Date(now - 60_000).toISOString(),
+    }),
+  ]);
+  return state;
+}
+
+// DSH built-in light/dark `--dsw-alias-bg-base` and the panel's explicit
+// palettes. Follow mode uses the Host tokens; explicit modes override them.
+const CONTRAST_SCENARIOS = [
+  {
+    name: "follow-light",
+    options: { theme: themeSnapshot("light"), themeMode: "system" },
+    theme: "light",
+    surface: "#ffffff",
+  },
+  {
+    name: "forced-light",
+    options: { theme: themeSnapshot("dark"), themeMode: "light" },
+    theme: "light",
+    surface: "#f3f6fb",
+  },
+  {
+    name: "follow-dark",
+    options: { theme: themeSnapshot("dark"), themeMode: "system" },
+    theme: "dark",
+    surface: "#151517",
+  },
+  {
+    name: "forced-dark",
+    options: { theme: themeSnapshot("light"), themeMode: "dark" },
+    theme: "dark",
+    surface: "#080d18",
+  },
+];
+
+test("all four scatter series meet 3:1 on every light and dark surface", () => {
+  const state = contrastState();
+  for (const scenario of CONTRAST_SCENARIOS) {
+    const tree = renderPanel({ state, ...scenario.options });
+    assert.equal(tree.props["data-kp-theme"], scenario.theme);
+    const dots = elementNodes(tree).filter(
+      (node) => node.props?.["data-dot"] === true,
+    );
+    assert.equal(dots.length, 4, `${scenario.name} draws one dot per action`);
+    const fills = new Map();
+    for (const dot of dots) {
+      const within = elementNodes(dot);
+      const core = within.find(
+        (node) => node.props?.className === "kp-scatter-core",
+      );
+      const halo = within.find(
+        (node) => node.props?.className === "kp-scatter-halo",
+      );
+      assert.ok(core && halo, "each dot has a core and a halo");
+      assert.equal(
+        halo.props.fill,
+        core.props.fill,
+        "halo uses the series color",
+      );
+      const contrast = contrastRatio(core.props.fill, scenario.surface);
+      assert.ok(
+        contrast >= 3,
+        `${scenario.name} ${dot.props["data-dot-action"]} dot is ${contrast.toFixed(2)}:1`,
+      );
+      fills.set(dot.props["data-dot-action"], core.props.fill);
+    }
+    assert.deepEqual(
+      [...fills.keys()].sort(),
+      ["claim", "done", "move", "review"],
+      "all four actions have their own series color",
+    );
+    for (const action of ["claim", "review", "done", "move"]) {
+      const pill = controls(tree, action).find(
+        (node) => node.type === "button",
+      );
+      assert.ok(pill, `${action} legend pill renders`);
+      const swatch = elementNodes(pill).find((node) => node.type === "i");
+      assert.equal(
+        swatch.props.style.background,
+        fills.get(action),
+        `${scenario.name} legend swatch matches its dots`,
+      );
+    }
+  }
+});
+
+test("every tooltip state label meets 4.5:1 on its themed pill surface", () => {
+  for (const scenario of CONTRAST_SCENARIOS) {
+    const tree = renderPanel({ ...scenario.options });
+    assert.equal(tree.props["data-kp-theme"], scenario.theme);
+    const style = tree.props.style;
+    const assertPair = (label, textToken, backgroundToken) => {
+      const contrast = contrastRatio(style[textToken], style[backgroundToken]);
+      assert.ok(
+        contrast >= 4.5,
+        `${scenario.name} ${label} tooltip label is ${contrast.toFixed(2)}:1`,
+      );
+    };
+    assertPair("state", "--kp-tip-state-text", "--kp-tip-state-bg");
+    assertPair("done", "--kp-tip-done-text", "--kp-tip-done-bg");
+    assertPair("review", "--kp-tip-review-text", "--kp-tip-review-bg");
+    assertPair("doing", "--kp-tip-doing-text", "--kp-tip-doing-bg");
+    assertPair("project", "--kp-tip-proj-text", "--kp-tip-proj-bg");
+    for (const token of ["--kp-tip-text", "--kp-tip-muted"]) {
+      const contrast = contrastRatio(style[token], style["--kp-tip-surface"]);
+      assert.ok(
+        contrast >= 4.5,
+        `${scenario.name} ${token} on the tooltip surface is ${contrast.toFixed(2)}:1`,
+      );
+    }
+  }
+  const css = loadClient([], board()).internals.cockpitCss;
+  for (const token of [
+    "--kp-tip-surface",
+    "--kp-tip-state-text",
+    "--kp-tip-state-bg",
+    "--kp-tip-done-text",
+    "--kp-tip-done-bg",
+    "--kp-tip-review-text",
+    "--kp-tip-review-bg",
+    "--kp-tip-doing-text",
+    "--kp-tip-doing-bg",
+  ]) {
+    assert.ok(
+      css.includes(`var(${token}`),
+      `the tooltip CSS consumes ${token}`,
+    );
+  }
 });
 
 test("follow-light semantic text mix meets WCAG AA on panel surfaces", () => {
