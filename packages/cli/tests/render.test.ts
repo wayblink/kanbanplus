@@ -120,11 +120,24 @@ describe("hierarchy progress", () => {
 describe("formatMine", () => {
   it("strips escapes out of the listed titles", () => {
     const output = formatMine(
-      [makeCard({ title: `x${CLEAR_SCREEN}` })],
+      [makeCard({ title: `x${CLEAR_SCREEN}`, state: "doing" })],
       "codex",
     );
-    expect(output).toContain("#3 [todo] x");
+    expect(output).toContain("#3 [doing] x");
     expect(output).not.toContain("\u001b");
+  });
+
+  it("prefixes every hinted command with an explicit --server", () => {
+    const output = formatMine(
+      [makeCard({ state: "doing" })],
+      "codex",
+      undefined,
+      undefined,
+      { server: "https://board.example" },
+    );
+    expect(output).toContain(
+      "next: finish what is in progress, then ukb --server https://board.example review <id>",
+    );
   });
 });
 

@@ -9,7 +9,7 @@ import {
   buildInsights,
   KanbanError,
   describeMutation,
-  onRadar,
+  isInPlay,
   openBoard,
   sanitizeTerminalText,
   type Actor,
@@ -50,6 +50,7 @@ import {
   formatMutation,
   formatProjectOpen,
   formatProjects,
+  type CommandHints,
 } from "./render.js";
 import { detectProject, matchBoardProject } from "./project-detect.js";
 import { runInit } from "./init.js";
@@ -143,21 +144,35 @@ export interface Io {
   home?: string | undefined;
 }
 
+/** The project name this cwd names, before matching board spellings. */
+function detectedProjectName(io: Io, dir: string): string | null {
+  const detected = detectProject(io.cwd, {
+    boardDir: dir,
+    home: io.home ?? homedir(),
+  });
+  return detected === null ? null : detected.name;
+}
+
 /** The project this cwd names, spelled the way the board already spells it. */
 function inferredProject(
   io: Io,
   dir: string,
   cards: readonly Card[],
 ): string | null {
-  const detected = detectProject(io.cwd, {
-    boardDir: dir,
-    home: io.home ?? homedir(),
-  });
+  const detected = detectedProjectName(io, dir);
   if (detected === null) return null;
   return matchBoardProject(
-    detected.name,
+    detected,
     cards.map((card) => card.project),
   );
+}
+
+/** Hints echo only non-secret board selectors; credentials never enter this shape. */
+function hintFlags(flags: Record<string, string | true>): CommandHints {
+  return {
+    dir: flagString(flags, "dir"),
+    server: flagString(flags, "server"),
+  };
 }
 
 const COMMANDS = [
@@ -212,9 +227,10 @@ board:
                                    inferred from .ukb/, git checkout,
                                    AGENTS.md or package.json; falls back to
                                    kb list when the cwd has no project)
-  kb mine                          open cards claimed by you — todo/doing/
-                                   review with assignee you (the concurrent
-                                   claim view, not the project to-do list)
+  kb mine                          doing/review cards assigned to you — the
+                                   concurrent claim view; assigned todo
+                                   cards are not listed (kb shows the
+                                   project's open work)
   kb list                          every project on the board with its counts
   kb board [--project p] [--subproject s] [--json [--brief]]
                                      the whole board, or one project's slice
@@ -488,6 +504,7 @@ export async function runCommand(
   }
 
   const actor = resolveActor(parsed.flags, io.env, config);
+  const hints = hintFlags(parsed.flags);
   // Reads must not conjure a board: `ukb board` in the wrong directory should
   // say so, not report an empty one.
   const kanban = openBoard({
@@ -504,19 +521,36 @@ export async function runCommand(
     switch (command) {
       case "mine": {
         if (defaultView) {
-          const allCards = await kanban.cards();
           const explicitProject = flagString(parsed.flags, "project");
           const subproject = flagString(parsed.flags, "subproject") ?? null;
-          const project =
-            explicitProject !== undefined
-              ? matchBoardProject(
-                  explicitProject,
-                  allCards.map((card) => card.project),
-                )
-              : inferredProject(io, dir, allCards);
+          let allCards: Card[];
+          let project: string | null;
+          if (explicitProject !== undefined) {
+            allCards = await kanban.cards();
+            project = matchBoardProject(
+              explicitProject,
+              allCards.map((card) => card.project),
+            );
+          } else {
+            // Decide from local evidence first: a remote caller with no
+            // project context should go straight to projectSummary() instead
+            // of paying for a full cards() round-trip it will throw away.
+            const detected = detectedProjectName(io, dir);
+            if (detected === null) {
+              io.stdout(
+                `no project inferred from ${sanitizeTerminalText(io.cwd)} — showing project counts:\n\n${formatProjects(await kanban.projectSummary(), hints)}`,
+              );
+              return 0;
+            }
+            allCards = await kanban.cards();
+            project = matchBoardProject(
+              detected,
+              allCards.map((card) => card.project),
+            );
+          }
           if (project === null || project === "") {
             io.stdout(
-              `no project inferred from ${sanitizeTerminalText(io.cwd)} — showing project counts:\n\n${formatProjects(await kanban.projectSummary())}`,
+              `no project inferred from ${sanitizeTerminalText(io.cwd)} — showing project counts:\n\n${formatProjects(await kanban.projectSummary(), hints)}`,
             );
             return 0;
           }
@@ -526,6 +560,7 @@ export async function runCommand(
               allCards,
               subproject,
               byId: new Map(allCards.map((card) => [card.id, card])),
+              hints,
             }),
           );
           return 0;
@@ -548,7 +583,7 @@ export async function runCommand(
         const cards = allCards.filter(
           (card) =>
             card.assignee === actor.name &&
-            onRadar(card.state) &&
+            isInPlay(card.state) &&
             (projectFilter === null || card.project === projectFilter) &&
             (subprojectFilter === null || card.subproject === subprojectFilter),
         );
@@ -562,6 +597,7 @@ export async function runCommand(
               project: hintProject === "" ? null : hintProject,
               subproject: subprojectFlag ?? null,
             },
+            hints,
           ),
         );
         return 0;
@@ -572,7 +608,7 @@ export async function runCommand(
           io.stdout(JSON.stringify({ projects: summaries }));
           return 0;
         }
-        io.stdout(formatProjects(summaries));
+        io.stdout(formatProjects(summaries, hints));
         return 0;
       }
       case "board": {

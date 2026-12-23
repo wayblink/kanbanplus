@@ -7,6 +7,7 @@ import type {
 import {
   childProgress,
   compareByPriority,
+  isInPlay,
   onRadar,
   sanitizeTerminalBlock,
   sanitizeTerminalText,
@@ -117,9 +118,13 @@ export function formatCardBrief(
  * `(none)` rather than omitted: those cards exist, and an operator filtering by
  * project needs to know they will never match one.
  */
-export function formatProjects(summaries: readonly ProjectSummary[]): string {
+export function formatProjects(
+  summaries: readonly ProjectSummary[],
+  hints?: CommandHints,
+): string {
+  const prefix = commandPrefix(hints);
   if (summaries.length === 0) {
-    return 'no projects yet — ukb add "<title>" --project <slug>';
+    return `no projects yet — ukb ${prefix}add "<title>" --project <slug>`;
   }
   const label = (summary: ProjectSummary): string =>
     summary.project === null ? "(none)" : sanitizeTerminalText(summary.project);
@@ -139,7 +144,7 @@ export function formatProjects(summaries: readonly ProjectSummary[]): string {
     lines.push(`  ${label(summary).padEnd(width)}  ${counts}`);
   }
   lines.push("");
-  lines.push("ukb board --project <slug>   see one project");
+  lines.push(`ukb ${prefix}board --project <slug>   see one project`);
   return lines.join("\n");
 }
 
@@ -200,6 +205,45 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+/**
+ * Non-secret board selectors a caller passed explicitly. Hints repeat these
+ * so a copied command reaches the same board; credentials such as `--token`
+ * are deliberately not representable here and can never be echoed.
+ */
+export interface CommandHints {
+  readonly dir?: string | undefined;
+  readonly server?: string | undefined;
+}
+
+/**
+ * `--name value`, or `--name=value` when the value would otherwise parse as
+ * another flag (`--project -scratch` gives `project` no value at all).
+ */
+function flagArg(name: string, value: string): string {
+  const safe = sanitizeTerminalText(value);
+  const quoted = shellQuote(safe);
+  return safe.startsWith("-") ? `--${name}=${quoted}` : `--${name} ${quoted}`;
+}
+
+/** Shell-ready leading arguments for commands that must hit the same board. */
+function commandPrefix(hints: CommandHints | undefined): string {
+  const parts: string[] = [];
+  if (hints?.dir !== undefined) parts.push(flagArg("dir", hints.dir));
+  if (hints?.server !== undefined) parts.push(flagArg("server", hints.server));
+  return parts.length === 0 ? "" : `${parts.join(" ")} `;
+}
+
+/**
+ * What `hidden` counts, spelled out once: every open state is counted on the
+ * whole board, but `someday` only inside the project in view, and finished
+ * cards are never part of the number.
+ */
+function hiddenScopeNote(label: string | null): string {
+  return label === null
+    ? "counted: todo/doing/review everywhere, all someday; done not counted"
+    : `counted: todo/doing/review everywhere, someday in ${label} only; done and other projects' someday not counted`;
+}
+
 /** What the claim view knows about the rest of the board, for its hint line. */
 interface MineHiddenContext {
   readonly allCards: readonly Card[];
@@ -222,30 +266,45 @@ function mineHiddenLine(
   cards: readonly Card[],
   actor: string,
   context: MineHiddenContext,
+  prefix: string,
 ): string {
   const shown = new Set(cards.map((card) => card.id));
-  const hiddenOpen = context.allCards.filter(
-    (card) => onRadar(card.state) && !shown.has(card.id),
-  );
   const project = context.project ?? null;
   const subproject = context.subproject ?? null;
   const label = project === null ? null : sanitizeTerminalText(project);
+  const scopeLabel =
+    label === null
+      ? null
+      : subproject === null
+        ? label
+        : `${label}/${sanitizeTerminalText(subproject)}`;
   const inScope = (card: Card): boolean =>
     project === null
       ? true
       : card.project === project &&
         (subproject === null || card.subproject === subproject);
+  const hiddenOpen = context.allCards.filter(
+    (card) => onRadar(card.state) && !shown.has(card.id),
+  );
   const hiddenSomeday = context.allCards.filter(
     (card) => card.state === "someday" && inScope(card) && !shown.has(card.id),
   ).length;
   const total = hiddenOpen.length + hiddenSomeday;
   const unowned = hiddenOpen.filter((card) => card.assignee === null);
-  const unownedHere =
-    project === null ? 0 : unowned.filter((card) => inScope(card)).length;
+  const unownedHere = unowned.filter((card) => inScope(card)).length;
   const unownedElsewhere = unowned.length - unownedHere;
-  const mineElsewhere = hiddenOpen.filter(
-    (card) => card.assignee === actor,
-  ).length;
+  // A todo card assigned to you is not claimed work: it is hidden from the
+  // claim view and counted here, never listed with a "claim this" suggestion.
+  const yourTodo = hiddenOpen.filter(
+    (card) => card.assignee === actor && card.state === "todo",
+  );
+  const yourTodoHere = yourTodo.filter((card) => inScope(card)).length;
+  const yourTodoElsewhere = yourTodo.length - yourTodoHere;
+  const yourInPlay = hiddenOpen.filter(
+    (card) => card.assignee === actor && isInPlay(card.state),
+  );
+  const yourInPlayHere = yourInPlay.filter((card) => inScope(card)).length;
+  const yourInPlayElsewhere = yourInPlay.length - yourInPlayHere;
   const others = hiddenOpen.filter(
     (card) => card.assignee !== null && card.assignee !== actor,
   ).length;
@@ -258,13 +317,38 @@ function mineHiddenLine(
     if (unownedElsewhere > 0) {
       parts.push(`${countCards(unownedElsewhere, "unowned open")} elsewhere`);
     }
-  } else if (unowned.length > 0) {
-    parts.push(countCards(unowned.length, "unowned open"));
-  }
-  if (mineElsewhere > 0) {
-    parts.push(
-      `${countCards(mineElsewhere, "open")} assigned to you elsewhere`,
-    );
+    if (yourTodoHere > 0) {
+      parts.push(
+        `${countCards(yourTodoHere, "todo")} assigned to you in ${label}`,
+      );
+    }
+    if (yourTodoElsewhere > 0) {
+      parts.push(
+        `${countCards(yourTodoElsewhere, "todo")} assigned to you elsewhere`,
+      );
+    }
+    if (yourInPlayHere > 0) {
+      parts.push(
+        `${countCards(yourInPlayHere, "in-play")} assigned to you in ${label} outside this view`,
+      );
+    }
+    if (yourInPlayElsewhere > 0) {
+      parts.push(
+        `${countCards(yourInPlayElsewhere, "open")} assigned to you elsewhere`,
+      );
+    }
+  } else {
+    if (unowned.length > 0) {
+      parts.push(countCards(unowned.length, "unowned open"));
+    }
+    if (yourTodoHere > 0) {
+      parts.push(`${countCards(yourTodoHere, "todo")} assigned to you`);
+    }
+    if (yourInPlayHere > 0) {
+      parts.push(
+        `${countCards(yourInPlayHere, "in-play")} assigned to you outside this view`,
+      );
+    }
   }
   if (others > 0) {
     parts.push(`${countCards(others, "open")} assigned to others`);
@@ -278,12 +362,20 @@ function mineHiddenLine(
   const outside = hiddenOpen.filter((card) => !inScope(card)).length;
   const commands: string[] = [];
   if (label === null) {
-    commands.push("ukb board — every card", "ukb list — project counts");
+    commands.push(
+      `ukb ${prefix}board — every card`,
+      `ukb ${prefix}list — project counts`,
+    );
   } else {
-    commands.push(`ukb board --project ${shellQuote(label)} — every state`);
-    if (outside > 0) commands.push("ukb board — every card");
+    commands.push(
+      `ukb ${prefix}board ${flagArg("project", label)} — every state`,
+    );
+    if (outside > 0) commands.push(`ukb ${prefix}board — every card`);
   }
-  const detail = parts.length === 0 ? "" : ` (${parts.join(", ")})`;
+  const detail =
+    parts.length === 0
+      ? ""
+      : ` (${parts.join(", ")}; ${hiddenScopeNote(scopeLabel)})`;
   return `hidden: ${countCards(total)} not shown${detail} — next: ${commands.join("; ")}`;
 }
 
@@ -293,11 +385,14 @@ export interface ProjectOpenView {
   readonly allCards: readonly Card[];
   readonly subproject?: string | null;
   readonly byId?: ReadonlyMap<number, Card>;
+  /** Explicit non-secret board selectors to repeat in hint commands. */
+  readonly hints?: CommandHints | undefined;
 }
 
 export function formatProjectOpen(view: ProjectOpenView): string {
-  const { project, allCards, subproject = null, byId } = view;
+  const { project, allCards, subproject = null, byId, hints } = view;
   const label = sanitizeTerminalText(project);
+  const prefix = commandPrefix(hints);
   const cards = allCards.filter(
     (card) =>
       card.project === project &&
@@ -341,11 +436,16 @@ export function formatProjectOpen(view: ProjectOpenView): string {
     parts.push(`${countCards(hiddenSomeday, "someday")} in ${label}`);
   }
   const commands: string[] = [];
-  if (otherProjectsOpen > 0) commands.push("ukb list — project counts");
+  if (otherProjectsOpen > 0) {
+    commands.push(`ukb ${prefix}list — project counts`);
+  }
   commands.push(
-    `ukb board --project ${shellQuote(label)} — every state, including someday`,
+    `ukb ${prefix}board ${flagArg("project", label)} — every state, including someday`,
   );
-  const detail = parts.length === 0 ? "" : ` (${parts.join(", ")})`;
+  const detail =
+    parts.length === 0
+      ? ""
+      : ` (${parts.join(", ")}; ${hiddenScopeNote(label)})`;
   const hiddenLine = `hidden: ${countCards(total)} not shown${detail} — next: ${commands.join("; ")}`;
 
   if (cards.length === 0) {
@@ -354,7 +454,7 @@ export function formatProjectOpen(view: ProjectOpenView): string {
       "",
       hiddenLine,
       "",
-      `next: ukb add "<title>" --project ${shellQuote(label)} — or ukb list to pick another project`,
+      `next: ukb ${prefix}add "<title>" ${flagArg("project", label)} — or ukb ${prefix}list to pick another project`,
     ].join("\n");
   }
 
@@ -377,10 +477,12 @@ export function formatProjectOpen(view: ProjectOpenView): string {
     .sort(compareByPriority);
   if (claimable.length > 0) {
     lines.push(
-      `next: claim a todo card before working it — ukb claim ${claimable[0]?.id} — then ukb show ${claimable[0]?.id} for the details`,
+      `next: claim a todo card before working it — ukb ${prefix}claim ${claimable[0]?.id} — then ukb ${prefix}show ${claimable[0]?.id} for the details`,
     );
   } else {
-    lines.push("next: finish what is in progress, then ukb review <id>");
+    lines.push(
+      `next: finish what is in progress, then ukb ${prefix}review <id>`,
+    );
   }
   return lines.join("\n");
 }
@@ -391,31 +493,29 @@ export function formatMine(
   actor: string,
   byId?: ReadonlyMap<number, Card>,
   hidden?: MineHiddenContext,
+  hints?: CommandHints,
 ): string {
+  const prefix = commandPrefix(hints);
+  // Defense in depth: the claim view lists only work in play even if a caller
+  // hands it the unfiltered board. A todo card has not been claimed yet.
+  const claimed = cards.filter((card) => isInPlay(card.state));
   const hiddenLine =
-    hidden === undefined ? null : mineHiddenLine(cards, actor, hidden);
-  if (cards.length === 0) {
-    const lines = [`no open cards assigned to ${actor}.`];
+    hidden === undefined
+      ? null
+      : mineHiddenLine(claimed, actor, hidden, prefix);
+  if (claimed.length === 0) {
+    const lines = [`no cards in doing/review assigned to ${actor}.`];
     if (hiddenLine !== null) lines.push("", hiddenLine);
-    lines.push("", "ukb board — see the whole board");
+    lines.push("", `ukb ${prefix}board — see the whole board`);
     return lines.join("\n");
   }
-  const lines = [`claimed by ${actor} (${cards.length}):`, ""];
-  for (const card of [...cards].sort(compareByPriority)) {
+  const lines = [`claimed by ${actor} (${claimed.length}):`, ""];
+  for (const card of [...claimed].sort(compareByPriority)) {
     lines.push(`  ${formatCardBrief(card, byId)}`);
   }
   lines.push("");
   if (hiddenLine !== null) lines.push(hiddenLine, "");
-  const claimable = cards
-    .filter((card) => card.state === "todo")
-    .sort(compareByPriority);
-  if (claimable.length > 0) {
-    lines.push(
-      `next: claim a todo card before working it — ukb claim ${claimable[0]?.id} — then ukb show ${claimable[0]?.id} for the details`,
-    );
-  } else {
-    lines.push("next: finish what is in progress, then ukb review <id>");
-  }
+  lines.push(`next: finish what is in progress, then ukb ${prefix}review <id>`);
   return lines.join("\n");
 }
 

@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { GENERIC_DOCS_SNIPPET } from "../src/init.js";
 import { detectProject, matchBoardProject } from "../src/project-detect.js";
 
 const tempDirs: string[] = [];
@@ -134,6 +135,69 @@ describe("detectProject", () => {
     expect(detectProject(join(homeLink, "scratch"), options)).toBeNull();
   });
 
+  it("does not use a git repository rooted at home or at an ancestor of home", () => {
+    const root = tempDir();
+    const home = join(root, "home");
+    initGit(home);
+    const scratch = join(home, "scratch");
+    mkdirSync(scratch, { recursive: true });
+    const options = { home, boardDir: join(root, "board") };
+
+    expect(detectProject(home, options)).toBeNull();
+    expect(detectProject(scratch, options)).toBeNull();
+
+    const outer = tempDir();
+    initGit(outer);
+    const nestedHome = join(outer, "home");
+    const nestedScratch = join(nestedHome, "scratch");
+    mkdirSync(nestedScratch, { recursive: true });
+    expect(
+      detectProject(nestedScratch, {
+        home: nestedHome,
+        boardDir: join(outer, "board"),
+      }),
+    ).toBeNull();
+  });
+
+  it("does not use a git repository rooted at the shared board dir", () => {
+    const root = tempDir();
+    const board = join(root, "board");
+    initGit(board);
+    const underBoard = join(board, "src");
+    mkdirSync(underBoard, { recursive: true });
+    const options = { home: join(root, "home"), boardDir: board };
+
+    expect(detectProject(board, options)).toBeNull();
+    expect(detectProject(underBoard, options)).toBeNull();
+  });
+
+  it("walks the physical path when a symlink points into a project", () => {
+    const root = tempDir();
+    const real = join(root, "real-project");
+    write(join(real, "AGENTS.md"), "## Kanban — physical-project\n");
+    const deep = join(real, "packages", "cli");
+    mkdirSync(deep, { recursive: true });
+    const link = join(root, "linked-cli");
+    symlinkSync(deep, link);
+
+    expect(detectProject(link)).toEqual({
+      name: "physical-project",
+      source: "agents",
+    });
+
+    const ukbProject = join(root, "ukb-project");
+    mkdirSync(join(ukbProject, ".ukb"), { recursive: true });
+    const ukbDeep = join(ukbProject, "sub");
+    mkdirSync(ukbDeep, { recursive: true });
+    const ukbLink = join(root, "linked-ukb");
+    symlinkSync(ukbDeep, ukbLink);
+
+    expect(detectProject(ukbLink)).toEqual({
+      name: "ukb-project",
+      source: "ukb",
+    });
+  });
+
   it("prefers .ukb over git and manifests", () => {
     const root = tempDir();
     const repo = join(root, "git-name");
@@ -207,6 +271,39 @@ describe("detectProject", () => {
 
     expect(detectProject(project)).toEqual({
       name: "agents-project",
+      source: "agents",
+    });
+  });
+
+  it("ignores the generic workflow heading written by kb init", () => {
+    const root = tempDir();
+    const project = join(root, "plain");
+    write(join(project, "AGENTS.md"), GENERIC_DOCS_SNIPPET);
+
+    expect(
+      detectProject(project, {
+        home: join(root, "home"),
+        boardDir: join(root, "board"),
+      }),
+    ).toBeNull();
+  });
+
+  it("ignores legacy template headings but still reads an explicit declaration", () => {
+    const root = tempDir();
+    const project = join(root, "declared");
+    const legacy = "## Kanban — using-kanban\n\nold template\n";
+    write(join(project, "AGENTS.md"), legacy);
+    expect(detectProject(project)).toBeNull();
+
+    write(join(project, "AGENTS.md"), "## Kanban — kanbanplus\n");
+    expect(detectProject(project)).toBeNull();
+
+    write(
+      join(project, "AGENTS.md"),
+      `${legacy}\n## Kanban — actual-project\n`,
+    );
+    expect(detectProject(project)).toEqual({
+      name: "actual-project",
       source: "agents",
     });
   });
@@ -332,5 +429,16 @@ describe("matchBoardProject", () => {
     expect(
       matchBoardProject("USING-KANBAN", ["KanbanPlus", "Using-Kanban"]),
     ).toBe("Using-Kanban");
+  });
+
+  it("never reads Object.prototype properties as project aliases", () => {
+    for (const candidate of [
+      "constructor",
+      "toString",
+      "__proto__",
+      "hasOwnProperty",
+    ]) {
+      expect(matchBoardProject(candidate, ["kanbanplus"])).toBe(candidate);
+    }
   });
 });

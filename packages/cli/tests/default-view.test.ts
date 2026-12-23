@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
 import {
   existsSync,
   mkdirSync,
@@ -6,11 +7,14 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { Card } from "@wayblink/kanbanplus-core";
+import { parseArgv } from "../src/argv.js";
 import { runCommand, type Io } from "../src/commands.js";
+import { GENERIC_DOCS_SNIPPET } from "../src/init.js";
 import { formatProjectOpen } from "../src/render.js";
 
 const tempDirs: string[] = [];
@@ -156,7 +160,7 @@ describe("the bare kb view", () => {
     expect(text).not.toContain("other project open");
     expect(text).not.toContain("other project mine");
     expect(text).toContain(
-      "hidden: 3 cards not shown (2 open cards in other projects or untagged, 1 someday card in iceberg-tools) — next: ukb list — project counts; ukb board --project iceberg-tools — every state, including someday",
+      "hidden: 3 cards not shown (2 open cards in other projects or untagged, 1 someday card in iceberg-tools; counted: todo/doing/review everywhere, someday in iceberg-tools only; done and other projects' someday not counted) — next: ukb list — project counts; ukb board --project iceberg-tools — every state, including someday",
     );
     expect(text).toContain(
       "next: claim a todo card before working it — ukb claim 2",
@@ -293,7 +297,7 @@ describe("the bare kb view", () => {
     const text = io.out.join("\n");
     expect(text).toContain("no open cards in brand-new (todo, doing, review).");
     expect(text).toContain(
-      "hidden: 1 card not shown (1 open card in other projects or untagged) — next: ukb list — project counts; ukb board --project brand-new — every state, including someday",
+      "hidden: 1 card not shown (1 open card in other projects or untagged; counted: todo/doing/review everywhere, someday in brand-new only; done and other projects' someday not counted) — next: ukb list — project counts; ukb board --project brand-new — every state, including someday",
     );
     expect(text).toContain("ukb add");
     expect(text).not.toContain("not mine to show");
@@ -389,6 +393,23 @@ describe("the bare kb view", () => {
     );
   });
 
+  it("carries explicit --dir and --server into project-open hints", () => {
+    const output = formatProjectOpen({
+      project: "web",
+      allCards: [],
+      hints: { dir: "/tmp/board with space", server: "https://board.example" },
+    });
+    const prefix =
+      "--dir '/tmp/board with space' --server https://board.example";
+    expect(output).toContain(
+      `ukb ${prefix} board --project web — every state, including someday`,
+    );
+    expect(output).toContain(`ukb ${prefix} list`);
+    expect(output).toContain(
+      `ukb ${prefix} add "<title>" --project web — or ukb ${prefix} list to pick another project`,
+    );
+  });
+
   it("falls back to project counts when no project can be inferred", async () => {
     const root = tempDir();
     const board = join(root, "board");
@@ -408,6 +429,140 @@ describe("the bare kb view", () => {
     expect(text).not.toContain("beta task");
     expect(text).not.toContain("todo (");
     expect(existsSync(join(plain, ".ukb"))).toBe(false);
+  });
+
+  it("does not infer kanbanplus from the generic kb init template", async () => {
+    const root = tempDir();
+    const board = join(root, "board");
+    const plain = join(root, "plain");
+    write(join(plain, "AGENTS.md"), GENERIC_DOCS_SNIPPET);
+    await run(
+      ["add", "renamed project task", "--project", "kanbanplus"],
+      plain,
+      board,
+    );
+
+    const io = await run([], plain, board);
+    const text = io.out.join("\n");
+    expect(text).toContain(`no project inferred from ${plain}`);
+    expect(text).toContain("projects (1):");
+    expect(text).toContain("kanbanplus");
+    expect(text).not.toContain("project kanbanplus — open cards");
+  });
+
+  it("handles a project directory named like an Object.prototype property", async () => {
+    const root = tempDir();
+    const board = join(root, "board");
+    const project = join(root, "constructor");
+    mkdirSync(join(project, ".ukb"), { recursive: true });
+    await run(
+      ["add", "other project task", "--project", "other-project"],
+      project,
+      board,
+    );
+
+    const io = await run([], project, board);
+    const text = io.out.join("\n");
+    expect(text).toContain(
+      "no open cards in constructor (todo, doing, review).",
+    );
+    expect(text).not.toContain("other project task");
+  });
+
+  it("uses --flag=value for project names that start with a dash", async () => {
+    const root = tempDir();
+    const board = join(root, "board");
+    const project = join(root, "-scratch");
+    mkdirSync(join(project, ".ukb"), { recursive: true });
+    await run(
+      ["add", "other project task", "--project", "other"],
+      project,
+      board,
+    );
+
+    const io = await run([], project, board);
+    const text = io.out.join("\n");
+    expect(text).toContain("no open cards in -scratch (todo, doing, review).");
+    expect(text).toContain(
+      "ukb board --project=-scratch — every state, including someday",
+    );
+    expect(text).not.toContain("ukb board --project -scratch");
+    expect(parseArgv(["--project=-scratch"]).flags.project).toBe("-scratch");
+
+    const boardIo = await run(["board", "--project=-scratch"], project, board);
+    expect(boardIo.out.join("\n")).toContain("todo (0):");
+  });
+
+  it("carries an explicit --dir into hint commands without echoing credentials", async () => {
+    const root = tempDir();
+    const board = join(root, "board with space");
+    const project = join(root, "iceberg-tools");
+    initGit(project);
+    await run(
+      [
+        "add",
+        "assigned task",
+        "--project",
+        "iceberg-tools",
+        "--assignee",
+        "pi",
+      ],
+      project,
+      board,
+    );
+    await run(["claim", "1", "--agent", "pi"], project, board);
+
+    const io = makeIo(project, board);
+    const code = await runCommand(
+      [
+        "--dir",
+        board,
+        "--token",
+        "super-secret-token",
+        "mine",
+        "--agent",
+        "pi",
+      ],
+      io,
+    );
+    expect(code).toBe(0);
+    const text = io.out.join("\n");
+    const quotedBoard = `'${board}'`;
+    expect(text).toContain(
+      `ukb --dir ${quotedBoard} board --project iceberg-tools — every state`,
+    );
+    expect(text).not.toContain("super-secret-token");
+  });
+
+  it("does not fetch cards before deciding there is no project in remote mode", async () => {
+    const root = tempDir();
+    const board = join(root, "board");
+    const plain = join(root, "plain");
+    mkdirSync(plain, { recursive: true });
+    let requests = 0;
+    const server = createServer((_request, response) => {
+      requests += 1;
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ cards: [] }));
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+      const { port } = server.address() as AddressInfo;
+      const io = makeIo(plain, board, {
+        UKB_SERVER: `http://127.0.0.1:${port}`,
+        UKB_TOKEN: "test-token",
+      });
+      const code = await runCommand([], io);
+      expect(code).toBe(0);
+      expect(io.out.join("\n")).toContain(`no project inferred from ${plain}`);
+      expect(requests).toBe(1);
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
   });
 });
 
@@ -492,6 +647,19 @@ describe("kb mine", () => {
       project,
       board,
     );
+    await run(
+      [
+        "add",
+        "my other doing",
+        "--project",
+        "other-project",
+        "--assignee",
+        "pi",
+      ],
+      project,
+      board,
+    );
+    await run(["claim", "9", "--agent", "pi"], project, board);
     return { root, board, project };
   }
 
@@ -499,18 +667,19 @@ describe("kb mine", () => {
     const { board, project } = await seedMineBoard();
     const io = await run(["mine", "--agent", "pi"], project, board);
     const text = io.out.join("\n");
-    expect(text).toContain("claimed by pi (3):");
+    expect(text).toContain("claimed by pi (2):");
     expect(text).not.toContain("your open cards");
-    expect(text).toContain("my iceberg todo");
     expect(text).toContain("my iceberg review");
-    expect(text).toContain("my other todo");
+    expect(text).toContain("my other doing");
+    expect(text).not.toContain("my iceberg todo");
+    expect(text).not.toContain("my other todo");
     expect(text).not.toContain("unowned iceberg one");
     expect(text).not.toContain("unowned iceberg two");
     expect(text).not.toContain("iceberg parked");
     expect(text).not.toContain("other unowned");
     expect(text).not.toContain("other agent todo");
     expect(text).toContain(
-      "hidden: 5 cards not shown (2 unowned open cards in iceberg-tools, 1 unowned open card elsewhere, 1 open card assigned to others, 1 someday card in iceberg-tools) — next: ukb board --project iceberg-tools — every state; ukb board — every card",
+      "hidden: 7 cards not shown (2 unowned open cards in iceberg-tools, 1 unowned open card elsewhere, 1 todo card assigned to you in iceberg-tools, 1 todo card assigned to you elsewhere, 1 open card assigned to others, 1 someday card in iceberg-tools; counted: todo/doing/review everywhere, someday in iceberg-tools only; done and other projects' someday not counted) — next: ukb board --project iceberg-tools — every state; ukb board — every card",
     );
   });
 
@@ -522,12 +691,13 @@ describe("kb mine", () => {
       board,
     );
     const text = io.out.join("\n");
-    expect(text).toContain("claimed by pi (2):");
-    expect(text).toContain("my iceberg todo");
+    expect(text).toContain("claimed by pi (1):");
     expect(text).toContain("my iceberg review");
+    expect(text).not.toContain("my iceberg todo");
     expect(text).not.toContain("my other todo");
+    expect(text).not.toContain("my other doing");
     expect(text).toContain(
-      "hidden: 6 cards not shown (2 unowned open cards in iceberg-tools, 1 unowned open card elsewhere, 1 open card assigned to you elsewhere, 1 open card assigned to others, 1 someday card in iceberg-tools) — next: ukb board --project iceberg-tools — every state; ukb board — every card",
+      "hidden: 8 cards not shown (2 unowned open cards in iceberg-tools, 1 unowned open card elsewhere, 1 todo card assigned to you in iceberg-tools, 1 todo card assigned to you elsewhere, 1 open card assigned to you elsewhere, 1 open card assigned to others, 1 someday card in iceberg-tools; counted: todo/doing/review everywhere, someday in iceberg-tools only; done and other projects' someday not counted) — next: ukb board --project iceberg-tools — every state; ukb board — every card",
     );
   });
 
@@ -548,6 +718,7 @@ describe("kb mine", () => {
       project,
       board,
     );
+    await run(["claim", "1", "--agent", "pi"], project, board);
 
     const io = await run(
       ["mine", "--agent", "pi", "--project", "using-kanban"],
@@ -573,9 +744,36 @@ describe("kb mine", () => {
 
     const io = await run(["mine", "--agent", "pi"], project, board);
     const text = io.out.join("\n");
-    expect(text).toContain("no open cards assigned to pi.");
+    expect(text).toContain("no cards in doing/review assigned to pi.");
     expect(text).toContain(
-      "hidden: 1 card not shown (1 unowned open card in empty-mine) — next: ukb board --project empty-mine — every state",
+      "hidden: 1 card not shown (1 unowned open card in empty-mine; counted: todo/doing/review everywhere, someday in empty-mine only; done and other projects' someday not counted) — next: ukb board --project empty-mine — every state",
+    );
+  });
+
+  it("keeps a todo card assigned to you out of the claim view", async () => {
+    const root = tempDir();
+    const board = join(root, "board");
+    const project = join(root, "inbox");
+    initGit(project);
+    await run(
+      [
+        "add",
+        "assigned but not claimed",
+        "--project",
+        "inbox",
+        "--assignee",
+        "pi",
+      ],
+      project,
+      board,
+    );
+
+    const io = await run(["mine", "--agent", "pi"], project, board);
+    const text = io.out.join("\n");
+    expect(text).toContain("no cards in doing/review assigned to pi.");
+    expect(text).not.toContain("assigned but not claimed");
+    expect(text).toContain(
+      "hidden: 1 card not shown (1 todo card assigned to you in inbox; counted: todo/doing/review everywhere, someday in inbox only; done and other projects' someday not counted) — next: ukb board --project inbox — every state",
     );
   });
 });
@@ -589,5 +787,8 @@ describe("kb help", () => {
     expect(text).toContain("current project's open cards");
     expect(text).toContain("kb mine");
     expect(text).toContain("claim view");
+    expect(text).toContain("doing/review cards assigned to you");
+    expect(text).toContain("assigned todo");
+    expect(text).toContain("are not listed");
   });
 });

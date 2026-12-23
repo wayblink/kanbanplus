@@ -1,5 +1,6 @@
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -130,18 +131,39 @@ describe("priority", () => {
   });
 
   it("puts the highest-priority todo card in the call to act", async () => {
-    const dir = tempDir();
+    const board = tempDir();
+    const project = join(board, "proj");
+    mkdirSync(join(project, ".ukb"), { recursive: true });
     await run(
-      ["add", "background", "--priority", "low", "--assignee", "tester"],
-      dir,
+      [
+        "add",
+        "background",
+        "--priority",
+        "low",
+        "--assignee",
+        "tester",
+        "--project",
+        "proj",
+      ],
+      board,
     );
     await run(
-      ["add", "the real one", "--priority", "high", "--assignee", "tester"],
-      dir,
+      [
+        "add",
+        "the real one",
+        "--priority",
+        "high",
+        "--assignee",
+        "tester",
+        "--project",
+        "proj",
+      ],
+      board,
     );
 
-    const mine = await run(["mine", "--agent", "tester"], dir);
-    expect(mine.out.join("\n")).toContain("ukb claim 2");
+    const view = makeIo(project, { UKB_DIR: board });
+    expect(await runCommand([], view)).toBe(0);
+    expect(view.out.join("\n")).toContain("ukb claim 2");
   });
 });
 
@@ -168,7 +190,9 @@ describe("the someday shelf", () => {
     await run(["move", "1", "someday"], dir);
 
     const mine = await run(["mine", "--agent", "tester"], dir);
-    expect(mine.out.join("\n")).toContain("no open cards");
+    expect(mine.out.join("\n")).toContain(
+      "no cards in doing/review assigned to tester.",
+    );
   });
 
   it("refuses a column it does not know", async () => {
@@ -399,12 +423,8 @@ describe("board commands", () => {
       ["add", "write", "docs", "--body", "AC: green", "--assignee", "codex"],
       dir,
     );
-    const io = await run(["mine", "--agent", "codex"], dir);
+    const io = await run(["board"], dir);
     expect(io.out.join("\n")).toContain("write docs");
-    // the list must end in an instruction, not a status report
-    expect(io.out.join("\n")).toContain(
-      "next: claim a todo card before working it",
-    );
 
     const claimed = await run(
       ["claim", "1", "--agent", "claude-code", "--agent-type", "agent"],
@@ -412,6 +432,11 @@ describe("board commands", () => {
     );
     expect(claimed.out.join("\n")).toContain("claimed #1");
     expect(claimed.out.join("\n")).toContain("[doing]");
+
+    const mine = await run(["mine", "--agent", "claude-code"], dir);
+    expect(mine.out.join("\n")).toContain("write docs");
+    // the claim view must end in an instruction, not a status report
+    expect(mine.out.join("\n")).toContain("next: finish what is in progress");
 
     const shown = await run(["show", "1"], dir);
     expect(shown.out.join("\n")).toContain("AC: green");
@@ -1088,7 +1113,7 @@ describe("render", () => {
 
   it("frames an empty mine list as a next step, not a dead end", () => {
     expect(formatMine([], "codex")).toContain(
-      "no open cards assigned to codex",
+      "no cards in doing/review assigned to codex",
     );
     expect(formatMine([], "codex")).toContain("ukb board");
   });
@@ -1126,10 +1151,17 @@ describe("render", () => {
   });
 
   it("tells the actor exactly what to do next", () => {
-    const output = formatMine([card], "codex");
+    const output = formatMine([{ ...card, state: "doing" }], "codex");
     expect(output).toContain("claimed by codex (1):");
-    expect(output).toContain("ukb claim 3");
-    expect(output).toContain("ukb show 3");
+    expect(output).not.toContain("ukb claim 3");
+    expect(output).toContain("finish what is in progress");
+  });
+
+  it("does not list a todo card as claimed work", () => {
+    const output = formatMine([card], "codex");
+    expect(output).toContain("no cards in doing/review assigned to codex.");
+    expect(output).not.toContain("ship it");
+    expect(output).not.toContain("ukb claim 3");
   });
 
   it("suggests finishing work when nothing is claimable", () => {

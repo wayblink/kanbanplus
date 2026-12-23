@@ -116,7 +116,7 @@ function hereUrl(): string | undefined {
 }
 
 const GENERIC_DOCS_SNIPPET = `${DOCS_START}
-## Kanban — using-kanban
+## Kanban workflow
 
 This project shares one board with everything else on this machine: the store is \`~/.ukb/\`, so the directory you run \`ukb\` from does not matter. Projects are separated by the card's \`project\` field.
 

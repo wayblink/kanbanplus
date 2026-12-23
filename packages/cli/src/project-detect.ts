@@ -24,13 +24,20 @@ export interface DetectedProject {
   readonly source: ProjectDetectionSource;
 }
 
+export interface GitRepoInfo {
+  /** The worktree root from `git rev-parse --show-toplevel`. */
+  readonly topLevel: string;
+  /** The shared git dir from `git rev-parse --git-common-dir`. */
+  readonly commonDir: string;
+}
+
 export interface ProjectDetectionOptions {
   /** The shared board's store dir (`--dir` / `UKB_DIR` / home). Never a project marker. */
   readonly boardDir?: string;
   /** User home; `~/.ukb` is the shared store, not this project's marker. */
   readonly home?: string;
-  /** Test seam for git; defaults to `git -C <cwd> rev-parse --git-common-dir`. */
-  readonly gitRepoName?: (cwd: string) => string | null;
+  /** Test seam for git; defaults to `git rev-parse --show-toplevel --git-common-dir`. */
+  readonly gitRepo?: (cwd: string) => GitRepoInfo | null;
 }
 
 function ancestors(start: string): string[] {
@@ -129,6 +136,14 @@ function nestedProject(value: unknown): string | null {
   return nonEmpty(object(value)?.project);
 }
 
+/**
+ * `kb init` writes a workflow section into every project's AGENTS.md. Older
+ * templates used `## Kanban — using-kanban`, which looks like a project
+ * declaration but names the tool, not the checkout. Never infer a project from
+ * those headings; an explicit heading later in the file still wins.
+ */
+const RESERVED_AGENTS_PROJECTS = new Set(["using-kanban", "kanbanplus"]);
+
 function readAgentsProject(path: string): string | null {
   let text: string;
   try {
@@ -136,11 +151,17 @@ function readAgentsProject(path: string): string | null {
   } catch {
     return null;
   }
-  const match = text.match(/^##[ \t]+Kanban[ \t]*[—–-][ \t]*(.+?)[ \t]*$/mu);
-  const name = nonEmpty(match?.[1]);
-  // The installer's snippet shows `<project>` as a placeholder; it is not a
-  // project name until someone replaces it.
-  return name !== null && /^<.*>$/u.test(name) ? null : name;
+  for (const match of text.matchAll(
+    /^##[ \t]+Kanban[ \t]*[—–-][ \t]*(.+?)[ \t]*$/gmu,
+  )) {
+    const name = nonEmpty(match[1]);
+    // The installer's snippet shows `<project>` as a placeholder; it is not a
+    // project name until someone replaces it.
+    if (name === null || /^<.*>$/u.test(name)) continue;
+    if (RESERVED_AGENTS_PROJECTS.has(name.toLowerCase())) continue;
+    return name;
+  }
+  return null;
 }
 
 function readPackageProject(path: string): string | null {
@@ -159,30 +180,71 @@ function readPackageProject(path: string): string | null {
 }
 
 /**
- * The git repository's name, from its common git dir.
+ * The git repository's roots, from its common git dir.
  *
  * `rev-parse --show-toplevel` returns the worktree folder, which for
  * `<repo>-wt/<card>` is the card id, not the project. The common dir stays
  * `<main>/.git` inside every linked worktree, so its parent names the repo.
  * For a bare repository the common dir itself ends in `.git`.
  */
-function gitRepoName(cwd: string): string | null {
+function gitRepo(cwd: string): GitRepoInfo | null {
   let output: string;
   try {
-    output = execFileSync("git", ["-C", cwd, "rev-parse", "--git-common-dir"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 2000,
-    }).trim();
+    output = execFileSync(
+      "git",
+      ["-C", cwd, "rev-parse", "--show-toplevel", "--git-common-dir"],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 2000,
+      },
+    ).trim();
   } catch {
     return null;
   }
   if (output === "") return null;
-  const common = resolve(cwd, output);
+  const lines = output.split(/\r?\n/u);
+  const topLevel = lines[0]?.trim() ?? "";
+  const commonDir = lines[1]?.trim() ?? "";
+  if (topLevel === "" || commonDir === "") return null;
+  return {
+    topLevel: resolve(cwd, topLevel),
+    commonDir: resolve(cwd, commonDir),
+  };
+}
+
+function repoNameFromCommonDir(commonDir: string): string | null {
+  const common = canonicalPath(commonDir);
   const name = basename(common);
   if (name === ".git") return nonEmpty(basename(dirname(common)));
   if (name.endsWith(".git")) return nonEmpty(name.slice(0, -4));
   return nonEmpty(name);
+}
+
+/**
+ * Git's answer must stay inside the same directory boundary as file markers:
+ * `~` may itself be a dotfiles repo, and an ancestor of home may be a repo;
+ * resolving that from a scratch dir under home would invent a project. A repo
+ * rooted at or inside the shared board store is board infrastructure, not
+ * project context. Both paths git reports are checked, and symlinks are
+ * resolved first, so neither spelling can smuggle a repo across the boundary.
+ */
+function gitRepoOutOfBounds(
+  repo: GitRepoInfo,
+  home: string | undefined,
+  boardDir: string | undefined,
+): boolean {
+  const homePath = home === undefined ? null : canonicalPath(home);
+  const boardPath = boardDir === undefined ? null : canonicalPath(boardDir);
+  for (const path of [repo.topLevel, repo.commonDir]) {
+    const canonical = canonicalPath(path);
+    // The repo is home itself or an ancestor of home: every checkout under
+    // home would otherwise inherit the user's household repo as its project.
+    if (homePath !== null && isWithin(canonical, homePath)) return true;
+    // The repo is the shared store or lives inside it.
+    if (boardPath !== null && isWithin(boardPath, canonical)) return true;
+  }
+  return false;
 }
 
 /**
@@ -201,7 +263,9 @@ export function detectProject(
   cwd: string,
   options: ProjectDetectionOptions = {},
 ): DetectedProject | null {
-  const start = resolve(cwd);
+  // Walk the physical path: a symlink into a project must find the real
+  // parents' markers, not just the link's logical ancestors.
+  const start = canonicalPath(resolve(cwd));
   const dirs = projectAncestors(start, options.home, options.boardDir);
 
   for (const dir of dirs) {
@@ -210,9 +274,12 @@ export function detectProject(
     if (name !== null) return { name, source: "ukb" };
   }
 
-  const gitName = (options.gitRepoName ?? gitRepoName)(start);
-  if (gitName !== null) {
-    const name = nonEmpty(gitName);
+  const repo = (options.gitRepo ?? gitRepo)(start);
+  if (
+    repo !== null &&
+    !gitRepoOutOfBounds(repo, options.home, options.boardDir)
+  ) {
+    const name = repoNameFromCommonDir(repo.commonDir);
     if (name !== null) return { name, source: "git" };
   }
 
@@ -230,9 +297,9 @@ export function detectProject(
 }
 
 /** Previous project names that a checkout folder may still carry after a rename. */
-export const PROJECT_ALIASES: Readonly<Record<string, string>> = {
-  "using-kanban": "kanbanplus",
-};
+export const PROJECT_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["using-kanban", "kanbanplus"],
+]);
 
 /**
  * Match a freshly inferred name to the board's spelling. Project slugs are
@@ -252,7 +319,7 @@ export function matchBoardProject(
   for (const name of known) {
     if (typeof name === "string" && name.toLowerCase() === folded) return name;
   }
-  const alias = PROJECT_ALIASES[folded];
+  const alias = PROJECT_ALIASES.get(folded);
   if (alias !== undefined) {
     const aliasFolded = alias.toLowerCase();
     for (const name of known) {
