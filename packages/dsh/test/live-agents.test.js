@@ -34,6 +34,7 @@ test("agentSample formats provider/model from model.current()", () => {
     id: "a1",
     model: "deepseek/v4",
     cwd: "/work/project",
+    parentId: null,
     kind: "main",
     status: "running",
   });
@@ -68,6 +69,7 @@ test("agentSample falls back to options.model, then null, and stays defensive", 
     id: "",
     model: null,
     cwd: null,
+    parentId: null,
     kind: "main",
     status: "idle",
   });
@@ -75,6 +77,7 @@ test("agentSample falls back to options.model, then null, and stays defensive", 
     id: "",
     model: null,
     cwd: null,
+    parentId: null,
     kind: "main",
     status: "idle",
   });
@@ -87,6 +90,25 @@ test("agentSample falls back to options.model, then null, and stays defensive", 
     options: { model: "claude-opus" },
   });
   assert.equal(agentSample(throwing).model, "claude-opus");
+});
+
+test("agentSample captures a non-empty parentSession and defaults to null", () => {
+  const child = agentSample({
+    id: "child",
+    session: { header: { origin: "subagent", parentSession: "parent-42" } },
+  });
+  assert.equal(child.parentId, "parent-42");
+
+  for (const agent of [
+    {},
+    { session: {} },
+    { session: { header: {} } },
+    { session: { header: { parentSession: "" } } },
+    { session: { header: { parentSession: null } } },
+    { session: { header: { parentSession: 42 } } },
+  ]) {
+    assert.equal(agentSample(agent).parentId, null);
+  }
 });
 
 test("agentSample reads id from the session header and marks subagents", () => {
@@ -120,13 +142,16 @@ test("collectLiveAgents keeps every live main + subagent, idle or running", () =
     fakeAgent({
       id: "c-sub",
       status: "running",
-      session: { header: { cwd: "/w", origin: "subagent" } },
+      session: {
+        header: { cwd: "/w", origin: "subagent", parentSession: "a-main" },
+      },
     }),
     fakeAgent({ id: "a-main", status: "running" }),
     fakeAgent({
       id: "b-main-2",
       status: "running",
       model: { current: () => ({ provider: "openai", model: "gpt-5" }) },
+      session: { header: { parentSession: "a-main" } },
     }),
   ];
   const samples = collectLiveAgents(agents);
@@ -138,6 +163,15 @@ test("collectLiveAgents keeps every live main + subagent, idle or running", () =
       ["b-main", "main"],
       ["b-main-2", "main"],
       ["c-sub", "subagent"],
+    ],
+  );
+  assert.deepEqual(
+    samples.map((sample) => [sample.id, sample.parentId]),
+    [
+      ["a-main", null],
+      ["b-main", null],
+      ["b-main-2", "a-main"],
+      ["c-sub", "a-main"],
     ],
   );
   assert.deepEqual(
@@ -161,6 +195,7 @@ test("writeLiveAgentsSnapshot writes atomically and leaves no temp files", () =>
         id: "a1",
         model: "deepseek/v4",
         cwd: "/work",
+        parentId: null,
         kind: "main",
         status: "running",
       },

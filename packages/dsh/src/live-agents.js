@@ -44,6 +44,7 @@ const WRITE_ACTIONS = new Set(
 /**
  * @typedef {object} LiveAgentSample
  * @property {string} id
+ * @property {string | null} parentId
  * @property {string | null} model
  * @property {string | null} cwd
  * @property {"main" | "subagent"} kind
@@ -125,6 +126,10 @@ export function agentSample(agent) {
       : {};
   return {
     id: agentId(rec),
+    parentId:
+      typeof header.parentSession === "string" && header.parentSession !== ""
+        ? header.parentSession
+        : null,
     model: agentModel(rec),
     cwd: typeof header.cwd === "string" ? header.cwd : null,
     kind: header.origin === "subagent" ? "subagent" : "main",

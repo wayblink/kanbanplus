@@ -105,6 +105,8 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
     activeAgents: 3,
     mainAgents: 2,
     subagents: 1,
+    runningAgents: 3,
+    orchestratingAgents: 1,
     idleAgents: 23,
     source: "dsh",
     models: [
@@ -143,7 +145,7 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
     "LIVE STATUS · NOW",
     "PAST 24 HOURS · ROLLING 24H",
     "Active Agents",
-    "2 main · 1 sub-agent running · 23 idle",
+    "2 main · 1 sub-agent · 1 orchestrating · 23 idle",
     "DeepSeek 2",
     "Gemini 1",
     "Step 6",
@@ -186,7 +188,9 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
 
   const active = statText(tree, "Active Agents");
   assert.ok(active.includes("3"), "active agent count");
-  assert.ok(active.includes("2 main · 1 sub-agent running · 23 idle"));
+  assert.ok(
+    active.includes("2 main · 1 sub-agent · 1 orchestrating · 23 idle"),
+  );
   assert.equal(controls(tree, "toggle-cockpit").length, 1);
   const completed = statText(tree, "24h Completed");
   assert.ok(completed.includes("28"));
@@ -317,7 +321,9 @@ test("a selected project gets its own cockpit telemetry, not the global totals",
     assert.ok(!text.includes("Iceberg card"));
 
     const active = statText(tree, "Active Agents");
-    assert.ok(active.includes("1 main · 0 sub-agent running · 0 idle"));
+    assert.ok(
+      active.includes("1 main · 0 sub-agent · 0 orchestrating · 0 idle"),
+    );
     assert.ok(text.includes("DeepSeek 1"), "scoped model chip");
     assert.ok(!active.includes("Gemini"), "no global model chip");
     assert.ok(!active.includes("9 main"), "no global agent count");

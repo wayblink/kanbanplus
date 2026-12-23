@@ -414,6 +414,8 @@ describe("buildInsights", () => {
     });
     expect(insights.live).toMatchObject({
       activeAgents: 2,
+      runningAgents: 2,
+      orchestratingAgents: 0,
       mainAgents: 1,
       subagents: 1,
       idleAgents: 2,
@@ -422,6 +424,112 @@ describe("buildInsights", () => {
       { family: "deepseek", label: "DeepSeek", agents: 1, cards: 0 },
       { family: "step", label: "Step", agents: 1, cards: 0 },
     ]);
+  });
+
+  it("counts idle main ancestors of running descendants as orchestrating agents", () => {
+    const liveAgents = [
+      {
+        id: "root",
+        model: "step-sys-responses/gpt-6.2-sol-working",
+        project: "web",
+        kind: "main" as const,
+        status: "idle" as const,
+      },
+      {
+        id: "child",
+        model: "step-sys-anthropic/deepseek-v4.1-flash-working",
+        project: "web",
+        parentId: "root",
+        kind: "subagent" as const,
+        status: "running" as const,
+      },
+      {
+        id: "grandchild",
+        model: "step-sys-anthropic/step-5-working",
+        project: "web",
+        parentId: "child",
+        kind: "subagent" as const,
+        status: "running" as const,
+      },
+      {
+        id: "unrelated-main",
+        model: "step-sys-gemini/gemini-4-neon-working",
+        project: "web",
+        kind: "main" as const,
+        status: "idle" as const,
+      },
+      {
+        id: "unrelated-sub",
+        model: "step-sys-anthropic/deepseek-v4.1-flash-working",
+        project: "api",
+        kind: "subagent" as const,
+        status: "idle" as const,
+      },
+    ];
+    const cards = [card({ id: 1, project: "web", state: "doing" })];
+    const all = buildInsights({ events: [], cards, liveAgents, now: NOW });
+    expect(all.live).toMatchObject({
+      activeAgents: 3,
+      runningAgents: 2,
+      orchestratingAgents: 1,
+      mainAgents: 1,
+      subagents: 2,
+      idleAgents: 2,
+      source: "dsh",
+    });
+    expect(all.live.models).toEqual([
+      { family: "deepseek", label: "DeepSeek", agents: 1, cards: 0 },
+      { family: "step", label: "Step", agents: 1, cards: 0 },
+      { family: "gpt", label: "GPT", agents: 1, cards: 0 },
+    ]);
+
+    const web = buildInsights({
+      events: [],
+      cards,
+      liveAgents,
+      project: "web",
+      now: NOW,
+    });
+    expect(web.live).toMatchObject({
+      activeAgents: 3,
+      runningAgents: 2,
+      orchestratingAgents: 1,
+      mainAgents: 1,
+      subagents: 2,
+      idleAgents: 1,
+      source: "dsh",
+    });
+  });
+
+  it("treats a running main as running rather than orchestrating", () => {
+    const insights = buildInsights({
+      events: [],
+      cards: [],
+      liveAgents: [
+        {
+          id: "root",
+          model: "step-sys-responses/gpt-6.2-sol-working",
+          kind: "main",
+          status: "running",
+        },
+        {
+          id: "child",
+          model: "step-sys-anthropic/deepseek-v4.1-flash-working",
+          parentId: "root",
+          kind: "subagent",
+          status: "running",
+        },
+      ],
+      now: NOW,
+    });
+    expect(insights.live).toMatchObject({
+      activeAgents: 2,
+      runningAgents: 2,
+      orchestratingAgents: 0,
+      mainAgents: 1,
+      subagents: 1,
+      idleAgents: 0,
+    });
   });
 
   it("returns one dense day per day of the window, zero-filled", () => {

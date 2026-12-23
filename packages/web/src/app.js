@@ -811,7 +811,7 @@ export const I18N = {
     "insights.liveAgents": "Active Agents",
     "insights.liveAgentsNote": "{n} model families active",
     "insights.liveAgentsRuntime":
-      "{main} main · {sub} sub-agents running · {idle} idle",
+      "{main} main · {sub} sub-agents · {orchestrating} orchestrating · {idle} idle",
     "insights.liveAgentsIdle": "No cards currently in Doing",
     "insights.liveSourceDsh": "DSH live",
     "insights.liveSourceBoard": "Board-derived",
@@ -1066,7 +1066,7 @@ export const I18N = {
     "insights.liveAgents": "活跃 Agent",
     "insights.liveAgentsNote": "{n} 类模型协同中",
     "insights.liveAgentsRuntime":
-      "{main} 主会话 · {sub} 子 Agent 运行中 · {idle} 空闲",
+      "{main} 主会话 · {sub} 子 Agent · {orchestrating} 统筹中 · {idle} 空闲",
     "insights.liveAgentsIdle": "当前暂无 Doing 执行中的卡片",
     "insights.liveSourceDsh": "DSH 实时",
     "insights.liveSourceBoard": "看板推断",
@@ -4351,6 +4351,7 @@ function startApp() {
             ? t("insights.liveAgentsRuntime", {
                 main: live.mainAgents ?? 0,
                 sub: live.subagents ?? 0,
+                orchestrating: live.orchestratingAgents ?? 0,
                 idle: live.idleAgents ?? 0,
               })
             : t("insights.liveAgentsNote", { n: live.models.length })

@@ -118,6 +118,7 @@ export interface LiveAgentSample {
   readonly project?: string | null;
   readonly kind?: "main" | "subagent";
   readonly status?: "running" | "idle";
+  readonly parentId?: string | null;
 }
 
 export interface InsightsLive {
@@ -125,6 +126,8 @@ export interface InsightsLive {
   readonly review: number;
   readonly todo: number;
   readonly activeAgents: number;
+  readonly runningAgents: number;
+  readonly orchestratingAgents: number;
   readonly mainAgents: number;
   readonly subagents: number;
   readonly idleAgents: number;
@@ -266,7 +269,8 @@ export function readLiveAgentsSnapshot(
         cwd: typeof rec.cwd === "string" ? rec.cwd : null,
         project: typeof rec.project === "string" ? rec.project : null,
         kind: rec.kind === "subagent" ? "subagent" : "main",
-        status: rec.status === "running" ? "running" : "idle",
+        parentId: typeof rec.parentId === "string" ? rec.parentId : null,
+        status: rec.status === "idle" ? "idle" : "running",
       });
     }
     return out;
@@ -621,18 +625,51 @@ function buildLiveStatus(
       if (card.project) knownProjects.add(card.project.toLowerCase());
     }
     const byFamily = new Map<ModelFamily, number>();
+    const byId = new Map<string, LiveAgentSample>();
+    const childrenByParent = new Map<string, string[]>();
+    for (const agent of liveAgents) {
+      if (byId.has(agent.id)) continue;
+      byId.set(agent.id, agent);
+    }
+    // Parent links are ordered arbitrarily in snapshots, so index all ids first.
+    for (const agent of byId.values()) {
+      if (!agent.parentId || !byId.has(agent.parentId)) continue;
+      const siblings = childrenByParent.get(agent.parentId) ?? [];
+      siblings.push(agent.id);
+      childrenByParent.set(agent.parentId, siblings);
+    }
+    const hasRunningDescendant = new Set<string>();
+    for (const agent of byId.values()) {
+      if (agent.status === "idle") continue;
+      const visited = new Set<string>([agent.id]);
+      let parentId = agent.parentId;
+      while (parentId && !visited.has(parentId)) {
+        visited.add(parentId);
+        if (!childrenByParent.has(parentId)) break;
+        hasRunningDescendant.add(parentId);
+        parentId = byId.get(parentId)?.parentId;
+      }
+    }
     let mainAgents = 0;
     let subagents = 0;
     let idleAgents = 0;
-    for (const agent of liveAgents) {
+    let runningAgents = 0;
+    let orchestratingAgents = 0;
+    for (const agent of byId.values()) {
       const agentProject =
         agent.project?.trim().toLowerCase() ||
         projectFromPath(agent.cwd, knownProjects);
       if (!matchesProject(agentProject, projectFilter)) continue;
-      if (agent.status === "idle") {
+      const idle = agent.status === "idle";
+      if (
+        idle &&
+        !(agent.kind === "main" && hasRunningDescendant.has(agent.id))
+      ) {
         idleAgents += 1;
         continue;
       }
+      if (idle) orchestratingAgents += 1;
+      else runningAgents += 1;
       if (agent.kind === "subagent") subagents += 1;
       else mainAgents += 1;
       const family = classifyModelFamily(agent.model, agent.id);
@@ -654,7 +691,9 @@ function buildLiveStatus(
       doing,
       review,
       todo,
-      activeAgents: mainAgents + subagents,
+      activeAgents: runningAgents + orchestratingAgents,
+      runningAgents,
+      orchestratingAgents,
       mainAgents,
       subagents,
       idleAgents,
@@ -713,6 +752,8 @@ function buildLiveStatus(
     review,
     todo,
     activeAgents: activeSet.size,
+    runningAgents: activeSet.size,
+    orchestratingAgents: 0,
     mainAgents: 0,
     subagents: activeSet.size,
     idleAgents: 0,

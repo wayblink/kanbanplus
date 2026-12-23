@@ -2839,7 +2839,7 @@ window.__ModuleLoader__.load({
 
       const agentNote =
         source === "dsh"
-          ? `${Number(live.mainAgents) || 0} main · ${Number(live.subagents) || 0} sub-agent running · ${Number(live.idleAgents) || 0} idle`
+          ? `${Number(live.mainAgents) || 0} main · ${Number(live.subagents) || 0} sub-agent · ${Number(live.orchestratingAgents) || 0} orchestrating · ${Number(live.idleAgents) || 0} idle`
           : models.length > 0
             ? `${models.length} model families active`
             : "No active agents";
