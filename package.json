@@ -10,6 +10,7 @@
     "build": "pnpm -r build",
     "test": "pnpm -r build && pnpm -r test",
     "typecheck": "pnpm -r typecheck",
+    "typecheck:pi": "pnpm --filter @wayblink/kanbanplus-pi typecheck",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

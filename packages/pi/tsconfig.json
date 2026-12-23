@@ -1,0 +1,22 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node"],
+    "typeRoots": ["../../node_modules/@types"],
+    "paths": {
+      "@earendil-works/pi-coding-agent": [
+        "./.host-types/node_modules/@earendil-works/pi-coding-agent"
+      ],
+      "@earendil-works/pi-tui": [
+        "./.host-types/node_modules/@earendil-works/pi-tui"
+      ],
+      "@earendil-works/pi-ai": [
+        "./.host-types/node_modules/@earendil-works/pi-ai"
+      ],
+      "typebox": ["./.host-types/node_modules/typebox"]
+    }
+  },
+  "include": ["extensions/**/*.ts"],
+  "exclude": ["node_modules", ".host-types"]
+}

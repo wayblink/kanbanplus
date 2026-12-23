@@ -35,6 +35,16 @@ jobs:
       - name: Build
         run: pnpm -r build
 
+      # `pnpm typecheck` covers packages/pi, whose imports come from the Pi host.
+      # A runner has no Pi installed, so typecheck.mjs npm-installs the pinned
+      # version into packages/pi/.host-types (keyed on the script so a pin bump
+      # invalidates it).
+      - name: Cache the Pi host types
+        uses: actions/cache@v4
+        with:
+          path: packages/pi/.host-types
+          key: pi-host-types-${{ runner.os }}-${{ hashFiles('packages/pi/scripts/typecheck.mjs') }}
+
       - name: Typecheck
         run: pnpm -r typecheck
 

@@ -7,3 +7,6 @@ coverage/
 .playwright-mcp/
 /packages/cli/web/
 /packages/cli/app/
+
+# The Pi host types typecheck.mjs materialises (packages/pi).
+packages/pi/.host-types/
