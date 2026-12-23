@@ -526,6 +526,7 @@ function loadClient(hookValues, state, options = {}) {
 
   const sandbox = {
     window: {
+      open: options.windowOpen,
       __ModuleLoader__: {
         load({ factory }) {
           const module = factory((name) => {
@@ -536,7 +537,12 @@ function loadClient(hookValues, state, options = {}) {
         },
       },
     },
-    document: { baseURI: "http://example/" },
+    document: {
+      baseURI: "http://example/",
+      ...(options.createElement === undefined
+        ? {}
+        : { createElement: options.createElement }),
+    },
     fetch: async (url, init) => {
       fetched.push(String(url));
       if (typeof options.fetch === "function") return options.fetch(url, init);
@@ -650,6 +656,8 @@ function interactivePanel(options = {}) {
   const { state = board(), props = {} } = options;
   const registered = loadClient(panelStateSlots(options), state, {
     fetch: options.fetch,
+    windowOpen: options.windowOpen,
+    createElement: options.createElement,
   });
   const panel = registered.get(
     "sidebar.right.pane.tab:@wayblink/kanbanplus-dsh/board",
@@ -899,6 +907,145 @@ test("the panel keeps search, a labelled project filter and Full board", () => {
     controls(tree, "project-current").length,
     1,
     "CURRENT shortcut renders",
+  );
+});
+
+/** Let the async `startFullBoard` chain finish before the next render. */
+async function flushPromises(times = 5) {
+  for (let index = 0; index < times; index += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+/** The default fetch result for the Full board route, keyed by its URL. */
+function fullBoardResponse(url) {
+  return async (request) => {
+    if (!String(request).endsWith("/api/ukb/web")) {
+      return { ok: true, text: async () => JSON.stringify(board()) };
+    }
+    return {
+      ok: true,
+      text: async () => JSON.stringify({ url, mode: "local", reused: false }),
+    };
+  };
+}
+
+/** Click the header's Full board button once. */
+function clickFullBoard(tree) {
+  const button = elementNodes(tree).find(
+    (node) => node.type === "button" && textOf(node) === "Full board ↗",
+  );
+  assert.ok(button, "the Full board button renders");
+  button.props.onClick();
+}
+
+test("a blocked popup shows the Full board URL as a real clickable link", async () => {
+  const url = "http://127.0.0.1:7321/?token=abc";
+  let anchorClicks = 0;
+  const panel = interactivePanel({
+    windowOpen: () => null,
+    // A synthetic anchor click cannot tell whether the browser allowed it.
+    createElement: () => ({
+      click: () => {
+        anchorClicks += 1;
+      },
+    }),
+    fetch: fullBoardResponse(url),
+  });
+
+  clickFullBoard(panel.render());
+  await flushPromises();
+  const tree = panel.render();
+  const link = elementNodes(tree).find(
+    (node) => node.type === "a" && node.props?.href === url,
+  );
+  assert.ok(link, "the fallback link carries the real URL");
+  assert.equal(link.props.target, "_blank");
+  assert.equal(
+    anchorClicks,
+    0,
+    "a synthetic anchor click is not treated as a successful open",
+  );
+});
+
+test("a blank tab that fails to navigate is closed and the fallback link appears", async () => {
+  const url = "http://127.0.0.1:7321/?token=abc";
+  let anchorClicks = 0;
+  const tab = {
+    closed: 0,
+    location: {
+      replace() {
+        throw new Error("navigation blocked");
+      },
+      set href(_value) {
+        throw new Error("navigation blocked");
+      },
+    },
+    close() {
+      this.closed += 1;
+    },
+  };
+  const panel = interactivePanel({
+    windowOpen: () => tab,
+    createElement: () => ({
+      click: () => {
+        anchorClicks += 1;
+      },
+    }),
+    fetch: fullBoardResponse(url),
+  });
+
+  clickFullBoard(panel.render());
+  await flushPromises();
+  const tree = panel.render();
+  assert.equal(tab.closed, 1, "the tab that could not navigate is closed");
+  assert.equal(anchorClicks, 0);
+  assert.ok(
+    elementNodes(tree).some(
+      (node) => node.type === "a" && node.props?.href === url,
+    ),
+    "the fallback link appears after a navigation failure",
+  );
+});
+
+test("a synchronous blank tab is navigated without showing the fallback link", async () => {
+  const url = "http://127.0.0.1:7321/?token=abc";
+  let navigated = null;
+  let opened = null;
+  const tab = {
+    location: {
+      replace(value) {
+        navigated = value;
+      },
+      set href(value) {
+        navigated = value;
+      },
+    },
+    close() {
+      throw new Error("a successfully opened tab is not closed");
+    },
+  };
+  const panel = interactivePanel({
+    windowOpen: (...args) => {
+      opened = args;
+      return tab;
+    },
+    createElement: () => {
+      throw new Error("no synthetic anchor is needed with a real tab");
+    },
+    fetch: fullBoardResponse(url),
+  });
+
+  clickFullBoard(panel.render());
+  await flushPromises();
+  const tree = panel.render();
+  assert.deepEqual(opened, ["about:blank", "_blank"]);
+  assert.equal(navigated, url);
+  assert.ok(
+    !elementNodes(tree).some(
+      (node) => node.type === "a" && node.props?.href === url,
+    ),
+    "a tab that opened does not also leave a fallback link",
   );
 });
 

@@ -10,7 +10,21 @@
 
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
+
+/**
+ * Expand a leading `~` / `~/`, mirroring `packages/config/src/index.ts`.
+ * A `~user` form is left alone, like the shell.
+ *
+ * @param {string} value
+ * @param {string} home
+ * @returns {string}
+ */
+function expandHome(value, home) {
+  if (value === "~") return home;
+  if (value.startsWith("~/")) return join(home, value.slice(2));
+  return value;
+}
 
 /**
  * `<XDG_CONFIG_HOME or ~/.config>/ukb/config.json` — the same file the CLI,
@@ -20,10 +34,15 @@ import { join } from "node:path";
  * @returns {string}
  */
 export function ukbConfigPath(env = process.env) {
-  const base =
-    env.XDG_CONFIG_HOME?.trim() ||
-    join(env.HOME?.trim() || homedir(), ".config");
-  return join(base, "ukb", "config.json");
+  const home = env.HOME?.trim() || homedir();
+  const xdg = env.XDG_CONFIG_HOME?.trim();
+  if (xdg !== undefined && xdg !== "") {
+    const expanded = expandHome(xdg, home);
+    if (isAbsolute(expanded)) {
+      return join(expanded, "ukb", "config.json");
+    }
+  }
+  return join(home, ".config", "ukb", "config.json");
 }
 
 /**

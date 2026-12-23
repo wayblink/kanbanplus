@@ -38,6 +38,7 @@ import {
   WEB_ARGS,
   WEB_VERB,
   createDetachedWebSpawner,
+  createWebController,
   launchWebServer,
   remoteWebUrl,
 } from "./src/web.js";
@@ -184,55 +185,30 @@ export function apply(ctx, rowConfig = {}) {
 
   /* ---------------------------- full board (`ukb web`) ---------------------- */
 
-  /**
-   * The full board server this Host started, if any. The panel's Full board
-   * button and the `/ukb web` command share it: a second launch would only fail
-   * on the first one's port, so both ask this one first.
-   *
-   * @type {import("./src/web.js").WebServer | null}
-   */
-  let ukbWeb = null;
-  /** @type {Promise<{ url: string, mode: "local" | "remote", reused: boolean }> | null} */
-  let startingWeb = null;
+  // The panel's Full board button and the `/ukb web` command share one owner.
+  // The controller deduplicates concurrent starts and owns the `disposed` /
+  // `stopRequested` flags: a stop or unload that arrives while
+  // `launchWebServer` is still waiting for the URL stops the arriving process
+  // instead of leaving it behind as an orphan.
+  const web = createWebController({
+    remote: () => remoteWebUrl(process.env, readUkbConfig()),
+    launch: async () => {
+      if (cli === null) {
+        throw new Error(
+          "ukb CLI not found: set ukb_path in the bundle config or put `ukb` on PATH.",
+        );
+      }
+      const launch = await launchWebServer({
+        argv: [WEB_VERB, ...WEB_ARGS],
+        spawn: createDetachedWebSpawner(cli),
+      });
+      if (!launch.ok) throw new Error(launch.error);
+      return launch.server;
+    },
+  });
 
-  /**
-   * Start — or reuse — the full board UI (`ukb web`).
-   *
-   * A remote board is opened at its own URL: `ukb web` is a local-mode verb, so
-   * a CLI pointed at a shared server has nothing to start here. A local one is
-   * started detached and its URL read back from the banner; the page (or the
-   * command's answer) only ever needs that URL, token included.
-   *
-   * @returns {Promise<{ url: string, mode: "local" | "remote", reused: boolean }>}
-   */
-  const startWeb = async () => {
-    const remote = remoteWebUrl(process.env, readUkbConfig());
-    if (remote !== null) return { url: remote, mode: "remote", reused: true };
-    if (ukbWeb !== null && !ukbWeb.exited) {
-      return { url: ukbWeb.url, mode: "local", reused: true };
-    }
-    if (cli === null) {
-      throw new Error(
-        "ukb CLI not found: set ukb_path in the bundle config or put `ukb` on PATH.",
-      );
-    }
-    const launch = await launchWebServer({
-      argv: [WEB_VERB, ...WEB_ARGS],
-      spawn: createDetachedWebSpawner(cli),
-    });
-    if (!launch.ok) throw new Error(launch.error);
-    ukbWeb = launch.server;
-    return { url: launch.server.url, mode: "local", reused: false };
-  };
-
-  // Two clicks must not start two servers on two ports: the second waits for
-  // the first launch instead of racing it.
-  const ensureWeb = () => {
-    startingWeb ??= startWeb().finally(() => {
-      startingWeb = null;
-    });
-    return startingWeb;
-  };
+  /** Start — or reuse — the full board UI (`ukb web`). */
+  const ensureWeb = () => web.start();
 
   /**
    * `/ukb web` — the same launch as the panel's Full board button, answered
@@ -246,13 +222,11 @@ export function apply(ctx, rowConfig = {}) {
    */
   const handleWebCommand = async (rest) => {
     if (rest.length === 1 && rest[0] === "stop") {
-      const server = ukbWeb;
-      ukbWeb = null;
-      if (server === null || server.exited) {
+      const result = await web.stop();
+      if (!result.stopped) {
         return commandResult(true, "ukb web: no server started by this Host");
       }
-      await server.stop();
-      return commandResult(true, `ukb web: stopped ${server.url}`);
+      return commandResult(true, `ukb web: stopped ${result.url}`);
     }
     const args = rest.filter((token) => token !== "--no-open");
     if (args.length > 0) {
@@ -278,9 +252,7 @@ export function apply(ctx, rowConfig = {}) {
   // The Host owns the server it started, exactly as `/ukb web` owns it in Pi.
   // A server started outside the panel (`ukb web` in a terminal) is not ours.
   ctx.effect(() => () => {
-    const server = ukbWeb;
-    ukbWeb = null;
-    if (server !== null) void server.stop().catch(() => undefined);
+    void web.dispose().catch(() => undefined);
   });
 
   const systemPrompt = ctx.get("systemPrompt");

@@ -69,6 +69,168 @@ export function remoteWebUrl(env, config) {
   return fromConfig === "" ? null : fromConfig;
 }
 
+/** The codes a stopped launch uses to explain why `start()` rejected. */
+export const WEB_START_CANCELLED = "UKB_WEB_START_CANCELLED";
+export const WEB_DISPOSED = "UKB_WEB_DISPOSED";
+
+/**
+ * Own the lifecycle of the one `ukb web` this Host starts.
+ *
+ * The dangerous window is between spawning the CLI and receiving its URL:
+ * there is no server reference to stop yet. A `/ukb web stop` or an unload
+ * during that window must not answer "no server" and leave the process behind,
+ * so the controller remembers a stop/dispose request and stops the arriving
+ * server before anyone can retain it.
+ *
+ * @param {{
+ *   remote?: () => string | null,
+ *   launch: () => Promise<WebServer>,
+ * }} options
+ */
+export function createWebController({ remote = () => null, launch } = {}) {
+  if (typeof launch !== "function") {
+    throw new TypeError("createWebController needs a launch function");
+  }
+
+  /** @type {WebServer | null} */
+  let server = null;
+  /** @type {Promise<{ url: string, mode: "local" | "remote", reused: boolean }> | null} */
+  let starting = null;
+  // These two flags are the whole race fix: a launch that resolves after a
+  // stop or a dispose must stop its process instead of becoming the new server.
+  let stopRequested = false;
+  let disposed = false;
+
+  const cancellationError = (launched) => {
+    const error = new Error("ukb web: startup was stopped before it completed");
+    error.code = WEB_START_CANCELLED;
+    error.url = launched.url;
+    return error;
+  };
+
+  const start = () => {
+    if (disposed) {
+      const error = new Error("ukb web: this plugin has been disposed");
+      error.code = WEB_DISPOSED;
+      return Promise.reject(error);
+    }
+    if (starting !== null) return starting;
+
+    let remoteUrl;
+    try {
+      remoteUrl = remote();
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    if (remoteUrl !== null) {
+      return Promise.resolve({ url: remoteUrl, mode: "remote", reused: true });
+    }
+    if (server !== null && !server.exited) {
+      return Promise.resolve({
+        url: server.url,
+        mode: "local",
+        reused: true,
+      });
+    }
+
+    // `Promise.resolve().then(...)` delays `launch()` by a microtask so that
+    // `starting` is assigned before a synchronous throw can reach `finally`.
+    starting = Promise.resolve()
+      .then(() => launch())
+      .then(async (launched) => {
+        if (disposed || stopRequested) {
+          try {
+            await launched.stop();
+          } catch {
+            // The process may already have exited; nothing else to clean up.
+          }
+          throw cancellationError(launched);
+        }
+        server = launched;
+        return { url: launched.url, mode: "local", reused: false };
+      })
+      .finally(() => {
+        starting = null;
+        stopRequested = false;
+      });
+    return starting;
+  };
+
+  /**
+   * Stop the running server, or wait for an in-flight launch and stop that.
+   *
+   * @returns {Promise<{ stopped: boolean, url: string | null, cancelled: boolean }>}
+   */
+  const stop = async () => {
+    if (starting !== null) {
+      stopRequested = true;
+      let cancelledUrl = null;
+      try {
+        await starting;
+      } catch (error) {
+        if (error?.code === WEB_START_CANCELLED) {
+          cancelledUrl = typeof error.url === "string" ? error.url : null;
+        }
+      }
+      const current = server;
+      server = null;
+      if (current !== null && !current.exited) {
+        await current.stop();
+        return { stopped: true, url: current.url, cancelled: false };
+      }
+      if (cancelledUrl !== null) {
+        return { stopped: true, url: cancelledUrl, cancelled: true };
+      }
+      return { stopped: false, url: null, cancelled: false };
+    }
+
+    const current = server;
+    server = null;
+    if (current === null || current.exited) {
+      return { stopped: false, url: null, cancelled: false };
+    }
+    await current.stop();
+    return { stopped: true, url: current.url, cancelled: false };
+  };
+
+  /**
+   * Plugin unload: stop the server now, or wait for the launch in flight and
+   * stop the process when it arrives. Nothing is retained afterwards.
+   */
+  const dispose = async () => {
+    disposed = true;
+    if (starting !== null) stopRequested = true;
+
+    const current = server;
+    server = null;
+    const stops = [];
+    if (current !== null && !current.exited) {
+      stops.push(Promise.resolve(current.stop()).catch(() => undefined));
+    }
+    if (starting !== null) {
+      const pending = starting;
+      stops.push(
+        (async () => {
+          try {
+            await pending;
+          } catch {
+            // A failed or cancelled launch has no server to stop.
+          }
+          // Safety net: if a launch slipped past the flags, stop it here too.
+          const late = server;
+          server = null;
+          if (late !== null && !late.exited) {
+            await late.stop().catch(() => undefined);
+          }
+        })(),
+      );
+    }
+    await Promise.all(stops);
+  };
+
+  return { start, stop, dispose };
+}
+
 /**
  * @typedef {object} WebStream
  * @property {(event: "data", listener: (chunk: { toString(): string }) => void) => void} on

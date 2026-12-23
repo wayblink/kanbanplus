@@ -2058,31 +2058,23 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** Send the blank tab to `url`, or fall back to a programmatic link click. */
+    /**
+     * Send a synchronous blank tab to `url`.
+     *
+     * A programmatic `<a>.click()` cannot tell whether the browser actually
+     * opened a tab, so it is not a success signal: when there is no tab to
+     * navigate, the caller shows a real link for the user to click instead.
+     */
     function openInTab(tab, url) {
-      if (tab !== null && tab !== undefined) {
-        try {
-          tab.opener = null;
-          tab.location.replace(url);
-          return true;
-        } catch {
-          // A tab the host closed in the meantime: fall through.
-        }
-      }
+      if (tab === null || tab === undefined) return false;
       try {
-        if (
-          typeof document === "undefined" ||
-          typeof document.createElement !== "function"
-        ) {
-          return false;
-        }
-        const anchor = document.createElement("a");
-        anchor.href = url;
-        anchor.target = "_blank";
-        anchor.rel = "noopener noreferrer";
-        anchor.click();
+        tab.opener = null;
+        tab.location.href = url;
         return true;
       } catch {
+        // A tab the host closed, or a navigation the browser refused: close
+        // what is left and let the caller offer the clickable fallback link.
+        closeTab(tab);
         return false;
       }
     }
