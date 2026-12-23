@@ -108,7 +108,7 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
     runningAgents: 3,
     orchestratingAgents: 1,
     idleAgents: 23,
-    source: "dsh",
+    source: "runtime",
     models: [
       { family: "deepseek", label: "DeepSeek", agents: 2, cards: 0 },
       { family: "gemini", label: "Gemini", agents: 1, cards: 0 },
@@ -141,7 +141,7 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
   const text = JSON.stringify(tree);
   for (const expected of [
     "Live Command Center · 24h Pulse",
-    "LIVE · DSH",
+    "LIVE · RUNTIME",
     "LIVE STATUS · NOW",
     "PAST 24 HOURS · ROLLING 24H",
     "Active Agents",
@@ -215,7 +215,7 @@ test("the cockpit collapses to its header and remembers the choice", () => {
     activeAgents: 0,
     mainAgents: 0,
     subagents: 0,
-    source: "dsh",
+    source: "runtime",
     models: [],
   };
   state.last24h = pulse24h([]);
@@ -257,7 +257,7 @@ test("a selected project gets its own cockpit telemetry, not the global totals",
     activeAgents: 9,
     mainAgents: 9,
     subagents: 0,
-    source: "dsh",
+    source: "runtime",
     models: [{ family: "gemini", label: "Gemini", agents: 9, cards: 0 }],
   };
   state.last24h = pulse24h([], {
@@ -279,7 +279,7 @@ test("a selected project gets its own cockpit telemetry, not the global totals",
       activeAgents: 1,
       mainAgents: 1,
       subagents: 0,
-      source: "dsh",
+      source: "runtime",
       models: [{ family: "deepseek", label: "DeepSeek", agents: 1, cards: 0 }],
     },
     last24h: {
@@ -325,7 +325,7 @@ test("a selected project gets its own cockpit telemetry, not the global totals",
       ),
       "the cockpit request carries the selected project",
     );
-    assert.ok(text.includes("LIVE · DSH"));
+    assert.ok(text.includes("LIVE · RUNTIME"));
     assert.ok(text.includes("Ukanban card"), "the board list stays scoped");
     assert.ok(!text.includes("Iceberg card"));
 

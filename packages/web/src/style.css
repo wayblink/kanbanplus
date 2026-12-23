@@ -2363,7 +2363,7 @@ button.icon-only:hover:not(:disabled) {
   white-space: nowrap;
 }
 
-.cockpit-source-chip.dsh {
+.cockpit-source-chip.runtime {
   border-color: rgba(96, 165, 250, 0.42);
   background: rgba(59, 130, 246, 0.16);
   color: #93c5fd;

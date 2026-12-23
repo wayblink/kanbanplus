@@ -334,7 +334,7 @@ describe("buildInsights", () => {
       mainAgents: 1,
       subagents: 3,
       idleAgents: 0,
-      source: "dsh",
+      source: "runtime",
     });
     expect(all.live.models).toEqual([
       { family: "deepseek", label: "DeepSeek", agents: 2, cards: 0 },
@@ -353,7 +353,7 @@ describe("buildInsights", () => {
       activeAgents: 3,
       mainAgents: 1,
       subagents: 2,
-      source: "dsh",
+      source: "runtime",
     });
     expect(web.live.models).toEqual([
       { family: "deepseek", label: "DeepSeek", agents: 2, cards: 0 },
@@ -475,7 +475,7 @@ describe("buildInsights", () => {
       mainAgents: 1,
       subagents: 2,
       idleAgents: 2,
-      source: "dsh",
+      source: "runtime",
     });
     expect(all.live.models).toEqual([
       { family: "deepseek", label: "DeepSeek", agents: 1, cards: 0 },
@@ -497,7 +497,7 @@ describe("buildInsights", () => {
       mainAgents: 1,
       subagents: 2,
       idleAgents: 1,
-      source: "dsh",
+      source: "runtime",
     });
   });
 
@@ -586,6 +586,31 @@ describe("buildInsights", () => {
       ["2026-10-18", 0, 0],
       ["2026-10-19", 1, 0],
     ]);
+  });
+
+  it("keeps an explicit empty runtime snapshot distinct from no snapshot", () => {
+    const runtime = buildInsights({
+      events: [],
+      cards: [card({ id: 1, state: "doing", assignee: "board-agent" })],
+      liveAgents: [],
+      now: NOW,
+    });
+    expect(runtime.live).toMatchObject({
+      activeAgents: 0,
+      runningAgents: 0,
+      source: "runtime",
+      models: [],
+    });
+
+    const board = buildInsights({
+      events: [],
+      cards: [card({ id: 1, state: "doing", assignee: "board-agent" })],
+      now: NOW,
+    });
+    expect(board.live).toMatchObject({
+      activeAgents: 1,
+      source: "board",
+    });
   });
 
   it("carries the end-of-day shape across silent days", () => {

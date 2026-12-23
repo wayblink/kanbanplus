@@ -47,6 +47,7 @@
   "dependencies": {
     "@wayblink/kanbanplus-config": "workspace:*",
     "@wayblink/kanbanplus-core": "workspace:*",
+    "@wayblink/kanbanplus-telemetry": "workspace:*",
     "zod": "^3.25.0"
   },
   "devDependencies": {

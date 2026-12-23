@@ -71,6 +71,7 @@
     "@wayblink/kanbanplus-core": "workspace:*",
     "@wayblink/kanbanplus-mcp": "workspace:*",
     "@wayblink/kanbanplus-server": "workspace:*",
+    "@wayblink/kanbanplus-telemetry": "workspace:*",
     "@wayblink/kanbanplus-web": "workspace:*"
   }
 }

@@ -813,7 +813,7 @@ export const I18N = {
     "insights.liveAgentsRuntime":
       "{main} main · {sub} sub-agents · {orchestrating} orchestrating · {idle} idle",
     "insights.liveAgentsIdle": "No cards currently in Doing",
-    "insights.liveSourceDsh": "DSH live",
+    "insights.liveSourceRuntime": "Runtime live",
     "insights.liveSourceBoard": "Board-derived",
     "insights.liveRunning": "LIVE",
     "insights.liveDoing": "In Progress",
@@ -1068,7 +1068,7 @@ export const I18N = {
     "insights.liveAgentsRuntime":
       "{main} 主会话 · {sub} 子 Agent · {orchestrating} 统筹中 · {idle} 空闲",
     "insights.liveAgentsIdle": "当前暂无 Doing 执行中的卡片",
-    "insights.liveSourceDsh": "DSH 实时",
+    "insights.liveSourceRuntime": "运行时实时",
     "insights.liveSourceBoard": "看板推断",
     "insights.liveRunning": "运行中",
     "insights.liveDoing": "在执行卡片",
@@ -4298,7 +4298,7 @@ function startApp() {
       source: "board",
       models: [],
     };
-    const liveFromDsh = live.source === "dsh";
+    const liveFromRuntime = live.source === "runtime";
 
     const wrapper = insightEl("div", "cockpit-wrap");
     const cockpit = insightEl("section", "panel panel-pulse24h cockpit");
@@ -4316,8 +4316,12 @@ function startApp() {
       pulseProjectSelect(data.projects ?? []),
       insightEl(
         "span",
-        `cockpit-source-chip ${liveFromDsh ? "dsh" : "board"}`,
-        t(liveFromDsh ? "insights.liveSourceDsh" : "insights.liveSourceBoard"),
+        `cockpit-source-chip ${liveFromRuntime ? "runtime" : "board"}`,
+        t(
+          liveFromRuntime
+            ? "insights.liveSourceRuntime"
+            : "insights.liveSourceBoard",
+        ),
       ),
       insightEl("span", "cockpit-live-pill", "LIVE · SSE"),
     );
@@ -4347,7 +4351,7 @@ function startApp() {
         "span",
         "pulse-stat-note",
         live.activeAgents > 0
-          ? liveFromDsh
+          ? liveFromRuntime
             ? t("insights.liveAgentsRuntime", {
                 main: live.mainAgents ?? 0,
                 sub: live.subagents ?? 0,

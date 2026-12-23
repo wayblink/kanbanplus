@@ -19,8 +19,6 @@
  * of Greenwich. Callers pass an IANA zone.
  */
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   CARD_STATES,
   type Actor,
@@ -131,7 +129,7 @@ export interface InsightsLive {
   readonly mainAgents: number;
   readonly subagents: number;
   readonly idleAgents: number;
-  readonly source: "dsh" | "board";
+  readonly source: "runtime" | "board";
   readonly models: readonly LiveModelCount[];
 }
 
@@ -233,50 +231,6 @@ export interface BuildInsightsOptions {
   readonly liveAgents?: readonly LiveAgentSample[] | undefined;
   /** Injectable clock — tests should not depend on today. */
   readonly now?: Date | undefined;
-}
-
-export const LIVE_AGENTS_TTL_MS = 60_000;
-
-/**
- * Read the ephemeral DSH live-agents snapshot `<dir>/.ukb/live-agents.json`.
- * Returns `undefined` when missing, unreadable, or older than `maxAgeMs`, so
- * callers seamlessly fall back to board-derived counts outside DSH.
- */
-export function readLiveAgentsSnapshot(
-  dir: string,
-  now: Date = new Date(),
-  maxAgeMs: number = LIVE_AGENTS_TTL_MS,
-): readonly LiveAgentSample[] | undefined {
-  try {
-    const raw = JSON.parse(
-      readFileSync(join(dir, ".ukb", "live-agents.json"), "utf8"),
-    ) as { updatedAt?: unknown; agents?: unknown };
-    if (typeof raw?.updatedAt !== "string" || !Array.isArray(raw.agents)) {
-      return undefined;
-    }
-    const age = now.getTime() - Date.parse(raw.updatedAt);
-    if (!Number.isFinite(age) || age > maxAgeMs || age < -60_000) {
-      return undefined;
-    }
-    const out: LiveAgentSample[] = [];
-    for (const entry of raw.agents) {
-      if (!entry || typeof entry !== "object") continue;
-      const rec = entry as Record<string, unknown>;
-      if (typeof rec.id !== "string" || rec.id.trim() === "") continue;
-      out.push({
-        id: rec.id,
-        model: typeof rec.model === "string" ? rec.model : null,
-        cwd: typeof rec.cwd === "string" ? rec.cwd : null,
-        project: typeof rec.project === "string" ? rec.project : null,
-        kind: rec.kind === "subagent" ? "subagent" : "main",
-        parentId: typeof rec.parentId === "string" ? rec.parentId : null,
-        status: rec.status === "idle" ? "idle" : "running",
-      });
-    }
-    return out;
-  } catch {
-    return undefined;
-  }
 }
 
 const DAY_MS = 86_400_000;
@@ -697,7 +651,7 @@ function buildLiveStatus(
       mainAgents,
       subagents,
       idleAgents,
-      source: "dsh",
+      source: "runtime",
       models,
     };
   }

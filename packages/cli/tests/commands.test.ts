@@ -534,6 +534,63 @@ describe("board commands", () => {
     });
   });
 
+  it("accepts generic heartbeats and merges multiple writers into pulse output", async () => {
+    const dir = tempDir();
+    await run(["add", "demo"], dir);
+    await run(
+      [
+        "heartbeat",
+        "--writer-id",
+        "codex-session",
+        "--source",
+        "codex",
+        "--agent-id",
+        "codex-agent",
+        "--model",
+        "openai/gpt-5",
+        "--cwd",
+        join(dir, "demo"),
+        "--kind",
+        "main",
+        "--status",
+        "running",
+      ],
+      dir,
+    );
+    await run(
+      [
+        "heartbeat",
+        "--writer-id",
+        "claude-session",
+        "--source",
+        "claude-code",
+        "--agent-id",
+        "claude-agent",
+        "--model",
+        "anthropic/claude",
+        "--kind",
+        "subagent",
+        "--status",
+        "idle",
+      ],
+      dir,
+    );
+
+    const pulse = await run(["board", "--json", "--brief", "--pulse"], dir);
+    const payload = JSON.parse(pulse.out.join("\n"));
+    expect(payload.live).toMatchObject({
+      activeAgents: 1,
+      runningAgents: 1,
+      idleAgents: 1,
+      mainAgents: 1,
+      subagents: 0,
+      source: "runtime",
+    });
+    expect(payload.live.models).toEqual([
+      { family: "gpt", label: "GPT", agents: 1, cards: 0 },
+    ]);
+  });
+
   it("keeps the gui section in step with the Pi extension's own help", async () => {
     // The CLI's section and the extension's `/ukb gui help` are two hand-written
     // copies of one vocabulary. This is the cheapest thing that stops them

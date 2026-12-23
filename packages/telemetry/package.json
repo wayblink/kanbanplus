@@ -1,0 +1,43 @@
+{
+  "name": "@wayblink/kanbanplus-telemetry",
+  "version": "0.2.0",
+  "description": "Harness-neutral runtime agent snapshots for KanbanPlus",
+  "author": "wayblink",
+  "homepage": "https://github.com/wayblink/kanbanplus#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wayblink/kanbanplus.git"
+  },
+  "bugs": {
+    "url": "https://github.com/wayblink/kanbanplus/issues"
+  },
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "pnpm build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "tsup": "^8.3.5",
+    "typescript": "^5.7.3",
+    "vitest": "^3.2.4"
+  },
+  "private": true
+}

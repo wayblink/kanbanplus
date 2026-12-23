@@ -2655,7 +2655,7 @@ window.__ModuleLoader__.load({
         pulse.actors && typeof pulse.actors === "object"
           ? pulse.actors
           : { humans: 0, agents: 0 };
-      const source = live.source === "dsh" ? "dsh" : "board";
+      const source = live.source === "runtime" ? "runtime" : "board";
       const done = Number(pulse.done) || 0;
       const created = Number(pulse.created) || 0;
       const net = Number(pulse.net) || 0;
@@ -2707,7 +2707,7 @@ window.__ModuleLoader__.load({
         );
 
       const agentNote =
-        source === "dsh"
+        source === "runtime"
           ? `${Number(live.mainAgents) || 0} main · ${Number(live.subagents) || 0} sub-agent · ${Number(live.orchestratingAgents) || 0} orchestrating · ${Number(live.idleAgents) || 0} idle`
           : models.length > 0
             ? `${models.length} model families active`
@@ -3271,7 +3271,7 @@ window.__ModuleLoader__.load({
               h(
                 "span",
                 { className: "kp-live-pill" },
-                source === "dsh" ? "LIVE · DSH" : "LIVE · BOARD",
+                source === "runtime" ? "LIVE · RUNTIME" : "LIVE · BOARD",
               ),
             ),
           ),

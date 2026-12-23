@@ -10,13 +10,16 @@ import {
   KanbanError,
   describeMutation,
   openBoard,
-  readLiveAgentsSnapshot,
   type Actor,
   type BoardService,
   type Card,
   type CardPriority,
   type CardState,
 } from "@wayblink/kanbanplus-core";
+import {
+  readRuntimeAgentsSnapshot,
+  writeRuntimeAgentSnapshot,
+} from "@wayblink/kanbanplus-telemetry";
 import {
   flagBoolean,
   flagNumbers,
@@ -162,6 +165,7 @@ const COMMANDS = [
   "doctor",
   "user",
   "migrate",
+  "heartbeat",
   "login",
   "logout",
   "help",
@@ -263,6 +267,12 @@ setup:
   kb migrate --to <url> [--token T] [--from <sqlite>] [--force] [--dry-run]
                                      upload the local log over HTTP, keeping
                                      event and card ids (or --to postgres)
+  kb heartbeat --writer-id <id> --source <harness> --agent-id <id>
+                                      [--model <id>] [--cwd <path>] [--project <slug>]
+                                      [--kind main|subagent] [--status running|idle]
+                                      [--parent-id <id>]
+                                      atomically publish one runtime agent; use a
+                                      distinct writer id per agent/session
 
 priority:
   high | normal | low   normal is the default. Rows sort high → normal → low
@@ -365,7 +375,6 @@ export async function runCommand(
   if (command === "logout") {
     return runLogout(parsed.flags, io, config);
   }
-
   const transport = resolveTransport({
     ...(flagString(parsed.flags, "server") === undefined
       ? {}
@@ -378,11 +387,21 @@ export async function runCommand(
   });
   // Setup verbs talk to the store on this machine; a remote door must not
   // silently edit a local file that the server will never read.
-  const LOCAL_ONLY = new Set(["web", "init", "doctor", "user", "migrate"]);
+  const LOCAL_ONLY = new Set([
+    "web",
+    "init",
+    "doctor",
+    "user",
+    "migrate",
+    "heartbeat",
+  ]);
   if (transport.server !== null && LOCAL_ONLY.has(command)) {
     throw new UsageError(
       `ukb ${command} runs on the machine that owns the store; this CLI is pointed at ${transport.server}. Run it there, or unset --server/UKB_SERVER.`,
     );
+  }
+  if (command === "heartbeat") {
+    return runHeartbeat(parsed.flags, io, dir);
   }
 
   switch (command) {
@@ -495,7 +514,7 @@ export async function runCommand(
               days: 1,
               timeZone: flagString(parsed.flags, "tz") ?? "UTC",
               project: flagString(parsed.flags, "project"),
-              liveAgents: readLiveAgentsSnapshot(dir),
+              liveAgents: liveAgentsForPulse(dir),
             });
             telemetry = { live: summary.live, last24h: summary.last24h };
           }
@@ -763,6 +782,59 @@ export async function runCommand(
   } finally {
     kanban.close();
   }
+}
+
+function liveAgentsForPulse(dir: string) {
+  const runtime = readRuntimeAgentsSnapshot(dir);
+  return runtime.state === "missing" ? undefined : runtime.agents;
+}
+
+function runHeartbeat(
+  flags: Record<string, string | true>,
+  io: Io,
+  dir: string,
+): number {
+  const writerId = flagString(flags, "writer-id")?.trim();
+  const source = flagString(flags, "source")?.trim();
+  const agentId = flagString(flags, "agent-id")?.trim();
+  if (!writerId || !source || !agentId) {
+    throw new UsageError(
+      "ukb heartbeat needs --writer-id <id> --source <harness> --agent-id <id>",
+    );
+  }
+  const kind = flagString(flags, "kind") ?? "main";
+  if (kind !== "main" && kind !== "subagent") {
+    throw new UsageError("--kind expects main | subagent");
+  }
+  const status = flagString(flags, "status") ?? "running";
+  if (status !== "running" && status !== "idle") {
+    throw new UsageError("--status expects running | idle");
+  }
+  const now = new Date();
+  const path = writeRuntimeAgentSnapshot(dir, {
+    schemaVersion: 1,
+    source,
+    writerId,
+    updatedAt: now.toISOString(),
+    agents: [
+      {
+        agentId,
+        model: flagString(flags, "model") ?? null,
+        cwd: flagString(flags, "cwd") ?? io.cwd,
+        ...(flagString(flags, "project") === undefined
+          ? {}
+          : { project: flagString(flags, "project") }),
+        kind,
+        status,
+        updatedAt: now.toISOString(),
+        ...(flagString(flags, "parent-id") === undefined
+          ? {}
+          : { parentId: flagString(flags, "parent-id") }),
+      },
+    ],
+  });
+  io.stdout(path);
+  return 0;
 }
 
 async function runLogin(
