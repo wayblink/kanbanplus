@@ -980,6 +980,7 @@ function runtimeForPulse(dir: string) {
       state: runtime.state,
       sources: runtime.sources,
       updatedAt: runtime.updatedAt,
+      expiresAt: runtime.expiresAt,
       ttlMs: runtime.ttlMs,
     },
   };

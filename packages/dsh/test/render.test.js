@@ -799,6 +799,62 @@ test("stale runtime freshness is shown as Stale, never live", () => {
   assert.ok(!textOf(oldTree).includes("Runtime live"));
 });
 
+test("ages a merged runtime frame by the earliest writer expiry, not updatedAt + ttl", () => {
+  const now = Date.now();
+  const live = {
+    doing: 0,
+    review: 0,
+    todo: 0,
+    activeAgents: 2,
+    mainAgents: 2,
+    subagents: 0,
+    orchestratingAgents: 0,
+    idleAgents: 0,
+    source: "runtime",
+    sources: ["codex", "pi"],
+    updatedAt: new Date(now).toISOString(),
+    ttlMs: 60_000,
+    expiresAt: new Date(now - 1).toISOString(),
+    models: [],
+  };
+  const expired = renderPanel({
+    state: board(),
+    cockpit: {
+      status: "ready",
+      data: cockpitFrame(null, live, { done: 1 }),
+      error: null,
+      receivedAt: now,
+    },
+  });
+  const expiredText = textOf(expired);
+  assert.ok(expiredText.includes("Stale"));
+  assert.ok(!expiredText.includes("Runtime live"));
+  assert.match(expiredText, /Updated \d{2}:\d{2}:\d{2}/);
+  const expiredRoot = elementNodes(expired).find(
+    (node) => node.props?.["data-live-state"] !== undefined,
+  );
+  assert.equal(expiredRoot?.props?.["data-live-state"], "stale");
+
+  // The reader accepted an extended frame; the sidebar must trust expiresAt
+  // instead of rejecting it using updatedAt + ttlMs.
+  const extendedLive = {
+    ...live,
+    updatedAt: new Date(now - 120_000).toISOString(),
+    expiresAt: new Date(now + 5_000).toISOString(),
+  };
+  const extended = renderPanel({
+    state: board(),
+    cockpit: {
+      status: "ready",
+      data: cockpitFrame(null, extendedLive, { done: 1 }),
+      error: null,
+      receivedAt: now,
+    },
+  });
+  assert.ok(textOf(extended).includes("Runtime live"));
+  assert.ok(!textOf(extended).includes("Stale"));
+});
+
 test("the cockpit requests and renders an adjustable historical range", async () => {
   const state = board();
   state.live = {

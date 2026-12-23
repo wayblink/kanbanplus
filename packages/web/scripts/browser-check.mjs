@@ -1847,10 +1847,29 @@ async function main() {
             activeDays: document.querySelector('.segmented-option.active')?.dataset.days ?? '',
             hasCockpit: Boolean(document.querySelector('.cockpit')),
             hasPulse: document.querySelectorAll('.pulse-stat').length,
+            project: document.querySelector('.cockpit-select')?.value ?? '',
+            projectOptions: [...document.querySelectorAll('.cockpit-select option')].map((option) => option.value),
+            hasRange: Boolean(document.querySelector('.cockpit-range')),
+            rangeInputs: document.querySelectorAll('.cockpit-range input[type="datetime-local"]').length,
             text: document.querySelector('#insights')?.innerText ?? '',
           })`),
         );
+      const closeInsightsStreams = async () => {
+        await cdp
+          .evaluate(
+            `(() => {
+            for (const source of window.__kpEventSources ?? []) {
+              try { source.close(); } catch {}
+            }
+          })()`,
+          )
+          .catch(() => undefined);
+      };
       const reloadInsights = async () => {
+        // A page left in the back/forward cache keeps its EventSource open.
+        // Several reloads would otherwise exhaust Chrome's six connections to
+        // one origin and stall unrelated fetches at the end of this script.
+        await closeInsightsStreams();
         await cdp.send("Page.navigate", { url: "about:blank" });
         await wait(150);
         await cdp.send("Page.navigate", { url: `${url}#/insights` });
@@ -2037,6 +2056,260 @@ async function main() {
         `before=${beforeReconnect.state} offline=${whileOffline.state}/${whileOffline.badge} held=${heldCount} syncing=${resyncing.state}/${resyncing.badge} after=${afterReconnect.state}/${afterReconnect.badge}`,
       ]);
 
+      // (4b) A focused date input defers the full redraw, but not the truth:
+      // TTL expiry and a failed poll must remove LIVE immediately while the
+      // form node, its focus, and the typed draft stay untouched.
+      // Headless documents have no OS focus; emulate it so blur/focusout fire
+      // as they do in a real foreground tab.
+      await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+      await cdp.evaluate(`(() => {
+        const from = document.querySelector('#pulse-from');
+        from.focus();
+        from.value = '2026-12-21T09:30';
+        from.dispatchEvent(new Event('input', { bubbles: true }));
+        window.__kpFocusRange = document.querySelector('.cockpit-range');
+        window.__kpFocusFrom = from;
+        const original = window.fetch.bind(window);
+        window.__kpOriginalFetch = original;
+        window.fetch = async (input, init) => {
+          const response = await original(input, init);
+          if (!String(input).includes('/api/insights')) return response;
+          const body = await response.json();
+          body.live = {
+            ...body.live,
+            activeAgents: 2,
+            runningAgents: 2,
+            mainAgents: 2,
+            subagents: 0,
+            idleAgents: 0,
+            updatedAt: new Date().toISOString(),
+            ttlMs: 60000,
+            expiresAt: new Date(Date.now() + 1400).toISOString(),
+          };
+          return new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        };
+      })()`);
+      await cdp.evaluate(`(() => {
+        const source = window.__kpEventSources?.at(-1);
+        source?.onerror?.(new Event('error'));
+        source?.onopen?.(new Event('open'));
+      })()`);
+      await wait(500);
+      const focusedLive = await cockpitSnapshot();
+      const focusBeforeExpiry = JSON.parse(
+        await cdp.evaluate(`JSON.stringify({
+        focused: document.activeElement === window.__kpFocusFrom,
+        sameForm: document.querySelector('.cockpit-range') === window.__kpFocusRange,
+        value: document.querySelector('#pulse-from')?.value ?? '',
+      })`),
+      );
+      // updatedAt + ttlMs would still be fresh for a minute; only expiresAt
+      // makes this frame stale now.
+      await wait(1700);
+      const focusedExpired = await cockpitSnapshot();
+      const focusAfterExpiry = JSON.parse(
+        await cdp.evaluate(`JSON.stringify({
+        focused: document.activeElement === window.__kpFocusFrom,
+        sameForm: document.querySelector('.cockpit-range') === window.__kpFocusRange,
+        value: document.querySelector('#pulse-from')?.value ?? '',
+        heroValue: document.querySelector('.hero-agents .pulse-stat-value')?.textContent ?? '',
+        heroPill: document.querySelector('.hero-agents .pulse-pill')?.textContent ?? '',
+      })`),
+      );
+      report.push([
+        "a focused date input keeps its draft while TTL expiry removes LIVE in place",
+        focusedLive.state === "runtime" &&
+          focusedLive.value === "2" &&
+          focusBeforeExpiry.focused &&
+          focusBeforeExpiry.sameForm &&
+          focusBeforeExpiry.value === "2026-12-21T09:30" &&
+          focusedExpired.state === "stale" &&
+          focusedExpired.badge === "Stale" &&
+          !focusedExpired.text.includes("Runtime live") &&
+          focusedExpired.value === "2" &&
+          focusedExpired.staleNote.includes("Snapshot no longer fresh") &&
+          focusAfterExpiry.focused &&
+          focusAfterExpiry.sameForm &&
+          focusAfterExpiry.value === "2026-12-21T09:30" &&
+          focusAfterExpiry.heroValue === "2" &&
+          focusAfterExpiry.heroPill === "Stale",
+        `live=${focusedLive.state}/${focusedLive.badge}/${focusedLive.value} · expired=${focusedExpired.state}/${focusedExpired.badge}/${focusedExpired.value} · note="${focusedExpired.staleNote}" · focus=${focusAfterExpiry.focused}/${focusAfterExpiry.sameForm} value=${focusAfterExpiry.value}`,
+      ]);
+
+      // A successful refresh while still focused returns LIVE in place; then a
+      // failing poll must immediately mark the retained numbers Stale.
+      await cdp.evaluate(`(() => {
+        window.fetch = window.__kpOriginalFetch;
+        const source = window.__kpEventSources?.at(-1);
+        source?.onerror?.(new Event('error'));
+        source?.onopen?.(new Event('open'));
+      })()`);
+      await wait(700);
+      const focusedRelive = await cockpitSnapshot();
+      await cdp.evaluate(`(() => {
+        const original = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+          if (String(input).includes('/api/insights')) {
+            return new Response(JSON.stringify({
+              error: { code: 'server_error', message: 'focus boom' },
+            }), {
+              status: 500,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          return original(input, init);
+        };
+        const source = window.__kpEventSources?.at(-1);
+        source?.onerror?.(new Event('error'));
+        source?.onopen?.(new Event('open'));
+      })()`);
+      await wait(700);
+      const focusedFailed = await cockpitSnapshot();
+      const focusAfterFailure = JSON.parse(
+        await cdp.evaluate(`JSON.stringify({
+        focused: document.activeElement === window.__kpFocusFrom,
+        sameForm: document.querySelector('.cockpit-range') === window.__kpFocusRange,
+        value: document.querySelector('#pulse-from')?.value ?? '',
+        heroValue: document.querySelector('.hero-agents .pulse-stat-value')?.textContent ?? '',
+        heroPill: document.querySelector('.hero-agents .pulse-pill')?.textContent ?? '',
+      })`),
+      );
+      report.push([
+        "a focused date input keeps its draft while a failed poll removes LIVE in place",
+        focusedRelive.state === "runtime" &&
+          focusedFailed.state === "stale" &&
+          focusedFailed.badge === "Stale" &&
+          !focusedFailed.text.includes("Runtime live") &&
+          focusedFailed.staleNote.includes("focus boom") &&
+          focusedFailed.value === focusedRelive.value &&
+          focusAfterFailure.focused &&
+          focusAfterFailure.sameForm &&
+          focusAfterFailure.value === "2026-12-21T09:30" &&
+          focusAfterFailure.heroValue === focusedRelive.value &&
+          focusAfterFailure.heroPill === "Stale",
+        `live=${focusedRelive.state}/${focusedRelive.badge}/${focusedRelive.value} · failed=${focusedFailed.state}/${focusedFailed.badge}/${focusedFailed.value} · note="${focusedFailed.staleNote}" · focus=${focusAfterFailure.focused}/${focusAfterFailure.sameForm} value=${focusAfterFailure.value}`,
+      ]);
+
+      // Recover, then leave the input: the deferred full redraw must happen and
+      // keep the unsaved draft rather than silently dropping it.
+      await cdp.evaluate(`(() => {
+        window.fetch = window.__kpOriginalFetch;
+        const source = window.__kpEventSources?.at(-1);
+        source?.onerror?.(new Event('error'));
+        source?.onopen?.(new Event('open'));
+      })()`);
+      await wait(700);
+      const focusedRecovered = await cockpitSnapshot();
+      const afterBlur = JSON.parse(
+        await cdp.evaluate(`(async () => {
+        window.__kpFocusFrom.blur();
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        return JSON.stringify({
+          focused: document.activeElement === window.__kpFocusFrom,
+          sameForm: document.querySelector('.cockpit-range') === window.__kpFocusRange,
+          value: document.querySelector('#pulse-from')?.value ?? '',
+          state: document.querySelector('.cockpit')?.dataset.liveState ?? '',
+        });
+      })()`),
+      );
+      report.push([
+        "the deferred redraw after blur keeps the typed range draft",
+        focusedRecovered.state === "runtime" &&
+          afterBlur.state === "runtime" &&
+          !afterBlur.focused &&
+          !afterBlur.sameForm &&
+          afterBlur.value === "2026-12-21T09:30",
+        `recovered=${focusedRecovered.state}/${focusedRecovered.badge} blur=${afterBlur.state} focused=${afterBlur.focused} sameForm=${afterBlur.sameForm} value=${afterBlur.value}`,
+      ]);
+
+      // (4c) A mixed-writer frame shows the newest update time but must expire
+      // at the earliest writer's deadline. The real server and the browser
+      // freshness timer must agree; updatedAt + 60s would still call this live.
+      await reloadInsights();
+      writeRuntime(probeDir, { source: "codex", idle: 1, active: 0 });
+      const earlyWriterAt = new Date(Date.now() - 56_000);
+      const earlyWriterPath = join(
+        probeDir,
+        ".ukb",
+        "runtime-agents",
+        "browser-check-early.json",
+      );
+      writeFileSync(
+        earlyWriterPath,
+        JSON.stringify({
+          schemaVersion: 1,
+          source: "pi",
+          writerId: "browser-check-early",
+          updatedAt: earlyWriterAt.toISOString(),
+          agents: [
+            {
+              agentId: "pi-idle",
+              model: "openai/gpt-5",
+              cwd: "/work/browser",
+              kind: "main",
+              status: "idle",
+              updatedAt: earlyWriterAt.toISOString(),
+            },
+          ],
+        }),
+        "utf8",
+      );
+      const expectedExpiresAt = new Date(
+        earlyWriterAt.getTime() + 60_000,
+      ).toISOString();
+      const mergedInsights = await fetch(
+        `${origin}/api/insights?token=${encodeURIComponent(token)}`,
+      ).then((response) => response.json());
+      const mergedLive = mergedInsights.live;
+      await cdp.evaluate(`(() => {
+        const source = window.__kpEventSources?.at(-1);
+        source?.onerror?.(new Event('error'));
+        source?.onopen?.(new Event('open'));
+      })()`);
+      await wait(600);
+      const mergedSnapshot = await cockpitSnapshot();
+      const mergedClock = JSON.parse(
+        await cdp.evaluate(`(() => {
+        const expected = new Date(${JSON.stringify(mergedLive.updatedAt)});
+        const pad = (value) => String(value).padStart(2, '0');
+        return JSON.stringify({
+          expectedUpdated:
+            'Updated ' +
+            pad(expected.getHours()) +
+            ':' +
+            pad(expected.getMinutes()) +
+            ':' +
+            pad(expected.getSeconds()),
+        });
+      })()`),
+      );
+      await wait(Math.max(0, Date.parse(expectedExpiresAt) - Date.now() + 400));
+      const mergedExpired = await cockpitSnapshot();
+      rmSync(earlyWriterPath, { force: true });
+      report.push([
+        "a mixed-writer frame shows newest updatedAt but expires at the earliest writer",
+        Array.isArray(mergedLive.sources) &&
+          mergedLive.sources.includes("pi") &&
+          mergedLive.sources.includes("codex") &&
+          mergedLive.expiresAt === expectedExpiresAt &&
+          Date.parse(mergedLive.updatedAt) > earlyWriterAt.getTime() &&
+          Date.parse(mergedLive.expiresAt) <
+            Date.parse(mergedLive.updatedAt) + mergedLive.ttlMs - 20_000 &&
+          mergedSnapshot.state === "runtime" &&
+          mergedSnapshot.badge === "Runtime live" &&
+          mergedSnapshot.updated === mergedClock.expectedUpdated &&
+          mergedSnapshot.sources.includes("pi") &&
+          mergedSnapshot.sources.includes("codex") &&
+          mergedExpired.state === "stale" &&
+          mergedExpired.badge === "Stale" &&
+          !mergedExpired.text.includes("Runtime live") &&
+          mergedExpired.updated === mergedClock.expectedUpdated,
+        `writers=${JSON.stringify(mergedLive.sources)} updatedAt=${mergedLive.updatedAt} expiresAt=${mergedLive.expiresAt} ttl=${mergedLive.ttlMs} · live=${mergedSnapshot.state}/${mergedSnapshot.badge} updated="${mergedSnapshot.updated}" expected="${mergedClock.expectedUpdated}" · expired=${mergedExpired.state}/${mergedExpired.badge} updated="${mergedExpired.updated}"`,
+      ]);
+
       // (5) A project switch whose request fails shows that project's error,
       // never the previous scope's numbers.
       await cdp.evaluate(`(() => {
@@ -2063,17 +2336,110 @@ async function main() {
       })()`);
       await wait(800);
       const failedScope = await cockpitSnapshot();
+      const failedControls = JSON.parse(
+        await cdp.evaluate(`JSON.stringify({
+        retry: Boolean([...document.querySelectorAll('#insights button')].find((button) => button.textContent === 'Retry')),
+      })`),
+      );
+      // The error page must still offer the way back: switch project from the
+      // failed one to All without reloading the page.
+      await cdp.evaluate(`(() => {
+        const select = document.querySelector('.cockpit-select');
+        select.value = '';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await wait(800);
+      const recoveredScope = await cockpitSnapshot();
       await cdp.evaluate(`(() => {
         window.fetch = window.__kpOriginalFetch;
       })()`);
       report.push([
-        "a failed project switch never borrows the previous project's data",
+        "a failed project switch keeps its filters and the way back",
         !failedScope.hasCockpit &&
           failedScope.hasPulse === 0 &&
           failedScope.text.includes("project boom") &&
           !failedScope.text.includes("Runtime live") &&
-          !failedScope.text.includes("Active Agents"),
-        `cockpit=${failedScope.hasCockpit} pulses=${failedScope.hasPulse} error="${failedScope.text.replace(/\\s+/g, " ").slice(0, 120)}"`,
+          !failedScope.text.includes("Active Agents") &&
+          failedScope.hasRange &&
+          failedScope.rangeInputs === 2 &&
+          failedScope.project === "web" &&
+          failedScope.projectOptions.includes("") &&
+          failedScope.projectOptions.includes("web") &&
+          failedScope.projectOptions.includes("api") &&
+          failedControls.retry &&
+          recoveredScope.hasCockpit &&
+          recoveredScope.state === "runtime" &&
+          recoveredScope.project === "",
+        `cockpit=${failedScope.hasCockpit} pulses=${failedScope.hasPulse} range=${failedScope.hasRange}/${failedScope.rangeInputs} project=${failedScope.project} options=${JSON.stringify(failedScope.projectOptions)} retry=${failedControls.retry} recovered=${recoveredScope.state}/${recoveredScope.project} error="${failedScope.text.replace(/\\s+/g, " ").slice(0, 120)}"`,
+      ]);
+
+      // (5b) A slow in-scope request must not be abandoned by the 12s poll:
+      // the timer skips the tick instead of incrementing requestSeq and
+      // discarding the answer that is still on its way.
+      await reloadInsights();
+      await cdp.evaluate(`(() => {
+        const original = window.fetch.bind(window);
+        window.__kpOriginalFetch = original;
+        window.__kpInsightsFetchCount = 0;
+        window.__kpSlowInsights = [];
+        window.fetch = (input, init) => {
+          if (String(input).includes('/api/insights')) {
+            window.__kpInsightsFetchCount += 1;
+            return new Promise((resolve) => {
+              window.__kpSlowInsights.push({ input, init, resolve });
+            });
+          }
+          return original(input, init);
+        };
+        const source = window.__kpEventSources?.at(-1);
+        source?.onerror?.(new Event('error'));
+        source?.onopen?.(new Event('open'));
+      })()`);
+      let slowHeld = 0;
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        slowHeld = await cdp.evaluate(`window.__kpSlowInsights?.length ?? 0`);
+        if (slowHeld > 0) break;
+        await wait(100);
+      }
+      // Stay past one full poll interval while the quiet request is held.
+      await wait(13_000);
+      const slowDuring = await cockpitSnapshot();
+      const slowCounts = JSON.parse(
+        await cdp.evaluate(`JSON.stringify({
+        held: window.__kpSlowInsights?.length ?? 0,
+        fetches: window.__kpInsightsFetchCount ?? 0,
+      })`),
+      );
+      await cdp.evaluate(`(async () => {
+        const original = window.__kpOriginalFetch;
+        const held = window.__kpSlowInsights.splice(0);
+        for (const entry of held) {
+          const response = await original(entry.input, entry.init);
+          const body = await response.json();
+          body.last24h = { ...body.last24h, done: 7373 };
+          entry.resolve(new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }));
+        }
+        window.fetch = original;
+      })()`);
+      await wait(600);
+      const slowAfter = await cockpitSnapshot();
+      const slowDone = await cdp.evaluate(
+        `document.querySelector('.pulse-stat.done .pulse-stat-value')?.textContent ?? ''`,
+      );
+      report.push([
+        "a slow in-scope Insights request survives the 12s poll without being superseded",
+        slowHeld === 1 &&
+          slowCounts.held === 1 &&
+          slowCounts.fetches === 1 &&
+          slowDuring.state === "reconnecting" &&
+          !slowDuring.text.includes("Runtime live") &&
+          slowAfter.state === "runtime" &&
+          slowAfter.badge === "Runtime live" &&
+          slowDone === "7373",
+        `held=${slowCounts.held} fetches=${slowCounts.fetches} during=${slowDuring.state}/${slowDuring.badge} after=${slowAfter.state}/${slowAfter.badge} done=${slowDone}`,
       ]);
 
       // (6) Two in-flight requests for the same new project: the range-90 answer
@@ -2149,6 +2515,7 @@ async function main() {
 
       // (7) An empty board (no cards, no events) plus real runtime must still
       // render the Live Command Center, with zero active and its idle count.
+      await closeInsightsStreams();
       probeDir2 = mkdtempSync(join(tmpdir(), "ukb-browser-empty-"));
       writeRuntime(probeDir2, { source: "codex", idle: 1, active: 0 });
       probeServer = await startServer({
@@ -2188,6 +2555,7 @@ async function main() {
       probeServer = null;
       rmSync(probeDir2, { recursive: true, force: true });
       probeDir2 = null;
+      await closeInsightsStreams();
     }
 
     /* ------------------------------ docs page ----------------------------- */

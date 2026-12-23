@@ -43,6 +43,7 @@ import {
   polylinePath,
   previewCards,
   pulseAxisEndShowsNow,
+  quietInsightsRefreshIsRedundant,
   resolveDocRef,
   runtimeSeriesChart,
   runtimeSeriesNotice,
@@ -196,6 +197,70 @@ describe("live cockpit status", () => {
       now,
     });
     expect(shortTtl.state).toBe("stale");
+  });
+
+  it("ages by the earliest writer expiry while still showing live.updatedAt", () => {
+    const updatedAt = new Date(now).toISOString();
+    const live = {
+      source: "runtime",
+      activeAgents: 2,
+      models: [],
+      updatedAt,
+      ttlMs: 60_000,
+      expiresAt: new Date(now + 1_000).toISOString(),
+    };
+    const alive = liveCockpitStatus({
+      live,
+      receivedAt: now,
+      now: now + 1_000,
+    });
+    expect(alive.state).toBe("runtime");
+    expect(alive.updatedAt).toBe(now);
+
+    const expired = liveCockpitStatus({
+      live,
+      receivedAt: now,
+      now: now + 1_001,
+    });
+    expect(expired.state).toBe("stale");
+    expect(expired.staleReason).toBe("age");
+    expect(expired.updatedAt).toBe(now);
+    expect(liveCockpitCopy(expired, "en").badge).toBe("Stale");
+    expect(liveCockpitCopy(expired, "en").updated).toMatch(/^Updated /);
+  });
+
+  it("prefers expiresAt over updatedAt + ttlMs when both disagree", () => {
+    // The telemetry reader accepted this frame; the browser must not reject it
+    // early using the newest writer's clock.
+    const extended = liveCockpitStatus({
+      live: {
+        source: "runtime",
+        activeAgents: 1,
+        models: [],
+        updatedAt: new Date(now - 120_000).toISOString(),
+        ttlMs: 60_000,
+        expiresAt: new Date(now + 5_000).toISOString(),
+      },
+      receivedAt: now,
+      now,
+    });
+    expect(extended.state).toBe("runtime");
+
+    // And it must not extend an early writer's deadline using updatedAt.
+    const cutShort = liveCockpitStatus({
+      live: {
+        source: "runtime",
+        activeAgents: 1,
+        models: [],
+        updatedAt: new Date(now).toISOString(),
+        ttlMs: 60_000,
+        expiresAt: new Date(now - 1).toISOString(),
+      },
+      receivedAt: now,
+      now,
+    });
+    expect(cutShort.state).toBe("stale");
+    expect(cutShort.staleReason).toBe("age");
   });
 
   it("names a legacy dsh source without pretending every harness is DSH", () => {
@@ -400,6 +465,16 @@ describe("live cockpit status", () => {
     expect(loadingEmpty.state).toBe("refreshing");
     expect(liveCockpitCopy(loadingEmpty, "en").badge).toBe("Loading…");
     expect(liveCockpitCopy(loadingEmpty, "en").title).toBe("Agent activity");
+  });
+});
+
+describe("insights quiet refresh coalescing", () => {
+  it("skips a quiet refresh only while the same scope is already in flight", () => {
+    expect(quietInsightsRefreshIsRedundant(true, "same", "same")).toBe(true);
+    expect(quietInsightsRefreshIsRedundant(true, "new", "old")).toBe(false);
+    expect(quietInsightsRefreshIsRedundant(true, "same", null)).toBe(false);
+    // A manual load or scope switch always preempts the in-flight request.
+    expect(quietInsightsRefreshIsRedundant(false, "same", "same")).toBe(false);
   });
 });
 

@@ -57,6 +57,7 @@ describe("GET /api/insights runtime snapshots", () => {
         runningAgents: number;
         sources: string[];
         updatedAt: string;
+        expiresAt: string;
         ttlMs: number;
         runtimeState: string;
       };
@@ -67,9 +68,55 @@ describe("GET /api/insights runtime snapshots", () => {
       runningAgents: 2,
       sources: ["claude-code", "codex"],
       updatedAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + 60_000).toISOString(),
       ttlMs: 60_000,
       runtimeState: "ok",
     });
+  });
+
+  it("keeps the newest update time but expires at the earliest writer's deadline", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kp-insights-runtime-"));
+    dirs.push(dir);
+    const now = new Date();
+    const piAt = new Date(now.getTime() - 59_000);
+    for (const [writerId, source, updatedAt] of [
+      ["pi-session", "pi", piAt],
+      ["codex-session", "codex", now],
+    ] as const) {
+      writeRuntimeAgentSnapshot(dir, {
+        schemaVersion: 1,
+        source,
+        writerId,
+        updatedAt: updatedAt.toISOString(),
+        agents: [
+          {
+            agentId: "main",
+            model: "openai/gpt-5",
+            cwd: dir,
+            kind: "main",
+            status: "running",
+            updatedAt: updatedAt.toISOString(),
+          },
+        ],
+      });
+    }
+
+    const server = await startServer({ dir, token: "test-token" });
+    running.push(server);
+    const response = await fetch(
+      `http://127.0.0.1:${server.port}/api/insights?token=test-token`,
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      live: { updatedAt: string; expiresAt: string; ttlMs: number };
+    };
+    expect(body.live.updatedAt).toBe(now.toISOString());
+    expect(body.live.expiresAt).toBe(
+      new Date(piAt.getTime() + 60_000).toISOString(),
+    );
+    expect(Date.parse(body.live.expiresAt)).toBeLessThan(
+      Date.parse(body.live.updatedAt) + body.live.ttlMs,
+    );
   });
 
   it("keeps same-id agents from different sources through the API", async () => {
@@ -137,6 +184,7 @@ describe("GET /api/insights runtime snapshots", () => {
           runningAgents: number;
           sources?: string[];
           updatedAt?: string | null;
+          expiresAt?: string | null;
           ttlMs?: number;
           runtimeState?: string;
         };
@@ -147,6 +195,7 @@ describe("GET /api/insights runtime snapshots", () => {
       activeAgents: 0,
     });
     expect((await insights()).live.updatedAt).toBeUndefined();
+    expect((await insights()).live.expiresAt).toBeUndefined();
     const emptyWrittenAt = new Date().toISOString();
     writeRuntimeAgentSnapshot(dir, {
       schemaVersion: 1,
@@ -161,6 +210,7 @@ describe("GET /api/insights runtime snapshots", () => {
       runningAgents: 0,
       sources: ["pi"],
       updatedAt: emptyWrittenAt,
+      expiresAt: new Date(Date.parse(emptyWrittenAt) + 60_000).toISOString(),
       ttlMs: 60_000,
       runtimeState: "empty",
     });

@@ -36,6 +36,7 @@ export async function getInsights(ctx: RequestContext): Promise<void> {
           state: runtime.state,
           sources: runtime.sources,
           updatedAt: runtime.updatedAt,
+          expiresAt: runtime.expiresAt,
           ttlMs: runtime.ttlMs,
         };
   const { pulseFrom, pulseTo } = parsePulseQuery(ctx);

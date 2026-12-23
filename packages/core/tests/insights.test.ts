@@ -880,6 +880,37 @@ describe("buildInsights", () => {
     });
   });
 
+  it("passes the earliest writer expiry through alongside the newest update", () => {
+    const expiresAt = new Date(NOW.getTime() + 1_000).toISOString();
+    const insights = buildInsights({
+      events: [],
+      cards: [],
+      liveAgents: [
+        {
+          id: "main",
+          source: "codex",
+          model: "openai/gpt-5",
+          kind: "main",
+          status: "running",
+        },
+      ],
+      runtimeMeta: {
+        state: "ok",
+        sources: ["pi", "codex"],
+        updatedAt: NOW.toISOString(),
+        expiresAt,
+        ttlMs: 60_000,
+      },
+      now: NOW,
+    });
+    expect(insights.live).toMatchObject({
+      source: "runtime",
+      updatedAt: NOW.toISOString(),
+      expiresAt,
+      ttlMs: 60_000,
+    });
+  });
+
   it("preserves an explicit null snapshot time from runtime metadata", () => {
     const insights = buildInsights({
       events: [],
@@ -894,6 +925,7 @@ describe("buildInsights", () => {
       now: NOW,
     });
     expect(insights.live.updatedAt).toBeNull();
+    expect(insights.live.expiresAt).toBeUndefined();
     expect(insights.live.ttlMs).toBe(60_000);
     expect(insights.live.sources).toEqual([]);
   });

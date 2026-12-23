@@ -4357,9 +4357,10 @@ window.__ModuleLoader__.load({
         marker === "outdated" ||
         live?.fresh === false ||
         live?.stale === true;
-      // Age follows the writer's snapshot time. `receivedAt` is only for an
-      // older server that sends no `live.updatedAt`; a fresh arrival must not
-      // turn a five-minute-old snapshot into "Runtime live".
+      // Age follows the earliest writer expiry when the server reports one:
+      // the newest `updatedAt` must not extend a slower writer's snapshot.
+      // Without `expiresAt`, fall back to `updatedAt + ttlMs`; `receivedAt` is
+      // only for an older server that sends neither timestamp.
       const snapshotUpdatedAt = cockpitTimestamp(live?.updatedAt);
       const receivedTime = cockpitTimestamp(receivedAt);
       const lastUpdated = runtimeSource
@@ -4375,8 +4376,12 @@ window.__ModuleLoader__.load({
       const ageBase = runtimeSource
         ? (snapshotUpdatedAt ?? receivedTime)
         : null;
-      const ageStale =
-        runtimeSource && ageBase !== null && Date.now() - ageBase > ttlMs;
+      const explicitExpiry = runtimeSource
+        ? cockpitTimestamp(live?.expiresAt)
+        : null;
+      const expiresAt =
+        explicitExpiry ?? (ageBase === null ? null : ageBase + ttlMs);
+      const ageStale = expiresAt !== null && Date.now() > expiresAt;
       const staleReason = error
         ? "error"
         : markedStale

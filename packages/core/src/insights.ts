@@ -136,6 +136,11 @@ export interface InsightsLive {
   readonly sources?: readonly string[] | undefined;
   /** The newest writer snapshot time (ISO); missing when no snapshot exists. */
   readonly updatedAt?: string | null | undefined;
+  /**
+   * Earliest expiry across the merged fresh snapshots (ISO); missing when the
+   * caller did not report one. Freshness uses this, while `updatedAt` is shown.
+   */
+  readonly expiresAt?: string | null | undefined;
   /** The age limit the snapshot reader used, in milliseconds. */
   readonly ttlMs?: number | undefined;
   /** A fresh writer explicitly reported zero agents ("empty"), or agents exist. */
@@ -147,6 +152,8 @@ export interface InsightsRuntimeMeta {
   readonly state?: "ok" | "empty" | undefined;
   readonly sources?: readonly string[] | undefined;
   readonly updatedAt?: string | null | undefined;
+  /** Earliest writer expiry in the merged frame (ISO); see InsightsLive. */
+  readonly expiresAt?: string | null | undefined;
   readonly ttlMs?: number | undefined;
 }
 
@@ -1095,6 +1102,9 @@ function buildLiveStatus(
       runtimeState,
       ...(runtimeMeta?.updatedAt !== undefined
         ? { updatedAt: runtimeMeta.updatedAt }
+        : {}),
+      ...(runtimeMeta?.expiresAt !== undefined
+        ? { expiresAt: runtimeMeta.expiresAt }
         : {}),
       ...(runtimeMeta?.ttlMs !== undefined ? { ttlMs: runtimeMeta.ttlMs } : {}),
     };

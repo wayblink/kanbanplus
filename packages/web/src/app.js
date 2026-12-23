@@ -527,6 +527,37 @@ function timestampOf(value) {
 }
 
 /**
+ * When a merged runtime frame stops being live. The server reports the
+ * earliest writer deadline as `expiresAt`, so one slow writer cannot extend
+ * another's snapshot using the newest `updatedAt`. Older servers without
+ * `expiresAt` fall back to `updatedAt + ttlMs`, then to the receipt time.
+ */
+export function liveFreshnessExpiresAt(live, fallbackReceivedAt = null) {
+  if (!live || typeof live !== "object" || !isRuntimeLiveSource(live.source)) {
+    return null;
+  }
+  const expiresAt = timestampOf(live.expiresAt);
+  if (expiresAt !== null) return expiresAt;
+  const ttlMs =
+    typeof live.ttlMs === "number" &&
+    Number.isFinite(live.ttlMs) &&
+    live.ttlMs > 0
+      ? live.ttlMs
+      : LIVE_STALE_AFTER_MS;
+  const base = timestampOf(live.updatedAt) ?? timestampOf(fallbackReceivedAt);
+  return base === null ? null : base + ttlMs;
+}
+
+/** A quiet poll must never supersede an in-flight request for the same scope. */
+export function quietInsightsRefreshIsRedundant(
+  quiet,
+  scope,
+  inFlightScopeKey,
+) {
+  return Boolean(quiet) && inFlightScopeKey === scope;
+}
+
+/**
  * Harness ids behind runtime telemetry. Generic `runtime` is not a harness
  * name, so it is never labelled as DSH; legacy `dsh` and optional `sources`
  * lists do name the writers that reported.
@@ -610,19 +641,9 @@ export function liveCockpitStatus({
   const lastUpdated = runtime
     ? (snapshotUpdatedAt ?? receivedTime ?? timestampOf(updatedAt))
     : (receivedTime ?? timestampOf(updatedAt));
-  const ageBase = runtime ? (snapshotUpdatedAt ?? receivedTime) : null;
-  const ttlMs =
-    runtime &&
-    typeof live?.ttlMs === "number" &&
-    Number.isFinite(live.ttlMs) &&
-    live.ttlMs > 0
-      ? live.ttlMs
-      : LIVE_STALE_AFTER_MS;
+  const expiresAt = runtime ? liveFreshnessExpiresAt(live, receivedTime) : null;
   const ageStale =
-    runtime &&
-    ageBase !== null &&
-    Number.isFinite(now) &&
-    now - ageBase > ttlMs;
+    expiresAt !== null && Number.isFinite(now) && now > expiresAt;
   const staleReason = error
     ? "error"
     : markedStale
@@ -746,6 +767,7 @@ export function liveCockpitStatus({
         : runtime && snapshotUpdatedAt !== null
           ? "snapshot"
           : "fetched",
+    expiresAt,
   };
 }
 
@@ -3178,6 +3200,10 @@ function startApp() {
       requestSeq: 0,
       /** The scope of the newest request (and its in-flight answer). */
       scopeKey: null,
+      /** Scope of the request still in flight, so quiet polls can coalesce. */
+      inFlightScopeKey: null,
+      /** Last successful project list; keeps the error page switchable. */
+      projects: [],
       /** SSE reconnected; wait for a fresh successful frame before LIVE. */
       syncing: false,
       loading: false,
@@ -3746,7 +3772,8 @@ function startApp() {
     };
     source.onerror = () => {
       state.liveConnection = "reconnecting";
-      if (state.route === "insights") renderInsights();
+      // Keep the range form (and its focus) alive while saying Reconnecting.
+      if (state.route === "insights") renderInsightsIfIdle();
     };
     source.onmessage = (message) => {
       scheduleRefresh();
@@ -5884,10 +5911,39 @@ function startApp() {
     const range = els.insights.querySelector(".cockpit-range");
     if (active && range && range.contains(active)) {
       insightsRenderDeferred = true;
+      // Do not rebuild the form under the caret, but never leave a LIVE badge
+      // or a stale error note on screen either: update the live cockpit parts
+      // in place and wait for blur/submit to redraw the rest.
+      syncInsightsStatusDom();
       return;
     }
     insightsRenderDeferred = false;
     renderInsights();
+  }
+
+  /**
+   * Refresh the live status parts of the cockpit without replacing the range
+   * form. A TTL deadline or failed poll must remove LIVE while a date input
+   * still has focus; a full redraw can happen once focus leaves.
+   */
+  function syncInsightsStatusDom() {
+    if (state.route !== "insights") return;
+    const data = state.insights.data;
+    const cockpit = els.insights.querySelector(".cockpit");
+    if (!data || !insightsPayloadOk(data) || !cockpit) return;
+    const live = insightsLiveModel(data);
+    const liveView = insightsLiveView(data);
+    const liveCopy = liveCockpitCopy(liveView, state.lang);
+    cockpit.dataset.liveState = liveView.state;
+    const dot = cockpit.querySelector(".cockpit-live-dot");
+    if (dot) dot.className = `cockpit-live-dot tone-${liveView.tone}`;
+    const controls = cockpit.querySelector(".cockpit-live-controls");
+    if (controls) {
+      controls.replaceWith(insightsLiveControls(data, liveView, liveCopy));
+    }
+    paintInsightsLiveNote(cockpit, liveView, liveCopy);
+    const row = cockpit.querySelector(".cockpit-live-row");
+    if (row) row.replaceWith(insightsLiveRow(live, liveView, liveCopy));
   }
 
   /**
@@ -5905,15 +5961,9 @@ function startApp() {
     }
     const live = state.insights.data?.live;
     if (!live || !isRuntimeLiveSource(live.source)) return;
-    const snapshotAt = Date.parse(live.updatedAt ?? "");
-    if (!Number.isFinite(snapshotAt)) return;
-    const ttl =
-      typeof live.ttlMs === "number" &&
-      Number.isFinite(live.ttlMs) &&
-      live.ttlMs > 0
-        ? live.ttlMs
-        : LIVE_STALE_AFTER_MS;
-    const delay = Math.max(0, snapshotAt + ttl - Date.now() + 50);
+    const expiresAt = liveFreshnessExpiresAt(live, state.insights.receivedAt);
+    if (expiresAt === null) return;
+    const delay = Math.max(0, expiresAt - Date.now() + 50);
     insightsFreshnessTimer = window.setTimeout(() => {
       insightsFreshnessTimer = null;
       if (state.route !== "insights" || document.visibilityState === "hidden") {
@@ -5978,9 +6028,21 @@ function startApp() {
 
   async function loadInsights({ quiet = false } = {}) {
     const scope = insightsScopeKey();
+    // A slow request for this exact scope is already the freshest answer we
+    // can get. Let it finish instead of superseding it on every poll period.
+    if (
+      quietInsightsRefreshIsRedundant(
+        quiet,
+        scope,
+        state.insights.inFlightScopeKey,
+      )
+    ) {
+      return;
+    }
     state.insights.requestSeq += 1;
     const seq = state.insights.requestSeq;
     state.insights.scopeKey = scope;
+    state.insights.inFlightScopeKey = scope;
     // Never paint one scope's numbers under another's filter. Only a frame
     // fetched for this exact scope may be retained and shown as stale later.
     const sameScope = state.insights.dataScope === scope;
@@ -6000,6 +6062,9 @@ function startApp() {
       // A slow answer for an older scope or an older request must not win.
       if (seq !== state.insights.requestSeq) return;
       state.insights.data = data;
+      state.insights.projects = Array.isArray(data.projects)
+        ? data.projects
+        : [];
       state.insights.dataScope = scope;
       state.insights.error = null;
       state.insights.refreshError = null;
@@ -6020,6 +6085,7 @@ function startApp() {
       if (!quiet) state.insights.error = error.message;
     } finally {
       if (seq === state.insights.requestSeq) {
+        state.insights.inFlightScopeKey = null;
         state.insights.loading = false;
         if (state.route === "insights") renderInsightsIfIdle();
       }
@@ -6040,6 +6106,40 @@ function startApp() {
     return panel;
   }
 
+  /**
+   * A failed load still keeps its scope controls on screen. Switching project
+   * or range is the way back; "Retry" alone would strand the reader on the
+   * failed filter with no way to pick another one.
+   */
+  function insightsErrorPanel(message) {
+    const panel = panelEl(t("insights.title"), null);
+    panel.append(insightEl("p", "panel-lead", message));
+    const known =
+      state.insights.projects.length > 0
+        ? state.insights.projects
+        : state.projects.map((project) => ({ project }));
+    const projects = [...known];
+    const current = state.insights.pulseProject;
+    if (current && !projects.some((item) => (item.project ?? "") === current)) {
+      projects.push({ project: current });
+    }
+    const controls = insightEl("div", "cockpit-controls");
+    controls.append(pulseProjectSelect(projects));
+    panel.append(controls);
+    const now = new Date();
+    panel.append(
+      pulseRangeControls({
+        from: new Date(now.getTime() - 86_400_000).toISOString(),
+        to: now.toISOString(),
+      }),
+    );
+    const retry = insightEl("button", "primary", t("insights.retry"));
+    retry.type = "button";
+    retry.addEventListener("click", () => void loadInsights());
+    panel.append(retry);
+    return panel;
+  }
+
   function renderInsights() {
     insightsRenderDeferred = false;
     const data = state.insights.data;
@@ -6049,13 +6149,7 @@ function startApp() {
     // An error only replaces the page when there is no data to keep. With a
     // previous answer in hand, the cockpit marks those numbers stale instead.
     if (state.insights.error && !data) {
-      const panel = panelEl(t("insights.title"), null);
-      panel.append(insightEl("p", "panel-lead", state.insights.error));
-      const retry = insightEl("button", "primary", t("insights.retry"));
-      retry.type = "button";
-      retry.addEventListener("click", () => void loadInsights());
-      panel.append(retry);
-      els.insights.append(panel);
+      els.insights.append(insightsErrorPanel(state.insights.error));
       return;
     }
 
@@ -6217,30 +6311,23 @@ function startApp() {
     { key: "move", labelKey: "insights.actionMove", color: "#fbbf24" },
   ];
 
-  function insightsPulsePanel(data) {
-    const pulse = data.last24h ?? {
-      from: new Date(Date.now() - 86_400_000).toISOString(),
-      to: new Date().toISOString(),
-      done: 0,
-      created: 0,
-      net: 0,
-      activeCards: 0,
-      transitions: 0,
-      transitionsList: [],
-      previous: { done: 0, created: 0 },
-      actors: { humans: 0, agents: 0 },
-    };
-    const live = data.live ?? {
-      doing: data.states?.doing ?? 0,
-      review: data.states?.review ?? 0,
-      todo: data.states?.todo ?? 0,
-      activeAgents: 0,
-      mainAgents: 0,
-      subagents: 0,
-      source: "board",
-      models: [],
-    };
-    const liveView = liveCockpitStatus({
+  function insightsLiveModel(data) {
+    return (
+      data.live ?? {
+        doing: data.states?.doing ?? 0,
+        review: data.states?.review ?? 0,
+        todo: data.states?.todo ?? 0,
+        activeAgents: 0,
+        mainAgents: 0,
+        subagents: 0,
+        source: "board",
+        models: [],
+      }
+    );
+  }
+
+  function insightsLiveView(data) {
+    return liveCockpitStatus({
       live: data.live ?? null,
       freshness: data.liveFreshness,
       updatedAt: data.live?.updatedAt ?? data.generatedAt,
@@ -6250,22 +6337,10 @@ function startApp() {
       reconnecting:
         state.liveConnection === "reconnecting" || state.insights.syncing,
     });
-    const liveCopy = liveCockpitCopy(liveView, state.lang);
-    const models = liveModelsOf(live);
+  }
 
-    const wrapper = insightEl("div", "cockpit-wrap");
-    const cockpit = insightEl("section", "panel panel-pulse24h cockpit");
-    cockpit.dataset.liveState = liveView.state;
-
-    // Cockpit Header: live pulsing indicator + title + unified project selector
-    const head = insightEl("div", "cockpit-head");
-    const titleWrap = insightEl("div", "cockpit-title");
-    titleWrap.append(
-      insightEl("span", `cockpit-live-dot tone-${liveView.tone}`),
-      insightEl("h2", "cockpit-heading", t("insights.pulseTitle")),
-      insightEl("span", "cockpit-sub", t("insights.pulseLead")),
-    );
-    const controls = insightEl("div", "cockpit-controls");
+  function insightsLiveControls(data, liveView, liveCopy) {
+    const controls = insightEl("div", "cockpit-controls cockpit-live-controls");
     controls.append(pulseProjectSelect(data.projects ?? []));
     const statusChip = insightEl(
       "span",
@@ -6284,17 +6359,27 @@ function startApp() {
       }
       controls.append(updated);
     }
-    head.append(titleWrap, controls);
-    cockpit.append(head);
-    if (liveView.state === "stale") {
-      const stale = insightEl("p", "cockpit-live-note", liveCopy.note);
-      stale.setAttribute("role", "status");
-      cockpit.append(stale);
-    }
-    cockpit.append(pulseRangeControls(pulse));
+    return controls;
+  }
 
-    // Row 1: Live Status (Active Agents FIRST!)
-    const row1 = insightEl("div", "cockpit-row-block");
+  function paintInsightsLiveNote(cockpit, liveView, liveCopy) {
+    const existing = cockpit.querySelector(".cockpit-live-note");
+    if (liveView.state !== "stale") {
+      existing?.remove();
+      return;
+    }
+    if (existing) {
+      existing.textContent = liveCopy.note;
+      return;
+    }
+    const stale = insightEl("p", "cockpit-live-note", liveCopy.note);
+    stale.setAttribute("role", "status");
+    cockpit.insertBefore(stale, cockpit.querySelector(".cockpit-range"));
+  }
+
+  function insightsLiveRow(live, liveView, liveCopy) {
+    const models = liveModelsOf(live);
+    const row1 = insightEl("div", "cockpit-row-block cockpit-live-row");
     const tag1 = insightEl("div", `cockpit-row-tag tone-${liveView.tone}`);
     const dot1 = insightEl("i");
     dot1.style.background = LIVE_TONE_COLORS[liveView.tone] ?? "#94a3b8";
@@ -6392,7 +6477,43 @@ function startApp() {
       liveGrid.append(tile);
     }
     row1.append(tag1, liveGrid);
-    cockpit.append(row1);
+    return row1;
+  }
+
+  function insightsPulsePanel(data) {
+    const pulse = data.last24h ?? {
+      from: new Date(Date.now() - 86_400_000).toISOString(),
+      to: new Date().toISOString(),
+      done: 0,
+      created: 0,
+      net: 0,
+      activeCards: 0,
+      transitions: 0,
+      transitionsList: [],
+      previous: { done: 0, created: 0 },
+      actors: { humans: 0, agents: 0 },
+    };
+    const live = insightsLiveModel(data);
+    const liveView = insightsLiveView(data);
+    const liveCopy = liveCockpitCopy(liveView, state.lang);
+
+    const wrapper = insightEl("div", "cockpit-wrap");
+    const cockpit = insightEl("section", "panel panel-pulse24h cockpit");
+    cockpit.dataset.liveState = liveView.state;
+
+    // Cockpit Header: live pulsing indicator + title + unified project selector
+    const head = insightEl("div", "cockpit-head");
+    const titleWrap = insightEl("div", "cockpit-title");
+    titleWrap.append(
+      insightEl("span", `cockpit-live-dot tone-${liveView.tone}`),
+      insightEl("h2", "cockpit-heading", t("insights.pulseTitle")),
+      insightEl("span", "cockpit-sub", t("insights.pulseLead")),
+    );
+    head.append(titleWrap, insightsLiveControls(data, liveView, liveCopy));
+    cockpit.append(head);
+    paintInsightsLiveNote(cockpit, liveView, liveCopy);
+    cockpit.append(pulseRangeControls(pulse));
+    cockpit.append(insightsLiveRow(live, liveView, liveCopy));
 
     // Row 2: Rolling 24h Stats
     const row2 = insightEl("div", "cockpit-row-block");
@@ -6503,6 +6624,7 @@ function startApp() {
     const form = insightEl("form", "cockpit-range");
     const draft = state.insights.rangeDraft;
     const from = insightEl("input");
+    from.id = "pulse-from";
     from.type = "datetime-local";
     from.step = "60";
     from.required = true;
@@ -6510,6 +6632,7 @@ function startApp() {
       draft?.from ?? toLocalInputValue(state.insights.pulseFrom ?? pulse.from);
     from.setAttribute("aria-label", t("insights.rangeFrom"));
     const to = insightEl("input");
+    to.id = "pulse-to";
     to.type = "datetime-local";
     to.step = "60";
     to.required = true;

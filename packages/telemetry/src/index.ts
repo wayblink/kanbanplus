@@ -12,6 +12,9 @@
  * falls back to board-derived counts.
  *
  * TTL is measured from the writer snapshot's `updatedAt` (default 60 seconds).
+ * A merged frame exposes both the newest `updatedAt` (for display) and the
+ * earliest `expiresAt` (for freshness): one slow writer must not extend
+ * another writer's snapshot using the newest timestamp.
  * A small clock-skew allowance accepts timestamps up to 60 seconds in the future.
  * Agent timestamps further into the future than that allowance are normalized
  * to the snapshot time on both write and read; valid past timestamps are kept so
@@ -92,6 +95,12 @@ export interface RuntimeAgentsSnapshotResult {
   readonly sources: readonly string[];
   /** Newest snapshot `updatedAt` (ISO), or null when no snapshot is fresh. */
   readonly updatedAt: string | null;
+  /**
+   * Earliest expiry among the fresh snapshots (`updatedAt + ttlMs`, ISO), or
+   * null when no snapshot is fresh. Callers age the merged frame against this
+   * while keeping `updatedAt` for the "last updated" label.
+   */
+  readonly expiresAt: string | null;
   /** The maximum age this read accepted; callers must age snapshots against it. */
   readonly ttlMs: number;
 }
@@ -394,6 +403,7 @@ export function readRuntimeAgentsSnapshot(
       agents: [],
       sources: [],
       updatedAt: null,
+      expiresAt: null,
       ttlMs: maxAgeMs,
     };
   }
@@ -414,6 +424,12 @@ export function readRuntimeAgentsSnapshot(
   }
   const updatedAt =
     newestSnapshotAt === null ? null : new Date(newestSnapshotAt).toISOString();
+  const earliestExpiry = Math.min(
+    ...snapshots.map(
+      (snapshot) => (timestamp(snapshot.updatedAt) ?? 0) + maxAgeMs,
+    ),
+  );
+  const expiresAt = new Date(earliestExpiry).toISOString();
 
   const bySourceAndId = new Map<string, Candidate>();
   for (const snapshot of snapshots) {
@@ -445,6 +461,7 @@ export function readRuntimeAgentsSnapshot(
     agents,
     sources,
     updatedAt,
+    expiresAt,
     ttlMs: maxAgeMs,
   };
 }

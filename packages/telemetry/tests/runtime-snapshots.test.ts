@@ -303,6 +303,7 @@ describe("runtime agent snapshots", () => {
       state: "ok",
       sources: ["dsh"],
       updatedAt: T0.toISOString(),
+      expiresAt: new Date(T0.getTime() + RUNTIME_AGENTS_TTL_MS).toISOString(),
       ttlMs: RUNTIME_AGENTS_TTL_MS,
       agents: [
         {
@@ -405,6 +406,7 @@ describe("runtime agent snapshots", () => {
       agents: [],
       sources: [],
       updatedAt: null,
+      expiresAt: null,
       ttlMs: RUNTIME_AGENTS_TTL_MS,
     });
 
@@ -414,6 +416,7 @@ describe("runtime agent snapshots", () => {
       agents: [],
       sources: ["pi"],
       updatedAt: T0.toISOString(),
+      expiresAt: new Date(T0.getTime() + RUNTIME_AGENTS_TTL_MS).toISOString(),
       ttlMs: RUNTIME_AGENTS_TTL_MS,
     });
   });
@@ -455,6 +458,33 @@ describe("runtime agent snapshots", () => {
       "pi-1",
       "pi-2",
     ]);
+  });
+
+  it("reports the earliest writer expiry separately from the newest update", () => {
+    const dir = tempDir();
+    const piAt = new Date(T0.getTime() - 59_000);
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot(
+        "pi-writer",
+        "pi",
+        [agent("pi-1", { updatedAt: piAt.toISOString() })],
+        piAt,
+      ),
+    );
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot("codex-writer", "codex", [agent("codex-1")], T0),
+    );
+
+    const result = readRuntimeAgentsSnapshot(dir, T0);
+    expect(result.state).toBe("ok");
+    expect(result.sources).toEqual(["codex", "pi"]);
+    // The newest writer describes "when did we last hear anything"; the
+    // earliest writer says how long the merged frame can stay live.
+    expect(result.updatedAt).toBe(T0.toISOString());
+    expect(result.expiresAt).toBe(new Date(T0.getTime() + 1_000).toISOString());
+    expect(result.ttlMs).toBe(RUNTIME_AGENTS_TTL_MS);
   });
 
   it("keeps a valid empty writer's harness and time after other writers expire", () => {

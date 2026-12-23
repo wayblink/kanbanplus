@@ -77,6 +77,7 @@ it("reads JSON snapshots when directory entries cannot report d_type", () => {
     state: "ok",
     sources: ["codex"],
     updatedAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + 60_000).toISOString(),
     ttlMs: 60_000,
     agents: [
       expect.objectContaining({
