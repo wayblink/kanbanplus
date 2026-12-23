@@ -51,6 +51,20 @@ const installedScript = (home: string) =>
 const installedCli = (home: string) =>
   join(home, ".config", "ukb", "hooks", "cli.json");
 
+type InstalledHook = {
+  command: string;
+  timeout?: number;
+  async?: boolean;
+};
+
+function runtimeHeartbeatHooks(
+  hooks: Record<string, Array<{ hooks: InstalledHook[] }>>,
+): InstalledHook[] {
+  return Object.values(hooks)
+    .flatMap((groups) => groups.flatMap((group) => group.hooks))
+    .filter((hook) => hook.command.includes("runtime-heartbeat.mjs"));
+}
+
 describe("runtime hook installers", () => {
   it("installs Claude Code hooks without dropping existing settings and is byte-idempotent", async () => {
     const project = tempDir();
@@ -78,7 +92,7 @@ describe("runtime hook installers", () => {
       hooks: Record<
         string,
         Array<{
-          hooks: Array<{ command: string; timeout?: number; async?: boolean }>;
+          hooks: InstalledHook[];
         }>
       >;
     };
@@ -95,10 +109,13 @@ describe("runtime hook installers", () => {
       "--source claude-code",
     );
     expect(settings.hooks.SessionStart?.[0]?.hooks[0]?.timeout).toBe(2);
-    expect(settings.hooks.PreToolUse?.[0]?.hooks[0]?.async).toBe(true);
-    expect(settings.hooks.PostToolUse?.[0]?.hooks[0]?.async).toBe(true);
-    expect(settings.hooks.Stop?.[0]?.hooks[0]?.async).toBeUndefined();
-    expect(settings.hooks.SessionEnd?.[0]?.hooks[0]?.async).toBeUndefined();
+    const installedHooks = runtimeHeartbeatHooks(settings.hooks);
+    expect(installedHooks).toHaveLength(8);
+    expect(installedHooks.every((hook) => hook.timeout === 2)).toBe(true);
+    expect(installedHooks.some((hook) => "async" in hook)).toBe(false);
+    for (const event of ["PreToolUse", "PostToolUse"]) {
+      expect(settings.hooks[event]?.[0]?.hooks[0]?.async).toBeUndefined();
+    }
     expect(existsSync(installedScript(home))).toBe(true);
     expect(existsSync(installedCli(home))).toBe(true);
 
@@ -134,7 +151,7 @@ describe("runtime hook installers", () => {
       hooks: Record<
         string,
         Array<{
-          hooks: Array<{ command: string; timeout?: number; async?: boolean }>;
+          hooks: InstalledHook[];
         }>
       >;
     };
@@ -147,11 +164,13 @@ describe("runtime hook installers", () => {
       "--source codex",
     );
     expect(payload.hooks.SessionEnd?.[0]?.hooks[0]?.timeout).toBe(2);
-    // Codex 0.155.1's command handler has an async field too (config/src/hook_config.rs).
-    expect(payload.hooks.PreToolUse?.[0]?.hooks[0]?.async).toBe(true);
-    expect(payload.hooks.PostToolUse?.[0]?.hooks[0]?.async).toBe(true);
-    expect(payload.hooks.Stop?.[0]?.hooks[0]?.async).toBeUndefined();
-    expect(payload.hooks.SubagentStop?.[0]?.hooks[0]?.async).toBeUndefined();
+    const installedHooks = runtimeHeartbeatHooks(payload.hooks);
+    expect(installedHooks).toHaveLength(8);
+    expect(installedHooks.every((hook) => hook.timeout === 2)).toBe(true);
+    expect(installedHooks.some((hook) => "async" in hook)).toBe(false);
+    for (const event of ["PreToolUse", "PostToolUse"]) {
+      expect(payload.hooks[event]?.[0]?.hooks[0]?.async).toBeUndefined();
+    }
 
     expect(
       await runCommand(["init", "--for", "codex"], makeIo(project, home)),

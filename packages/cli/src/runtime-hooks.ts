@@ -6,10 +6,10 @@
  * Both deliver one JSON object on stdin. Codex subagent hooks carry the parent
  * session_id plus the child agent_id, so the writer id must include both.
  * Claude Code command hooks and Codex 0.155.1's command hook handler
- * (codex-rs/config/src/hook_config.rs) both accept `async: true`. Tool hooks
- * fire on every call and only report telemetry, so they run in the background;
- * lifecycle and clear events stay synchronous so state transitions keep their
- * order and SessionEnd/SubagentStop clears are not cut off at teardown.
+ * (codex-rs/config/src/hook_config.rs) both accept `async: true`, but a slow
+ * asynchronous tool hook can land after a synchronous Stop or SessionEnd has
+ * written idle/cleared state. Keep every lifecycle hook synchronous so state
+ * transitions stay ordered and bounded by the 2s timeout (1500ms child CLI).
  */
 import {
   chmodSync,
@@ -61,11 +61,6 @@ export function mapRuntimeHookEvent(
       return null;
   }
 }
-
-const ASYNC_RUNTIME_HOOK_EVENTS: ReadonlySet<string> = new Set([
-  "PreToolUse",
-  "PostToolUse",
-]);
 
 export function runtimeHookWriterId(
   source: RuntimeHookSource,
@@ -238,7 +233,6 @@ export function mergeRuntimeHookConfig(
           type: "command",
           command,
           timeout: 2,
-          ...(ASYNC_RUNTIME_HOOK_EVENTS.has(event) ? { async: true } : {}),
         },
       ],
     });

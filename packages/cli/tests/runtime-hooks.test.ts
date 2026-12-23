@@ -519,6 +519,39 @@ describe("installed runtime heartbeat hook", () => {
     expect(fallbackCalls(captures.ukb)[0]).toContain("codex:session-1");
   });
 
+  it("does not fall back to PATH when the recorded CLI script exits non-zero", () => {
+    const harness = makeHookHarness({ fail: true });
+    const binDir = tempDir();
+    const capture = join(binDir, "fallback-calls.jsonl");
+    for (const name of ["kb", "ukb"]) {
+      const path = join(binDir, name);
+      writeFileSync(
+        path,
+        [
+          `#!${process.execPath}`,
+          'import { appendFileSync } from "node:fs";',
+          `appendFileSync(${JSON.stringify(capture)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
+        ].join("\n"),
+        "utf8",
+      );
+      chmodSync(path, 0o755);
+    }
+
+    const result = runHook(
+      harness,
+      "codex",
+      baseInput("UserPromptSubmit"),
+      false,
+      { PATH: binDir },
+    );
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe("");
+    expect(calls(harness)).toHaveLength(1);
+    expect(existsSync(capture)).toBe(false);
+  });
+
   it("expires runtime status after the telemetry TTL instead of pretending it is live", async () => {
     const dir = tempDir();
     const io: Io = {
