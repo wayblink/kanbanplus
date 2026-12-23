@@ -22,6 +22,13 @@ import type {
 
 export const PI_RUNTIME_SOURCE = "pi";
 export const PI_HEARTBEAT_INTERVAL_MS = 15_000;
+/**
+ * How long `agent_end` waits before reporting idle. Pi 1.7 may follow
+ * `agent_end` with retries, compaction or a queued continuation before it
+ * emits `agent_settled`; a short confirmation window gives the context's
+ * `isIdle()` probe a chance to veto a premature idle write.
+ */
+export const PI_HEARTBEAT_AGENT_END_SETTLE_DELAY_MS = 50;
 /** Short cap for a CLI fallback invocation, so a stuck process cannot pile up. */
 export const PI_HEARTBEAT_CLI_TIMEOUT_MS = 3_000;
 /** A single snapshot write (including a fallback CLI run) must not block Pi. */
@@ -38,6 +45,8 @@ export interface PiRuntimeContext {
   readonly sessionId: string;
   readonly cwd: string;
   readonly model?: PiRuntimeModel | null | undefined;
+  /** Pi 1.7+ only; absent on older hosts. True when the agent is not streaming. */
+  readonly isIdle?: (() => boolean) | undefined;
 }
 
 export interface PiRuntimeHeartbeatOptions {
@@ -47,6 +56,7 @@ export interface PiRuntimeHeartbeatOptions {
   readonly pid?: number | undefined;
   readonly writeTimeoutMs?: number | undefined;
   readonly shutdownTimeoutMs?: number | undefined;
+  readonly agentEndSettleDelayMs?: number | undefined;
 }
 
 export interface PiRuntimeHeartbeat {
@@ -65,6 +75,7 @@ export interface PiRuntimeEventContext {
   readonly cwd: string;
   readonly sessionManager: { readonly getSessionId: () => string };
   readonly model?: PiRuntimeModel | null | undefined;
+  readonly isIdle?: (() => boolean) | undefined;
 }
 
 export type PiRuntimeEventName =
@@ -99,6 +110,7 @@ function normalizeContext(ctx: PiRuntimeContext): PiRuntimeContext {
     model: ctx.model
       ? { provider: ctx.model.provider, id: ctx.model.id }
       : null,
+    isIdle: ctx.isIdle,
   };
 }
 
@@ -187,12 +199,15 @@ export function createPiRuntimeHeartbeat(
     options.writeTimeoutMs ?? PI_HEARTBEAT_WRITE_TIMEOUT_MS;
   const shutdownTimeoutMs =
     options.shutdownTimeoutMs ?? PI_HEARTBEAT_SHUTDOWN_TIMEOUT_MS;
+  const agentEndSettleDelayMs =
+    options.agentEndSettleDelayMs ?? PI_HEARTBEAT_AGENT_END_SETTLE_DELAY_MS;
   let active: ActiveSession | null = null;
   let writerId: string | null = null;
   let lastEventKey: string | null = null;
-  const pendingEventKeys = new Set<string>();
+  let latestDesiredEventKey: string | null = null;
   let queue: Promise<void> = Promise.resolve();
   let timer: ReturnType<typeof setInterval> | null = null;
+  let agentEndTimer: ReturnType<typeof setTimeout> | null = null;
   let lifecycle = 0;
 
   const report = (error: unknown): void => {
@@ -243,20 +258,24 @@ export function createPiRuntimeHeartbeat(
     );
     const key = eventKey(snapshot, event);
     if (!force) {
-      // Reserve before queueing: two concurrent duplicates see the reservation
-      // even though neither write has finished (and updated lastEventKey) yet.
-      if (key === lastEventKey || pendingEventKeys.has(key)) {
-        return Promise.resolve();
-      }
-      pendingEventKeys.add(key);
+      // Only the latest desired state may suppress a repeat. Reserving every
+      // in-flight key would let a running → idle → running sequence drop its
+      // second running because the first running write has not finished yet.
+      if (key === latestDesiredEventKey) return Promise.resolve();
+      latestDesiredEventKey = key;
     }
     const generation = lifecycle;
     return writeSnapshot(snapshot).then((ok) => {
-      pendingEventKeys.delete(key);
       // Only the newest lifecycle may claim "last written": a write that
       // finishes after a replacement session must not suppress that session's
       // first event.
-      if (ok && generation === lifecycle) lastEventKey = key;
+      if (generation !== lifecycle) return;
+      if (ok) lastEventKey = key;
+      else if (latestDesiredEventKey === key) {
+        // Nothing newer is waiting: roll the desired state back so an
+        // identical event can be retried instead of being deduplicated away.
+        latestDesiredEventKey = lastEventKey;
+      }
     });
   };
 
@@ -264,6 +283,12 @@ export function createPiRuntimeHeartbeat(
     if (timer === null) return;
     clearInterval(timer);
     timer = null;
+  };
+
+  const cancelAgentEndSettle = (): void => {
+    if (agentEndTimer === null) return;
+    clearTimeout(agentEndTimer);
+    agentEndTimer = null;
   };
 
   const startTimer = (): void => {
@@ -292,6 +317,7 @@ export function createPiRuntimeHeartbeat(
 
   return {
     async start(ctx) {
+      cancelAgentEndSettle();
       const generation = ++lifecycle;
       const normalized = normalizeContext(ctx);
       const nextWriterId = `pi:${pid}:${normalized.sessionId}`;
@@ -300,6 +326,7 @@ export function createPiRuntimeHeartbeat(
         active = null;
         writerId = null;
         lastEventKey = null;
+        latestDesiredEventKey = null;
         await clearWriter(previousWriterId);
         if (generation !== lifecycle) return;
       }
@@ -315,10 +342,16 @@ export function createPiRuntimeHeartbeat(
     },
 
     agentStart(ctx) {
+      if (active !== null && ctx.sessionId === active.ctx.sessionId) {
+        cancelAgentEndSettle();
+      }
       return update(ctx, "running", "running");
     },
 
     turnStart(ctx) {
+      if (active !== null && ctx.sessionId === active.ctx.sessionId) {
+        cancelAgentEndSettle();
+      }
       return update(ctx, "running", "running");
     },
 
@@ -331,22 +364,53 @@ export function createPiRuntimeHeartbeat(
     },
 
     agentEnd(ctx) {
-      // Shared label with `settled`: Pi 1.7+ emits both, and the second must be
-      // an idempotent no-op rather than a duplicate idle write.
-      return update(ctx, "idle", "idle");
+      cancelAgentEndSettle();
+      if (active === null || writerId === null) return Promise.resolve();
+      if (ctx.sessionId !== active.ctx.sessionId) return Promise.resolve();
+      const generation = lifecycle;
+      // `agent_end` is not the last word on Pi 1.7: retries, compaction and
+      // queued continuations run after it while `isIdle()` stays false, and a
+      // real ending emits `agent_settled`. Confirm after a short window instead
+      // of immediately writing idle; any new start event cancels the window.
+      const handle = setTimeout(() => {
+        agentEndTimer = null;
+        if (generation !== lifecycle) return;
+        if (active === null || writerId === null) return;
+        if (active.ctx.sessionId !== ctx.sessionId) return;
+        if (typeof ctx.isIdle === "function") {
+          let idle = true;
+          try {
+            idle = ctx.isIdle();
+          } catch (error) {
+            // An unreadable probe is no better than an old host without one;
+            // report it, then use the guarded idle fallback.
+            report(error);
+          }
+          if (!idle) return;
+        }
+        void update(ctx, "idle", "idle");
+      }, agentEndSettleDelayMs);
+      handle.unref?.();
+      agentEndTimer = handle;
+      return Promise.resolve();
     },
 
     settled(ctx) {
+      if (active !== null && ctx.sessionId === active.ctx.sessionId) {
+        cancelAgentEndSettle();
+      }
       return update(ctx, "idle", "idle");
     },
 
     async shutdown() {
       lifecycle += 1;
+      cancelAgentEndSettle();
       stopTimer();
       const id = writerId;
       active = null;
       writerId = null;
       lastEventKey = null;
+      latestDesiredEventKey = null;
       if (id !== null) {
         // A hung write (or a never-resolving import) must not hold Pi's exit.
         // The write timeout already unblocks the queue; this bounds the whole
@@ -437,6 +501,11 @@ function defaultCliExec(
  * Translate one snapshot into the `ukb heartbeat` contract (`commands.ts`
  * `runHeartbeat`). Clear mode and agent mode are mutually exclusive, so a
  * shutdown snapshot must never carry `--agent-id`.
+ *
+ * `--server=` (empty) is deliberate: `heartbeat` is a LOCAL_ONLY verb, and
+ * without an explicit empty flag an inherited `UKB_SERVER` or `config.server`
+ * would make the CLI refuse to run and silently strand the session. An empty
+ * `--server` overrides both and selects the local store.
  */
 export function buildHeartbeatCliArgs(
   snapshot: RuntimeAgentSnapshot,
@@ -444,6 +513,7 @@ export function buildHeartbeatCliArgs(
 ): string[] {
   const args: string[] = [
     "heartbeat",
+    "--server=",
     "--writer-id",
     snapshot.writerId,
     "--source",
@@ -475,8 +545,10 @@ export function buildHeartbeatCliArgs(
 }
 
 /**
- * Best-effort CLI fallback. Every failure (no binary, non-zero exit, timeout)
- * is swallowed: runtime presence is diagnostic and must never disturb Pi.
+ * CLI fallback. A missing binary is skipped, but a real execution failure
+ * (non-zero exit, timeout) rejects: the heartbeat's serialized writer contains
+ * it and reports it through `onError`, while swallowing it here would leave a
+ * remote-configured session with no snapshot and no diagnostic at all.
  */
 export function createPiRuntimeCliFallbackWriter(
   options: PiRuntimeCliFallbackOptions,
@@ -486,13 +558,9 @@ export function createPiRuntimeCliFallbackWriter(
   return async (snapshot) => {
     const bin = options.bin();
     if (bin === null || bin === undefined || bin === "") return;
-    try {
-      await exec(bin, buildHeartbeatCliArgs(snapshot, options.dir()), {
-        timeoutMs,
-      });
-    } catch {
-      // The fallback is best-effort; a failing CLI must not take Pi down.
-    }
+    await exec(bin, buildHeartbeatCliArgs(snapshot, options.dir()), {
+      timeoutMs,
+    });
   };
 }
 
@@ -504,6 +572,7 @@ export interface PiRuntimeWiringOptions {
   readonly pid?: number | undefined;
   readonly writeTimeoutMs?: number | undefined;
   readonly shutdownTimeoutMs?: number | undefined;
+  readonly agentEndSettleDelayMs?: number | undefined;
 }
 
 /**
@@ -513,8 +582,10 @@ export interface PiRuntimeWiringOptions {
  * the extra Pi 1.7+ signal. Register both final-idle events directly. Pi does
  * not throw for an unknown event name, so a `try { on("agent_settled") } catch`
  * probe can never detect an older host — it only hides a real registration
- * failure. A host that lacks `agent_settled` still reaches idle through
- * `agent_end`, and a host that emits both is deduplicated by the writer.
+ * failure. `agent_end` only schedules a short confirmation that consults the
+ * host's `isIdle()`, so a Pi 1.7 retry or compaction window is not reported as
+ * idle; a host that lacks `agent_settled` still reaches idle through that
+ * confirmation, and a host that emits both is deduplicated by the writer.
  *
  * The first failure is logged once; the next successful write clears the latch
  * so a later, unrelated failure is visible again.
@@ -542,6 +613,7 @@ export function registerPiRuntimeHeartbeat(
     pid: options.pid,
     writeTimeoutMs: options.writeTimeoutMs,
     shutdownTimeoutMs: options.shutdownTimeoutMs,
+    agentEndSettleDelayMs: options.agentEndSettleDelayMs,
   });
 
   const ctxOf = (ctx: PiRuntimeEventContext): PiRuntimeContext =>

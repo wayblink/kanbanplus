@@ -471,11 +471,18 @@ export default function usingKanbanExtension(pi: ExtensionAPI): void {
 
   /* ------------------------------ runtime ------------------------------- */
 
-  const runtimeContext = (ctx: PiRuntimeEventContext): PiRuntimeContext => ({
-    sessionId: ctx.sessionManager.getSessionId(),
-    cwd: ctx.cwd,
-    model: ctx.model ?? null,
-  });
+  const runtimeContext = (ctx: PiRuntimeEventContext): PiRuntimeContext => {
+    // `isIdle` is the Pi 1.7+ probe the delayed `agent_end` confirmation uses
+    // to tell a real ending from a retry/compaction window. Older hosts have
+    // no such method; leave the property absent so the fallback path applies.
+    const isIdle = ctx.isIdle;
+    return {
+      sessionId: ctx.sessionManager.getSessionId(),
+      cwd: ctx.cwd,
+      model: ctx.model ?? null,
+      ...(typeof isIdle === "function" ? { isIdle: () => isIdle() } : {}),
+    };
+  };
 
   // The shared telemetry package is the preferred snapshot sink, but a Pi
   // install can be older than it or fail to resolve it. The CLI `heartbeat`
