@@ -425,10 +425,9 @@ describe("ukb init --for pi", () => {
       },
     });
     const packages = readSettings(installed.home).packages as string[];
-    const usingKanban = packages.filter((entry) =>
-      entry.includes("using-kanban"),
-    );
-    expect(usingKanban).toEqual([relativeEntry]);
+    const piEntries = packages.filter((entry) => entry.endsWith("packages/pi"));
+    expect(piEntries).toEqual([relativeEntry]);
+    expect(packages).toEqual([relativeEntry]);
   });
 
   it("is idempotent and preserves other packages", async () => {

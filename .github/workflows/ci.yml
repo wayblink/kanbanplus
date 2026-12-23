@@ -45,7 +45,9 @@ jobs:
         run: pnpm format:check
 
       - name: Unit tests
-        run: pnpm test
+        run: |
+          pnpm test
+          node --test packages/dsh/test/*.test.js
 
       # Playwright's chromium, for the drag-and-drop check.
       - name: Install browser
