@@ -141,7 +141,6 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
   const text = JSON.stringify(tree);
   for (const expected of [
     "Live Command Center · 24h Pulse",
-    "LIVE · RUNTIME",
     "LIVE STATUS · NOW",
     "PAST 24 HOURS · ROLLING 24H",
     "Active Agents",
@@ -160,6 +159,14 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
     assert.ok(text.includes(expected), `missing cockpit value ${expected}`);
   }
   const nodes = elementNodes(tree);
+  assert.ok(
+    !nodes.some(
+      (node) =>
+        node.props?.className === "kp-sub" ||
+        node.props?.className === "kp-live-pill",
+    ),
+    "the cockpit header omits explanatory text and the live-source badge",
+  );
   const stepLogo = nodes.find(
     (node) =>
       node.type === "svg" &&
@@ -237,6 +244,13 @@ test("the cockpit collapses to its header and remembers the choice", () => {
   toggle.props.onClick();
   tree = panel.render();
   const collapsed = controls(tree, "toggle-cockpit")[0];
+  assert.equal(
+    elementNodes(tree).find((node) =>
+      node.props?.className?.split(" ").includes("kp-panel"),
+    )?.props.className,
+    "kp-panel is-collapsed",
+    "collapsed panel gets its compact header styling",
+  );
   assert.equal(collapsed.props["aria-expanded"], false);
   assert.equal(
     textOf(collapsed),
@@ -332,7 +346,8 @@ test("a selected project gets its own cockpit telemetry, not the global totals",
       ),
       "the cockpit request carries the selected project",
     );
-    assert.ok(text.includes("LIVE · RUNTIME"));
+    assert.ok(!text.includes("LIVE · RUNTIME"));
+    assert.ok(!text.includes("LIVE · BOARD"));
     assert.ok(text.includes("Ukanban card"), "the board list stays scoped");
     assert.ok(!text.includes("Iceberg card"));
 

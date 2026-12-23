@@ -2031,16 +2031,23 @@ window.__ModuleLoader__.load({
   box-shadow: 0 18px 40px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   color: #f8fafc;
 }
+.kp-cockpit .kp-panel.is-collapsed { padding: 10px 14px; }
 .kp-cockpit .kp-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px 16px;
-  padding-right: 32px;
+  min-height: 32px;
+  padding-right: 44px;
   padding-bottom: 14px;
   margin-bottom: 14px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+.kp-cockpit .kp-panel.is-collapsed .kp-head {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: 0;
 }
 .kp-cockpit .kp-title {
   display: flex;
@@ -2070,19 +2077,6 @@ window.__ModuleLoader__.load({
   letter-spacing: -0.015em;
   color: #f8fafc;
 }
-.kp-cockpit .kp-sub {
-  font-size: 12px;
-  line-height: 1.4;
-  color: #94a3b8;
-}
-.kp-cockpit .kp-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 9px;
-  margin-left: auto;
-  margin-right: 30px;
-}
 .kp-cockpit .kp-collapse {
   position: absolute;
   top: 12px;
@@ -2091,32 +2085,25 @@ window.__ModuleLoader__.load({
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: #94a3b8;
-  font-size: 12px;
+  font-size: 16px;
   font-weight: 600;
   line-height: 1;
   cursor: pointer;
 }
+.kp-cockpit .kp-panel.is-collapsed .kp-collapse {
+  top: 8px;
+  right: 8px;
+}
 .kp-cockpit .kp-collapse:hover {
   background: rgba(148, 163, 184, 0.12);
   color: #e2e8f0;
-}
-.kp-cockpit .kp-live-pill {
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(52, 211, 153, 0.34);
-  background: rgba(16, 185, 129, 0.14);
-  color: #6ee7b7;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
 }
 .kp-cockpit .kp-row-block { margin-bottom: 12px; }
 .kp-cockpit .kp-row-tag {
@@ -3290,7 +3277,7 @@ window.__ModuleLoader__.load({
         { className: "kp-cockpit" },
         h(
           "section",
-          { className: "kp-panel" },
+          { className: collapsed ? "kp-panel is-collapsed" : "kp-panel" },
           h(
             "button",
             {
@@ -3315,20 +3302,6 @@ window.__ModuleLoader__.load({
                 "h2",
                 { className: "kp-heading" },
                 "Live Command Center · 24h Pulse",
-              ),
-              h(
-                "span",
-                { className: "kp-sub" },
-                "Row 1 shows live execution; Row 2 shows rolling 24h output — both obey the project filter.",
-              ),
-            ),
-            h(
-              "div",
-              { className: "kp-controls" },
-              h(
-                "span",
-                { className: "kp-live-pill" },
-                source === "runtime" ? "LIVE · RUNTIME" : "LIVE · BOARD",
               ),
             ),
           ),
