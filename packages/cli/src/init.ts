@@ -4,6 +4,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { flagBoolean, flagString } from "./argv.js";
 import type { Io } from "./commands.js";
+import {
+  installRuntimeHookScript,
+  mergeRuntimeHookConfig,
+  runtimeHookCommand,
+} from "./runtime-hooks.js";
 
 const DOCS_START = "<!-- using-kanban:start -->";
 const DOCS_END = "<!-- using-kanban:end -->";
@@ -132,33 +137,75 @@ const FRAMEWORKS: Record<string, FrameworkSpec> = {
   "claude-code": {
     agent: "claude-code",
     label: "Claude Code",
-    files: [".mcp.json", "CLAUDE.md"],
+    files: [
+      ".mcp.json",
+      ".claude/settings.json",
+      "~/.config/ukb/hooks/runtime-heartbeat.mjs",
+      "~/.config/ukb/hooks/cli.json",
+      "CLAUDE.md",
+    ],
     entry: (projectDir, local) => mcpEntry("claude-code", projectDir, local),
     notes: [
       "Restart Claude Code (or reload the project) so it picks up .mcp.json.",
       "Commit .mcp.json if you want the whole team to share the board.",
+      "Runtime heartbeat hooks are installed in .claude/settings.json; restart Claude Code to load them.",
     ],
-    write: ({ projectDir, entry, browserEntry, docsPath, dryRun }) => {
+    write: ({
+      projectDir,
+      home,
+      entry,
+      browserEntry,
+      docsPath,
+      dryRun,
+      local,
+    }) => {
       const config = join(projectDir, ".mcp.json");
       mergeJson(config, "mcpServers", "using-kanban", entry, dryRun);
       if (browserEntry)
         mergeJson(config, "mcpServers", "playwright", browserEntry, dryRun);
+      installRuntimeHookScript(home, local, dryRun);
+      mergeRuntimeHookConfig(
+        join(projectDir, ".claude", "settings.json"),
+        runtimeHookCommand(home, "claude-code"),
+        dryRun,
+      );
       upsertDocs(docsPath, dryRun);
     },
   },
   codex: {
     agent: "codex",
     label: "Codex",
-    files: ["~/.codex/config.toml", "AGENTS.md"],
+    files: [
+      "~/.codex/config.toml",
+      "~/.codex/hooks.json",
+      "~/.config/ukb/hooks/runtime-heartbeat.mjs",
+      "~/.config/ukb/hooks/cli.json",
+      "AGENTS.md",
+    ],
     entry: (projectDir, local) => mcpEntry("codex", projectDir, local),
     notes: [
       "The config.toml block is marker-delimited and safe to re-run.",
       "AGENTS.md is read by Codex on every run in this project.",
+      "Codex requires non-managed hooks to be reviewed: run /hooks and trust the using-kanban runtime hook.",
     ],
-    write: ({ home, projectDir, entry, browserEntry, docsPath, dryRun }) => {
+    write: ({
+      home,
+      projectDir,
+      entry,
+      browserEntry,
+      docsPath,
+      dryRun,
+      local,
+    }) => {
       const config = join(home, ".codex", "config.toml");
       upsertToml(config, "using-kanban", entry, dryRun);
       if (browserEntry) upsertToml(config, "playwright", browserEntry, dryRun);
+      installRuntimeHookScript(home, local, dryRun);
+      mergeRuntimeHookConfig(
+        join(home, ".codex", "hooks.json"),
+        runtimeHookCommand(home, "codex"),
+        dryRun,
+      );
       upsertDocs(docsPath, dryRun);
       void projectDir;
     },

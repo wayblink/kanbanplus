@@ -44,6 +44,7 @@
   },
   "files": [
     "dist",
+    "hooks",
     "web",
     "app",
     "README.md"
