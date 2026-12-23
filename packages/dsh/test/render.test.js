@@ -4527,6 +4527,30 @@ function leaveScatterDot(tree) {
   dot.props.onMouseLeave({});
 }
 
+/** Every scatter dot, in the order the transitions are drawn. */
+function scatterDots(tree) {
+  return elementNodes(tree).filter((node) => node.props?.["data-dot"] === true);
+}
+
+/** A focusable scatter dot stand-in with the geometry `showTip` measures. */
+function scatterDotTarget({
+  dot = layoutBox(1050, 126, 10, 10),
+  scroller = SCATTER_SCROLLER,
+} = {}) {
+  const scrollerBox = { getBoundingClientRect: () => scroller };
+  const svg = {
+    getBoundingClientRect: () => scroller,
+    closest: (selector) =>
+      selector === ".kp-board-scroll" ? scrollerBox : null,
+  };
+  return {
+    getBoundingClientRect: () => dot,
+    ownerSVGElement: svg,
+    closest: (selector) =>
+      selector === ".kp-board-scroll" ? scrollerBox : null,
+  };
+}
+
 test("a capped scatter tooltip allows pointer interaction for scrolling", () => {
   const css = loadClient([], board()).internals.cockpitCss;
   const block = cssRuleBlock(css, ".kp-cockpit .kp-scatter-tooltip");
@@ -4677,6 +4701,186 @@ test("unmounting the board clears a pending scatter tooltip timer", () => {
     timer.cleared,
     true,
     "unmount cleanup clears the pending close timer",
+  );
+});
+
+test("Enter, Space or ArrowDown on a scatter dot focuses that dot's own tooltip", () => {
+  for (const key of ["Enter", " ", "ArrowDown"]) {
+    const panel = interactivePanel({ state: scatterBoard() });
+    let tree = panel.render();
+    const dots = scatterDots(tree);
+    assert.equal(
+      dots.length,
+      2,
+      "the regression needs two dots so a Tab would reach the wrong tip",
+    );
+
+    let active = null;
+    const dotTarget = scatterDotTarget();
+    const tipTarget = {
+      focus() {
+        active = tipTarget;
+        tooltipOf(panel.render()).props.onFocus({ currentTarget: tipTarget });
+      },
+    };
+    dotTarget.focus = () => {
+      active = dotTarget;
+      scatterDots(panel.render())[0].props.onFocus({
+        currentTarget: dotTarget,
+      });
+    };
+
+    dotTarget.focus();
+    tree = panel.render();
+    let tip = tooltipOf(tree);
+    assert.ok(tip, `${key}: focusing the first dot shows a tooltip`);
+    assert.ok(
+      textOf(tip).includes("claim transition 1"),
+      `${key}: the first dot's tooltip is open`,
+    );
+    tip.props.ref.current = tipTarget;
+
+    let prevented = false;
+    scatterDots(tree)[0].props.onKeyDown({
+      key,
+      currentTarget: dotTarget,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    assert.equal(prevented, true, `${key} keeps its default browser action`);
+    tree = panel.render();
+    tip = tooltipOf(tree);
+    assert.ok(tip, `${key}: the tooltip stays open`);
+    assert.ok(
+      textOf(tip).includes("claim transition 1"),
+      `${key}: the tooltip still belongs to the first dot`,
+    );
+    assert.ok(
+      !textOf(tip).includes("review transition 2"),
+      `${key}: the second dot must not replace the first dot's tooltip`,
+    );
+    panel.flushEffects();
+    assert.equal(
+      active,
+      tipTarget,
+      `${key}: focus moves from the dot into its tooltip`,
+    );
+  }
+});
+
+test("Escape in a scatter tooltip closes it and returns focus to its dot", () => {
+  const panel = interactivePanel({ state: scatterBoard() });
+  let tree = panel.render();
+  assert.equal(scatterDots(tree).length, 2, "two dots are rendered");
+
+  let active = null;
+  const dotTarget = scatterDotTarget();
+  const tipTarget = {
+    focus() {
+      active = tipTarget;
+      tooltipOf(panel.render()).props.onFocus({ currentTarget: tipTarget });
+    },
+  };
+  dotTarget.focus = () => {
+    active = dotTarget;
+    scatterDots(panel.render())[0].props.onFocus({ currentTarget: dotTarget });
+  };
+
+  dotTarget.focus();
+  tree = panel.render();
+  const tip = tooltipOf(tree);
+  assert.ok(tip, "the first dot's tooltip is open");
+  tip.props.ref.current = tipTarget;
+  scatterDots(tree)[0].props.onKeyDown({
+    key: "Enter",
+    currentTarget: dotTarget,
+    preventDefault() {},
+  });
+  panel.render();
+  panel.flushEffects();
+  assert.equal(active, tipTarget, "focus is inside the tooltip");
+
+  let prevented = false;
+  const opened = tooltipOf(panel.render());
+  opened.props.onKeyDown({
+    key: "Escape",
+    preventDefault: () => {
+      prevented = true;
+    },
+    stopPropagation() {},
+  });
+  assert.equal(prevented, true, "Escape is handled by the tooltip");
+  assert.equal(
+    active,
+    dotTarget,
+    "focus returns to the dot that opened the tooltip",
+  );
+  tree = panel.render();
+  assert.equal(
+    tooltipOf(tree),
+    undefined,
+    "returning focus must not reopen the tooltip it just closed",
+  );
+});
+
+test("a focused scatter tooltip ignores pointer leave until its keyboard focus leaves", () => {
+  const panel = interactivePanel({ state: scatterBoard() });
+  let tree = panel.render();
+  let active = null;
+  const dotTarget = scatterDotTarget();
+  const tipTarget = {
+    focus() {
+      active = tipTarget;
+      tooltipOf(panel.render()).props.onFocus({ currentTarget: tipTarget });
+    },
+  };
+  dotTarget.focus = () => {
+    active = dotTarget;
+    scatterDots(panel.render())[0].props.onFocus({ currentTarget: dotTarget });
+  };
+
+  dotTarget.focus();
+  tree = panel.render();
+  const tip = tooltipOf(tree);
+  assert.ok(tip, "the first dot's tooltip is open");
+  tip.props.ref.current = tipTarget;
+  scatterDots(tree)[0].props.onKeyDown({
+    key: "ArrowDown",
+    currentTarget: dotTarget,
+    preventDefault() {},
+  });
+  panel.render();
+  panel.flushEffects();
+  assert.equal(active, tipTarget, "keyboard focus is inside the tooltip");
+
+  const beforeLeave = panel.timers.length;
+  let opened = tooltipOf(panel.render());
+  opened.props.onMouseLeave({});
+  assert.equal(
+    panel.timers.length,
+    beforeLeave,
+    "pointer leave alone must not schedule a close while focus is inside",
+  );
+  flushTimers(panel);
+  opened = tooltipOf(panel.render());
+  assert.ok(opened, "the focused tooltip still stays open");
+
+  opened.props.onBlur({});
+  assert.equal(
+    panel.timers.length,
+    beforeLeave + 1,
+    "leaving the last focus starts the close delay",
+  );
+  assert.ok(
+    tooltipOf(panel.render()),
+    "the tooltip remains visible during the close delay",
+  );
+  flushTimers(panel);
+  assert.equal(
+    tooltipOf(panel.render()),
+    undefined,
+    "the tooltip closes once both pointer and focus are outside",
   );
 });
 
