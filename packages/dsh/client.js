@@ -166,12 +166,49 @@ window.__ModuleLoader__.load({
             font: "500 11.5px/1 inherit",
             cursor: "pointer",
             maxWidth: 170,
+            minWidth: 0,
           },
         },
         h("option", { value: "" }, "All projects"),
         ...projects.map((project) =>
           h("option", { key: project, value: project }, project),
         ),
+      );
+    }
+
+    function projectShortcut({
+      label,
+      action,
+      active,
+      disabled,
+      title,
+      onClick,
+    }) {
+      return h(
+        "button",
+        {
+          type: "button",
+          "data-action": action,
+          "aria-pressed": active,
+          "aria-label": `${label} — ${title}`,
+          disabled,
+          title,
+          onClick,
+          style: {
+            height: 28,
+            padding: "0 7px",
+            borderRadius: 8,
+            border: `1px solid ${active ? T.accent : T.border1}`,
+            background: active ? T.layer2 : "transparent",
+            color: active ? T.text : T.text2,
+            font: "650 10.5px/1 inherit",
+            letterSpacing: "0.02em",
+            flexShrink: 0,
+            cursor: disabled ? "default" : "pointer",
+            opacity: disabled ? 0.45 : 1,
+          },
+        },
+        label,
       );
     }
 
@@ -3532,12 +3569,17 @@ window.__ModuleLoader__.load({
           },
           searchInput(query, setQuery),
           h(
-            "label",
+            "div",
             {
+              role: "group",
+              "aria-label": "Project filters",
+              "data-project-filter": "true",
               style: {
                 display: "flex",
-                flexDirection: "column",
-                gap: 3,
+                flexDirection: "row",
+                alignItems: "center",
+                flexWrap: "nowrap",
+                gap: 6,
               },
             },
             h(
@@ -3559,6 +3601,27 @@ window.__ModuleLoader__.load({
               setProjectChoice,
               projectChoice === undefined && workspaceProject !== null,
             ),
+            projectShortcut({
+              label: "ALL",
+              action: "project-all",
+              active: project === null,
+              title: "Show all projects",
+              onClick: () => setProjectChoice(null),
+            }),
+            projectShortcut({
+              label: "CURRENT",
+              action: "project-current",
+              active: workspaceProject !== null && project === workspaceProject,
+              disabled: workspaceProject === null,
+              title:
+                workspaceProject === null
+                  ? "No project matches this session's workspace"
+                  : `Show current project (${workspaceProject})`,
+              onClick: () => {
+                if (workspaceProject !== null)
+                  setProjectChoice(workspaceProject);
+              },
+            }),
           ),
         ),
         fullBoard.status === "error"

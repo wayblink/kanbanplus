@@ -850,6 +850,71 @@ test("the panel keeps search, a labelled project filter and Full board", () => {
     elementNodes(tree).some((node) => textOf(node) === "Project"),
     "the project selector has a visible title",
   );
+  assert.equal(controls(tree, "project-all").length, 1, "ALL shortcut renders");
+  assert.equal(
+    controls(tree, "project-current").length,
+    1,
+    "CURRENT shortcut renders",
+  );
+});
+
+test("the project title, selector and shortcuts share one horizontal row", () => {
+  const tree = renderPanel();
+  const group = elementNodes(tree).find(
+    (node) => node.props?.["data-project-filter"] === "true",
+  );
+  assert.ok(group, "the project controls have a single grouping row");
+  assert.equal(group.props.style.display, "flex");
+  assert.equal(group.props.style.flexDirection, "row");
+  assert.equal(group.props.style.alignItems, "center");
+  assert.equal(group.props.style.flexWrap, "nowrap");
+  const select = elementNodes(group).find((node) => node.type === "select");
+  assert.ok(
+    group.children.includes(select),
+    "the selector is a direct child of the horizontal row",
+  );
+  assert.equal(select.props.style.minWidth, 0, "the selector can shrink");
+  for (const action of ["project-all", "project-current"]) {
+    const button = controls(group, action)[0];
+    assert.equal(button.props.style.flexShrink, 0, `${action} keeps its size`);
+    assert.ok(
+      button.props["aria-label"].startsWith(textOf(button)),
+      `${action} keeps its visible label in the accessible name`,
+    );
+  }
+});
+
+test("ALL and CURRENT switch between the whole board and workspace project", () => {
+  const panel = interactivePanel({
+    props: workspaceProps("/Users/x/yard/using-kanban"),
+  });
+  let tree = panel.render();
+  assert.ok(textOf(tree).includes("Ukanban card"));
+  assert.ok(!textOf(tree).includes("Iceberg card"));
+
+  controls(tree, "project-all")[0].props.onClick();
+  tree = panel.render();
+  assert.ok(textOf(tree).includes("Ukanban card"));
+  assert.ok(textOf(tree).includes("Iceberg card"));
+  assert.equal(controls(tree, "project-all")[0].props["aria-pressed"], true);
+
+  controls(tree, "project-current")[0].props.onClick();
+  tree = panel.render();
+  assert.ok(textOf(tree).includes("Ukanban card"));
+  assert.ok(!textOf(tree).includes("Iceberg card"));
+  assert.equal(
+    controls(tree, "project-current")[0].props["aria-pressed"],
+    true,
+  );
+});
+
+test("CURRENT is disabled when the workspace matches no project", () => {
+  const tree = renderPanel({
+    props: workspaceProps("/Users/x/yard/scratch"),
+  });
+  const current = controls(tree, "project-current")[0];
+  assert.equal(current.props.disabled, true);
+  assert.match(current.props.title, /No project matches/i);
 });
 
 test("the panel opens on the Session workspace's project", () => {
