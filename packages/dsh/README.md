@@ -84,6 +84,30 @@ the button opens that server instead: `ukb web` is a local-mode verb. A server
 this bundle started is stopped when the bundle unloads; one started by hand is
 left alone.
 
+## Runtime telemetry
+
+While the bundle is loaded, its Host reporter polls `ctx.agents.list()` every
+2s and atomically replaces only its own writer under
+`<board>/.ukb/runtime-agents/` (source `dsh`, writer id
+`dsh:<pid>:<uuid>`). Every live DSH agent is reported — main sessions and
+subagents, running and idle — through the zero-dependency mirror in
+`src/runtime-snapshot.js`. Agents without an id are skipped; a Host without
+`agents.list()` reports nothing rather than claiming an empty runtime. On
+unload, after publishing at least once, the reporter writes an empty snapshot
+for its own writer only.
+
+The shared reader merges fresh writers and exposes `sources` (sorted unique
+harness ids of every fresh valid writer, including a cleared empty writer),
+`updatedAt` (newest writer), `expiresAt` (earliest writer expiry; freshness
+uses this), and `ttlMs` (60000). The sidebar shows **Updated HH:mm:ss** from
+the snapshot time and falls back to **Fetched HH:mm:ss** when an older server
+omits `updatedAt`. Clearing a writer removes its agents from the counts
+immediately but leaves its name in `sources` until the 60s TTL expires and the
+reader removes the file. `missing` still means no fresh snapshot at all;
+`empty` is runtime telemetry with zero agents and never falls back to board
+estimates. See [docs/insights.md](../../docs/insights.md) for the full matrix
+and `scripts/smoke-multi-harness.mjs` for the end-to-end check.
+
 ## Tests
 
 ```bash
