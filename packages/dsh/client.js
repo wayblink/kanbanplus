@@ -816,7 +816,6 @@ window.__ModuleLoader__.load({
       const allowUrls = options.allowUrls !== false;
       const tokens = [];
       const delimiters = [];
-      let urlTailUntil = -1;
 
       const appendText = (value) => {
         if (value === "") return;
@@ -836,19 +835,36 @@ window.__ModuleLoader__.load({
         if (index >= source.length) return "";
         return String.fromCodePoint(source.codePointAt(index) ?? 0);
       };
+      // The scanner visits openers in source order, so the next `]` and `](`
+      // positions only move forward. Cache them instead of scanning the same
+      // suffix again for every `[`.
+      let nextCloseAt = -2;
+      let nextLinkCloseAt = -2;
+      const findNextClose = (from) => {
+        if (nextCloseAt === -1 || nextCloseAt >= from) return nextCloseAt;
+        nextCloseAt = source.indexOf("]", from);
+        return nextCloseAt;
+      };
+      const findNextLinkClose = (from) => {
+        if (nextLinkCloseAt === -1 || nextLinkCloseAt >= from) {
+          return nextLinkCloseAt;
+        }
+        nextLinkCloseAt = source.indexOf("](", from);
+        return nextLinkCloseAt;
+      };
       // Once a scan from an opener proves there is no `]` or `](` left, every
       // later `[` fails for the same reason; remember that boundary instead
       // of re-scanning the remaining suffix for each opener.
       let noLinkFrom = Infinity;
       const readBracketLink = (open) => {
         if (open >= noLinkFrom) return null;
-        const close = source.indexOf("]", open + 1);
+        const close = findNextClose(open + 1);
         if (close === -1) {
           noLinkFrom = Math.min(noLinkFrom, open + 1);
           return null;
         }
         if (source[close + 1] !== "(") {
-          if (source.indexOf("](", open + 1) === -1) {
+          if (findNextLinkClose(open + 1) === -1) {
             noLinkFrom = Math.min(noLinkFrom, open + 1);
           }
           return null;
@@ -860,14 +876,14 @@ window.__ModuleLoader__.load({
         }
         const destination = source.slice(close + 2, closeParen).trim();
         if (destination === "") {
-          if (source.indexOf("](", close + 2) === -1) {
+          if (findNextLinkClose(close + 2) === -1) {
             noLinkFrom = Math.min(noLinkFrom, open + 1);
           }
           return null;
         }
         const parts = /^(\S+)(?:\s+"[^"]*")?$/u.exec(destination);
         if (!parts) {
-          if (source.indexOf("](", close + 2) === -1) {
+          if (findNextLinkClose(close + 2) === -1) {
             noLinkFrom = Math.min(noLinkFrom, open + 1);
           }
           return null;
@@ -920,21 +936,57 @@ window.__ModuleLoader__.load({
           let end = index;
           while (end < source.length && !/[\s<>()]/u.test(source[end]))
             end += 1;
-          // A trailing delimiter run can close emphasis outside the URL
-          // (`*see https://…*`). Leave the run for the delimiter pass; if it
-          // does not pair, the fold-back below restores it as part of the URL.
+          // Mixed trailing delimiter runs can close nested emphasis outside the
+          // URL (`**_see https://…_**`). Split the whole `*`/`_` suffix into
+          // same-character runs so the delimiter stack can pair each run; any
+          // run that remains unmatched is restored below.
           let urlEnd = end;
-          const trailing = source[end - 1];
-          if (trailing === "*" || trailing === "_") {
-            while (urlEnd > index && source[urlEnd - 1] === trailing) {
-              urlEnd -= 1;
-            }
+          while (
+            urlEnd > index &&
+            (source[urlEnd - 1] === "*" || source[urlEnd - 1] === "_")
+          ) {
+            urlEnd -= 1;
           }
           const url = source.slice(index, urlEnd);
           if (isSafeInlineHref(url)) {
+            const urlIndex = tokens.length;
             tokens.push({ type: "url", href: url, value: url });
-            if (urlEnd < end) urlTailUntil = end;
-            index = urlEnd;
+            let tail = urlEnd;
+            while (tail < end) {
+              const marker = source[tail];
+              let run = 1;
+              while (tail + run < end && source[tail + run] === marker) {
+                run += 1;
+              }
+              const before = charBefore(tail);
+              const after = charAfter(tail + run);
+              const { leftFlanking, rightFlanking, afterPunct } =
+                delimiterFlanking(before, after);
+              // A marker split off a bare URL may only close emphasis that
+              // wraps the URL; it must not open a new emphasis range after it.
+              const canClose =
+                marker === "_"
+                  ? rightFlanking && (!leftFlanking || afterPunct)
+                  : rightFlanking;
+              for (let offset = 0; offset < run; offset += 1) {
+                tokens.push({
+                  type: "delim",
+                  value: marker,
+                  fromUrlTail: true,
+                  fromUrlIndex: urlIndex,
+                });
+                delimiters.push({
+                  marker,
+                  length: run,
+                  token: tokens.length - 1,
+                  open: false,
+                  close: canClose,
+                  end: -1,
+                });
+              }
+              tail += run;
+            }
+            index = end;
           } else {
             appendText(source.slice(index, end));
             index = end;
@@ -949,12 +1001,8 @@ window.__ModuleLoader__.load({
           const after = charAfter(index + run);
           const { leftFlanking, rightFlanking, beforePunct, afterPunct } =
             delimiterFlanking(before, after);
-          // A marker split off a bare URL may only close emphasis that wraps
-          // the URL; it must not open a new emphasis range after the link.
-          const fromUrlTail = index < urlTailUntil;
-          const canOpen = fromUrlTail
-            ? false
-            : char === "_"
+          const canOpen =
+            char === "_"
               ? leftFlanking && (!rightFlanking || beforePunct)
               : leftFlanking;
           const canClose =
@@ -962,7 +1010,7 @@ window.__ModuleLoader__.load({
               ? rightFlanking && (!leftFlanking || afterPunct)
               : rightFlanking;
           for (let offset = 0; offset < run; offset += 1) {
-            tokens.push({ type: "delim", value: char, fromUrlTail });
+            tokens.push({ type: "delim", value: char });
             delimiters.push({
               marker: char,
               length: run,
@@ -973,7 +1021,6 @@ window.__ModuleLoader__.load({
             });
           }
           index += run;
-          if (fromUrlTail && index >= urlTailUntil) urlTailUntil = -1;
           continue;
         }
 
@@ -984,17 +1031,21 @@ window.__ModuleLoader__.load({
       balanceInlineDelimiters(delimiters);
       applyInlineEmphasis(tokens, delimiters);
 
-      // Only the delimiters that actually paired with emphasis stay outside
-      // the link. Unmatched trailing characters are ordinary URL characters
-      // after all (`https://example.com/path_`), even when a matched closer
-      // sits between them and the URL; fold them back so href and text match.
+      // Fold back only the still-unmatched delimiters starting right after the
+      // URL. Once a closer has been used for emphasis, anything after it stays
+      // ordinary text: it must not jump across the closing tag into the href.
       for (let tokenIndex = 0; tokenIndex < tokens.length; tokenIndex += 1) {
         const token = tokens[tokenIndex];
         if (token.type !== "url") continue;
         let runEnd = tokenIndex + 1;
         let suffix = "";
-        while (runEnd < tokens.length && tokens[runEnd].fromUrlTail) {
-          if (tokens[runEnd].type === "delim") suffix += tokens[runEnd].value;
+        while (
+          runEnd < tokens.length &&
+          tokens[runEnd].fromUrlTail &&
+          tokens[runEnd].fromUrlIndex === tokenIndex &&
+          tokens[runEnd].type === "delim"
+        ) {
+          suffix += tokens[runEnd].value;
           runEnd += 1;
         }
         if (suffix === "") continue;
@@ -1002,12 +1053,20 @@ window.__ModuleLoader__.load({
         if (!isSafeInlineHref(fullUrl)) continue;
         token.value = fullUrl;
         token.href = fullUrl;
-        for (let remove = runEnd - 1; remove > tokenIndex; remove -= 1) {
-          if (tokens[remove].fromUrlTail && tokens[remove].type === "delim") {
-            tokens.splice(remove, 1);
-          }
+        for (let consume = tokenIndex + 1; consume < runEnd; consume += 1) {
+          tokens[consume].consumed = true;
         }
       }
+      // Compact once instead of splicing in a loop (the latter is quadratic on
+      // long runs of URL trailing delimiters).
+      let writeIndex = 0;
+      for (let readIndex = 0; readIndex < tokens.length; readIndex += 1) {
+        const token = tokens[readIndex];
+        if (token.consumed) continue;
+        tokens[writeIndex] = token;
+        writeIndex += 1;
+      }
+      tokens.length = writeIndex;
 
       const root = [];
       const stack = [root];

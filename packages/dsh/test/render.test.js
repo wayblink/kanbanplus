@@ -4218,15 +4218,16 @@ test("bare URLs give trailing delimiters back to surrounding emphasis", () => {
   );
   assert.equal(
     bodyParagraphMarkup("_see https://example.com/a_b_c__", "see"),
-    "<p><em>see <a>https://example.com/a_b_c_</a></em></p>",
+    "<p><em>see <a>https://example.com/a_b_c</a></em>_</p>",
   );
   assert.equal(
     bodyParagraphMarkup("**see https://example.com/a_b_c***", "see"),
-    "<p><strong>see <a>https://example.com/a_b_c*</a></strong></p>",
+    "<p><strong>see <a>https://example.com/a_b_c</a></strong>*</p>",
   );
   for (const url of [
     "https://example.com/a/_b_/c",
     "https://example.com/path_",
+    "https://example.com/a_*_",
   ]) {
     const tree = renderCardBody(url);
     assert.ok(
@@ -4235,6 +4236,24 @@ test("bare URLs give trailing delimiters back to surrounding emphasis", () => {
     );
     assert.ok(treeText(tree).includes(url), `${url} is verbatim`);
   }
+});
+
+test("mixed emphasis closes in runs around a bare URL without polluting href", () => {
+  assert.equal(
+    bodyParagraphMarkup(" **_see https://example.com/a_b_c_** ", "see"),
+    "<p><strong><em>see <a>https://example.com/a_b_c</a></em></strong></p>",
+  );
+  assert.equal(
+    bodyParagraphMarkup(" _**see https://example.com/a_b_c**_ ", "see"),
+    "<p><em><strong>see <a>https://example.com/a_b_c</a></strong></em></p>",
+  );
+  const standalone = renderCardBody("https://example.com/a_*_");
+  const anchors = nodesOfType(standalone, "a");
+  assert.ok(
+    anchors.some((node) => node.props.href === "https://example.com/a_*_"),
+    "an unmatched mixed run is restored in its original order",
+  );
+  assert.ok(treeText(standalone).includes("https://example.com/a_*_"));
 });
 
 test("deeply nested closed emphasis renders without a stack overflow", () => {
@@ -4284,6 +4303,63 @@ test("repeated unclosed link openers stay linear", () => {
     );
     assert.ok(
       elapsed < 200,
+      `${body.length}-char body took ${elapsed.toFixed(1)}ms`,
+    );
+  }
+});
+
+test("repeated trailing URL delimiters fold back in linear time", () => {
+  renderCardBody("https://e.test/x_ ".repeat(200));
+  for (const [count, budget] of [
+    [24000, 300],
+    [48000, 600],
+  ]) {
+    const body = "https://e.test/x_ ".repeat(count);
+    let tree;
+    let elapsed = Infinity;
+    for (let sample = 0; sample < 5; sample += 1) {
+      const started = performance.now();
+      tree = renderCardBody(body);
+      elapsed = Math.min(elapsed, performance.now() - started);
+    }
+    const anchors = nodesOfType(tree, "a");
+    assert.equal(anchors.length, count, "each URL stays one link");
+    const markup = bodyParagraphMarkup(body, "https://e.test/x_");
+    assert.ok(
+      markup.startsWith("<p><a>https://e.test/x_</a>"),
+      "the unmatched trailing delimiter is restored into the first link",
+    );
+    assert.ok(
+      markup.endsWith("<a>https://e.test/x_</a></p>"),
+      "the unmatched trailing delimiter is restored into the last link",
+    );
+    assert.ok(
+      elapsed < budget,
+      `${body.length}-char body took ${elapsed.toFixed(1)}ms`,
+    );
+  }
+});
+
+test("bracket opener probing caches close lookups before a trailing link", () => {
+  for (const count of [4000, 200000]) {
+    const body = `${"[a ".repeat(count)}] stray [ok](https://example.test/a)`;
+    const started = performance.now();
+    const tree = renderCardBody(body);
+    const elapsed = performance.now() - started;
+    const anchors = nodesOfType(tree, "a");
+    assert.equal(
+      anchors.length,
+      1,
+      "only the trailing explicit link is a link",
+    );
+    assert.equal(
+      anchors[0].props.href,
+      "https://example.test/a",
+      "the trailing explicit link keeps its real href",
+    );
+    assert.ok(treeText(tree).includes("ok"), "the link label stays visible");
+    assert.ok(
+      elapsed < 300,
       `${body.length}-char body took ${elapsed.toFixed(1)}ms`,
     );
   }

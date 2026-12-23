@@ -1822,19 +1822,36 @@ describe("markdown inline emphasis and URL safety edge cases", () => {
       '<p><strong>see <a href="https://example.com/a_b_c" target="_blank" rel="noopener noreferrer">https://example.com/a_b_c</a></strong></p>',
     );
     expect(markdownToHtml("_see https://example.com/a_b_c__", options)).toBe(
-      '<p><em>see <a href="https://example.com/a_b_c_" target="_blank" rel="noopener noreferrer">https://example.com/a_b_c_</a></em></p>',
+      '<p><em>see <a href="https://example.com/a_b_c" target="_blank" rel="noopener noreferrer">https://example.com/a_b_c</a></em>_</p>',
     );
     expect(markdownToHtml("**see https://example.com/a_b_c***", options)).toBe(
-      '<p><strong>see <a href="https://example.com/a_b_c*" target="_blank" rel="noopener noreferrer">https://example.com/a_b_c*</a></strong></p>',
+      '<p><strong>see <a href="https://example.com/a_b_c" target="_blank" rel="noopener noreferrer">https://example.com/a_b_c</a></strong>*</p>',
     );
     for (const url of [
       "https://example.com/a/_b_/c",
       "https://example.com/path_",
+      "https://example.com/a_*_",
     ]) {
       const html = markdownToHtml(url, options);
       expect(html).toContain(`href="${url}"`);
       expect(html).toContain(`>${url}</a>`);
     }
+  });
+
+  it("closes mixed emphasis runs around a bare URL without polluting href", () => {
+    expect(
+      markdownToHtml(" **_see https://example.com/a_b_c_** ", options),
+    ).toBe(
+      '<p> <strong><em>see <a href="https://example.com/a_b_c" target="_blank" rel="noopener noreferrer">https://example.com/a_b_c</a></em></strong> </p>',
+    );
+    expect(
+      markdownToHtml(" _**see https://example.com/a_b_c**_ ", options),
+    ).toBe(
+      '<p> <em><strong>see <a href="https://example.com/a_b_c" target="_blank" rel="noopener noreferrer">https://example.com/a_b_c</a></strong></em> </p>',
+    );
+    const standalone = markdownToHtml("https://example.com/a_*_", options);
+    expect(standalone).toContain('href="https://example.com/a_*_"');
+    expect(standalone).toContain(">https://example.com/a_*_</a>");
   });
 
   it("stays linear on repeated unclosed link openers", () => {
@@ -1848,6 +1865,36 @@ describe("markdown inline emphasis and URL safety edge cases", () => {
     const largeStarted = performance.now();
     expect(markdownToHtml(large, options)).toBe(`<p>${large}</p>`);
     expect(performance.now() - largeStarted).toBeLessThan(200);
+  });
+
+  it("folds back repeated trailing URL delimiters in linear time", () => {
+    const body = "https://e.test/x_ ".repeat(24000);
+    markdownToHtml("https://e.test/x_ ".repeat(200), options);
+    let html = "";
+    let elapsed = Infinity;
+    for (let sample = 0; sample < 5; sample += 1) {
+      const started = performance.now();
+      html = markdownToHtml(body, options);
+      elapsed = Math.min(elapsed, performance.now() - started);
+    }
+    expect(html.startsWith('<p><a href="https://e.test/x_"')).toBe(true);
+    expect(html.endsWith(">https://e.test/x_</a> </p>")).toBe(true);
+    expect(html.match(/<a /g)?.length).toBe(24000);
+    expect(elapsed).toBeLessThan(300);
+  });
+
+  it("caches bracket close lookups before a trailing link", () => {
+    for (const count of [4000, 200000]) {
+      const body = `${"[a ".repeat(count)}] stray [ok](https://example.test/a)`;
+      const started = performance.now();
+      const html = markdownToHtml(body, options);
+      const elapsed = performance.now() - started;
+      expect(html).toContain(
+        '<a href="https://example.test/a" target="_blank" rel="noopener noreferrer">ok</a>',
+      );
+      expect(html.match(/<a /g)?.length).toBe(1);
+      expect(elapsed).toBeLessThan(300);
+    }
   });
 });
 describe("runtime series payloads", () => {
