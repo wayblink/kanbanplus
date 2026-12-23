@@ -280,6 +280,28 @@ textarea:focus {
   color: var(--danger);
 }
 
+.bulk-notice-summary {
+  display: block;
+}
+
+.bulk-failures {
+  margin-top: 6px;
+}
+
+.bulk-failures summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.bulk-failures ul {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
+.bulk-failures li {
+  margin: 2px 0;
+}
+
 /* The search box leads the controls strip and searches ids as well as text, so
    it gets the magnifier such a field has earned. */
 .filters input {

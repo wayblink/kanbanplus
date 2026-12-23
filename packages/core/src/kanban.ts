@@ -430,6 +430,7 @@ export class Kanban {
     id: number,
     actor: Actor,
     source: EventSource = "cli",
+    options?: MutationOptions,
   ): Promise<MutationResult> {
     await this.projection.sync(this.log);
     const card = this.mustCard(id);
@@ -443,6 +444,7 @@ export class Kanban {
         `only the creator (${card.createdBy}) can delete card ${id}`,
       );
     }
+    this.checkRevision(card, options);
     return this.emit({
       actor,
       source,

@@ -353,6 +353,80 @@ describe("cards REST", () => {
     expect(viaBody.status).toBe(409);
   });
 
+  it("guards DELETE and moves with expectedRevision", async () => {
+    const moved = await createCard("moves with revision");
+    const firstMove = await request(`/api/cards/${moved.id}/move`, {
+      method: "POST",
+      body: JSON.stringify({
+        to: "review",
+        expectedRevision: moved.revision,
+      }),
+    });
+    expect(firstMove.status).toBe(200);
+
+    const staleMove = await request(`/api/cards/${moved.id}/move`, {
+      method: "POST",
+      body: JSON.stringify({
+        to: "todo",
+        expectedRevision: moved.revision,
+      }),
+    });
+    expect(staleMove.status).toBe(409);
+    expect(
+      (await json<{ error: { code: string } }>(staleMove)).error.code,
+    ).toBe("revision_conflict");
+
+    const card = await createCard("deletes with revision");
+    const edited = await request(`/api/cards/${card.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title: "changed by someone else" }),
+    });
+    expect(edited.status).toBe(200);
+    expect(card.revision).toBe(1);
+
+    // Body, query and If-Match all reject the stale snapshot the same way.
+    const staleBody = await request(`/api/cards/${card.id}`, {
+      method: "DELETE",
+      body: JSON.stringify({ expectedRevision: card.revision }),
+    });
+    expect(staleBody.status).toBe(409);
+    expect(
+      (await json<{ error: { code: string } }>(staleBody)).error.code,
+    ).toBe("revision_conflict");
+
+    const staleHeader = await request(`/api/cards/${card.id}`, {
+      method: "DELETE",
+      headers: { "If-Match": String(card.revision) },
+    });
+    expect(staleHeader.status).toBe(409);
+
+    const staleQuery = await request(
+      `/api/cards/${card.id}?expectedRevision=${card.revision}`,
+      { method: "DELETE" },
+    );
+    expect(staleQuery.status).toBe(409);
+
+    // A refused delete left the card and its edit untouched.
+    const stillThere = await request(`/api/cards/${card.id}`, { auth: false });
+    expect(stillThere.status).toBe(200);
+    expect(
+      (await json<{ card: { title: string } }>(stillThere)).card.title,
+    ).toBe("changed by someone else");
+
+    const fresh = await request(`/api/cards/${card.id}`, {
+      method: "DELETE",
+      body: JSON.stringify({ expectedRevision: card.revision + 1 }),
+    });
+    expect(fresh.status).toBe(204);
+
+    // Omitting a revision keeps the historic unconditional delete working.
+    const plain = await createCard("plain delete");
+    const unconditional = await request(`/api/cards/${plain.id}`, {
+      method: "DELETE",
+    });
+    expect(unconditional.status).toBe(204);
+  });
+
   it("runs the claim → review → done workflow with actor identity", async () => {
     const card = await createCard("implement", { reviewer: "jyxc" });
     const agentAuth = authHeaders({

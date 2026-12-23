@@ -183,7 +183,9 @@ export async function updateCard(ctx: RequestContext): Promise<void> {
 
 export async function deleteCard(ctx: RequestContext): Promise<void> {
   const id = parseId(ctx);
-  await ctx.kanban.remove(id, ctx.actor, ctx.source);
+  await ctx.kanban.remove(id, ctx.actor, ctx.source, {
+    expectedRevision: expectedRevision(ctx, readBodyObject(ctx.body)),
+  });
   sendNoContent(ctx.res);
 }
 
@@ -440,12 +442,20 @@ function parseNoteId(ctx: RequestContext): number {
   return id;
 }
 
-/** `If-Match` header wins over `expectedRevision` in the body. */ function expectedRevision(
+/**
+ * `If-Match` header wins over `expectedRevision` in the body, which wins over
+ * the query parameter. Only the header is required for old clients to keep
+ * working; the other two are conveniences for JSON-only or URL-only callers.
+ */ function expectedRevision(
   ctx: RequestContext,
   body: Record<string, unknown>,
 ): number | undefined {
   const fromHeader = parseIfMatch(ctx.req.headers["if-match"]);
   if (fromHeader !== undefined) return fromHeader;
   const fromBody = body.expectedRevision;
-  return typeof fromBody === "number" ? fromBody : undefined;
+  if (typeof fromBody === "number") return fromBody;
+  const raw = ctx.query.get("expectedRevision");
+  if (raw === null || raw.trim() === "") return undefined;
+  const fromQuery = Number(raw);
+  return Number.isInteger(fromQuery) && fromQuery > 0 ? fromQuery : undefined;
 }

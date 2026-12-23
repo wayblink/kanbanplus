@@ -1610,6 +1610,9 @@ export const I18N = {
     "bulk.confirmDeleteOne": "Delete the selected card? This cannot be undone.",
     "bulk.confirmDeleteMany":
       "Delete the {n} selected cards? This cannot be undone.",
+    "bulk.confirmMoveOne": "Move the selected card to {column}?",
+    "bulk.confirmMoveMany": "Move the {n} selected cards to {column}?",
+    "bulk.allFailures": "View all {n} failure details",
     "bulk.movedOne": "Moved 1 card",
     "bulk.movedMany": "Moved {n} cards",
     "bulk.deletedOne": "Deleted 1 card",
@@ -1919,6 +1922,9 @@ export const I18N = {
     "bulk.clear": "清除选择",
     "bulk.confirmDeleteOne": "删除选中的卡片？此操作无法撤销。",
     "bulk.confirmDeleteMany": "删除选中的 {n} 张卡片？此操作无法撤销。",
+    "bulk.confirmMoveOne": "将选中的卡片移到“{column}”？",
+    "bulk.confirmMoveMany": "将选中的 {n} 张卡片移到“{column}”？",
+    "bulk.allFailures": "查看全部 {n} 条失败明细",
     "bulk.movedOne": "已移动 1 张卡片",
     "bulk.movedMany": "已移动 {n} 张卡片",
     "bulk.deletedOne": "已删除 1 张卡片",
@@ -2842,8 +2848,12 @@ function startApp() {
     expanded: new Set(),
     /** Checkboxes, select-all and the bar exist only after "Select" is pressed. */
     selectionMode: false,
-    /** Card ids the user has ticked on the board. Only rendered cards qualify. */
-    selection: new Set(),
+    /**
+     * Card ids the user has ticked, mapped to the column they were ticked in.
+     * Only rendered cards qualify; a live move to another column drops the
+     * tick, so a stale selection can never feed a later batch action.
+     */
+    selection: new Map(),
     /** Target column picked in the bulk bar, kept across selection changes. */
     bulkTarget: "",
     /** A bulk request is in flight: selection controls wait for it to settle. */
@@ -3232,7 +3242,15 @@ function startApp() {
       // The server speaks English; localise the code so the user sees a known
       // label, and keep the server's detail for the specifics.
       const label = t(`error.${code}`);
-      throw new Error(label === code ? message : `${label}: ${message}`);
+      const error = new Error(
+        label === code ? message : `${label}: ${message}`,
+      );
+      // Batch actions keep the structured code and untranslated detail so a
+      // later language switch can redraw the same failure in the new locale.
+      error.code = code;
+      error.detail = message;
+      error.status = response.status;
+      throw error;
     }
     if (response.status === 204) return null;
     // A server that predates a route may fall through to the UI bundle and
@@ -3453,6 +3471,10 @@ function startApp() {
   }
 
   function renderBoard() {
+    // A live refresh replaces every node in the board and the bulk bar. Take
+    // the focused control's identity before the clear, then put focus back on
+    // its replacement once the new DOM exists.
+    const focus = captureBoardFocus();
     els.board.textContent = "";
 
     // Before the first successful read the columns are not "empty" — they are
@@ -3481,6 +3503,7 @@ function startApp() {
       const selectAll = document.createElement("input");
       selectAll.type = "checkbox";
       selectAll.className = "column-select";
+      selectAll.dataset.col = column.id;
       selectAll.setAttribute(
         "aria-label",
         t("bulk.selectColumn", { column: t(`column.${column.id}`) }),
@@ -3557,6 +3580,7 @@ function startApp() {
     // selection to what is actually on screen now, then mirror it in the DOM.
     pruneSelectionToRendered();
     syncSelectionUI();
+    restoreBoardFocus(focus);
   }
 
   /** The first-load state: a spinner, or an error with a retry. */
@@ -3797,7 +3821,7 @@ function startApp() {
       // alone without disturbing the selection.
       state.dragIds =
         state.selection.has(card.id) && state.selection.size > 1
-          ? [...state.selection]
+          ? [...state.selection.keys()]
           : [card.id];
       for (const dragged of state.dragIds) {
         const target = els.board.querySelector(
@@ -3850,9 +3874,10 @@ function startApp() {
       // a reason to throw the tick marks away.
       if (dragging.every((cardId) => findCard(cardId)?.state === column))
         return;
-      // A ticked card (or a group of them) goes through the same batch path
-      // as the bar, so partial failures report and stay selected identically.
-      if (dragging.length > 1 || state.selection.has(id)) {
+      // Only a real multi-card drag takes the batch path (and its
+      // confirmation). A lone card, ticked or not, keeps the ordinary direct
+      // drag so single-card dragging is not interrupted by a dialog.
+      if (dragging.length > 1) {
         await bulkMove(dragging, column);
         return;
       }
@@ -3968,6 +3993,53 @@ function startApp() {
 
   /* --------------------------- board selection ----------------------- */
 
+  /**
+   * Identify a focused control inside the board or bulk bar in a way that
+   * survives their DOM being rebuilt. Returns null for focus elsewhere.
+   */
+  function captureBoardFocus() {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return null;
+    if (els.boardBulk.contains(active)) {
+      return active.id ? { kind: "bulk", id: active.id } : null;
+    }
+    if (!els.board.contains(active)) return null;
+    if (active.classList.contains("column-select")) {
+      const column = active.dataset.col;
+      return column ? { kind: "column-select", id: column } : null;
+    }
+    const card = active.closest(".card");
+    if (!card) return null;
+    const id = Number(card.dataset.cardId);
+    if (!Number.isInteger(id)) return null;
+    if (active.classList.contains("card-select")) {
+      return { kind: "card-select", id };
+    }
+    return active === card ? { kind: "card", id } : null;
+  }
+
+  /** Put focus back on the rebuilt control if it is still usable. */
+  function restoreBoardFocus(token) {
+    if (!token) return;
+    let element = null;
+    if (token.kind === "bulk") {
+      element = document.getElementById(token.id);
+    } else if (token.kind === "column-select") {
+      element = els.board.querySelector(
+        `.column-select[data-col="${token.id}"]`,
+      );
+    } else if (token.kind === "card-select") {
+      element = els.board.querySelector(
+        `.card[data-card-id="${token.id}"] .card-select`,
+      );
+    } else if (token.kind === "card") {
+      element = els.board.querySelector(`.card[data-card-id="${token.id}"]`);
+    }
+    if (!(element instanceof HTMLElement) || element.disabled) return;
+    if (element === document.activeElement) return;
+    element.focus({ preventScroll: true });
+  }
+
   /** Keep the toggle, the board's selecting class and its label in step. */
   function syncSelectionModeUI() {
     els.board.classList.toggle("selecting", state.selectionMode);
@@ -3996,8 +4068,13 @@ function startApp() {
   /** Tick or untick one card and redraw only the selection-dependent UI. */
   function setCardSelected(id, selected) {
     if (state.bulkBusy || !state.selectionMode) return;
-    if (selected) state.selection.add(id);
-    else state.selection.delete(id);
+    if (selected) {
+      const card = state.cards.find((entry) => entry.id === id);
+      if (!card) return;
+      state.selection.set(id, card.state);
+    } else {
+      state.selection.delete(id);
+    }
     state.bulkNotice = null;
     syncSelectionUI();
   }
@@ -4009,21 +4086,32 @@ function startApp() {
     if (!section) return;
     for (const element of section.querySelectorAll(".card")) {
       const id = Number(element.dataset.cardId);
-      if (selected) state.selection.add(id);
-      else state.selection.delete(id);
+      if (selected) {
+        const card = state.cards.find((entry) => entry.id === id);
+        if (card) state.selection.set(id, card.state);
+      } else {
+        state.selection.delete(id);
+      }
     }
     state.bulkNotice = null;
     syncSelectionUI();
   }
 
-  /** Drop ids that left the board, the filter, or a collapsed preview. */
+  /**
+   * Drop ids that left the board, the filter, a collapsed preview, or the
+   * column they were ticked in. A live move to another column must expire the
+   * tick even though the card is still rendered somewhere on the board.
+   */
   function pruneSelectionToRendered() {
     const rendered = new Set();
     for (const element of els.board.querySelectorAll(".card")) {
       rendered.add(Number(element.dataset.cardId));
     }
-    for (const id of [...state.selection]) {
-      if (!rendered.has(id)) state.selection.delete(id);
+    for (const [id, column] of [...state.selection]) {
+      const card = state.cards.find((entry) => entry.id === id);
+      if (!rendered.has(id) || card?.state !== column) {
+        state.selection.delete(id);
+      }
     }
     if (state.selection.size === 0) {
       state.bulkTarget = "";
@@ -4061,6 +4149,10 @@ function startApp() {
   /** Build the action bar. Rebuilt whenever the selection or language changes. */
   function renderBulkBar() {
     const bar = els.boardBulk;
+    const focusedId =
+      bar.contains(document.activeElement) && document.activeElement.id
+        ? document.activeElement.id
+        : "";
     const count = state.selection.size;
     bar.hidden = state.route !== "board" || !state.selectionMode;
     bar.textContent = "";
@@ -4074,6 +4166,7 @@ function startApp() {
     label.textContent = t("bulk.selected", { n: count });
 
     const select = document.createElement("select");
+    select.id = "bulk-target";
     select.className = "bulk-target";
     select.setAttribute("aria-label", t("bulk.moveTo"));
     select.disabled = state.bulkBusy || count === 0;
@@ -4092,6 +4185,7 @@ function startApp() {
       : "";
 
     const move = document.createElement("button");
+    move.id = "bulk-move";
     move.type = "button";
     move.className = "secondary bulk-move";
     move.textContent = t("bulk.move");
@@ -4102,17 +4196,22 @@ function startApp() {
     });
     move.addEventListener("click", () => {
       if (!select.value || state.bulkBusy || state.selection.size === 0) return;
-      void bulkMove([...state.selection], select.value);
+      void bulkMove([...state.selection.keys()], select.value);
     });
 
     const del = document.createElement("button");
+    del.id = "bulk-delete";
     del.type = "button";
     del.className = "secondary bulk-delete";
     del.textContent = t("bulk.delete");
     del.disabled = state.bulkBusy || count === 0;
-    del.addEventListener("click", () => void bulkDelete([...state.selection]));
+    del.addEventListener(
+      "click",
+      () => void bulkDelete([...state.selection.keys()]),
+    );
 
     const clear = document.createElement("button");
+    clear.id = "bulk-clear";
     clear.type = "button";
     clear.className = "bulk-clear";
     clear.textContent = t("bulk.clear");
@@ -4133,12 +4232,40 @@ function startApp() {
         "role",
         state.bulkNotice.kind === "error" ? "alert" : "status",
       );
-      notice.textContent = bulkFailureText(
+      const summary = document.createElement("span");
+      summary.className = "bulk-notice-summary";
+      summary.textContent = bulkFailureText(
         state.bulkNotice.done,
         state.bulkNotice.failures,
         state.bulkNotice.key,
       );
+      notice.append(summary);
+      // Past three failures the summary stays short, while the full per-card
+      // list is one click (or keyboard toggle) away instead of hidden forever.
+      if (state.bulkNotice.failures.length > 3) {
+        const details = document.createElement("details");
+        details.className = "bulk-failures";
+        const toggle = document.createElement("summary");
+        toggle.textContent = t("bulk.allFailures", {
+          n: state.bulkNotice.failures.length,
+        });
+        const list = document.createElement("ul");
+        for (const failure of state.bulkNotice.failures) {
+          const item = document.createElement("li");
+          item.textContent = `#${failure.id}: ${bulkFailureReason(failure)}`;
+          list.append(item);
+        }
+        details.append(toggle, list);
+        notice.append(details);
+      }
       bar.append(notice);
+    }
+
+    if (focusedId) {
+      const control = document.getElementById(focusedId);
+      if (control instanceof HTMLElement && !control.disabled) {
+        control.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -4149,16 +4276,80 @@ function startApp() {
   function bulkFailureText(done, failures, key) {
     const listed = failures
       .slice(0, 3)
-      .map((failure) => `#${failure.id}: ${failure.message}`)
+      .map((failure) => `#${failure.id}: ${bulkFailureReason(failure)}`)
       .join(" · ");
     const more = failures.length > 3 ? " …" : "";
     return `${t(key, { done, failed: failures.length })} — ${listed}${more}`;
   }
 
+  /** Re-render one failure in the current language from its structured code. */
+  function bulkFailureReason(failure) {
+    if (!failure.code) return failure.message;
+    const key = `error.${failure.code}`;
+    const label = I18N[state.lang]?.[key] ?? I18N.en[key];
+    if (!label) return failure.message;
+    return failure.detail ? `${label}: ${failure.detail}` : label;
+  }
+
+  /** Keep the code and untranslated server detail beside the fallback text. */
+  function bulkFailureRecord(id, error) {
+    return {
+      id,
+      code:
+        error && typeof error === "object" && typeof error.code === "string"
+          ? error.code
+          : null,
+      detail:
+        error && typeof error === "object" && typeof error.detail === "string"
+          ? error.detail
+          : null,
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+
+  /**
+   * Freeze each target's { id, revision } when the user is asked to confirm.
+   * Requests then carry that revision, so a concurrent edit turns into a 409
+   * failure instead of silently moving or deleting the newer card.
+   */
+  function bulkTargets(ids) {
+    const targets = [];
+    const seen = new Set();
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const card = findCard(id);
+      if (card) {
+        targets.push({
+          id: card.id,
+          revision: card.revision,
+          state: card.state,
+        });
+      }
+    }
+    return targets;
+  }
+
   async function bulkMove(ids, column) {
     if (state.bulkBusy) return;
-    const targets = [...new Set(ids)].filter((id) => findCard(id));
+    const targets = bulkTargets(ids);
     if (targets.length === 0) return;
+    // Cards already in the destination need no request, so only ask when at
+    // least one card would actually move.
+    const changing = targets.filter((target) => target.state !== column);
+    if (changing.length === 0) {
+      toast(t("bulk.alreadyThere"));
+      return;
+    }
+    const columnName = t(`column.${column}`);
+    const prompt =
+      changing.length === 1
+        ? t("bulk.confirmMoveOne", { column: columnName })
+        : t("bulk.confirmMoveMany", {
+            n: changing.length,
+            column: columnName,
+          });
+    if (!window.confirm(prompt)) return;
     const endpoint = actionForColumn(column);
     const body = column === "someday" ? { to: "someday" } : {};
     state.bulkBusy = true;
@@ -4167,21 +4358,21 @@ function startApp() {
     const succeeded = [];
     const failures = [];
     let moved = 0;
-    for (const id of targets) {
-      const card = findCard(id);
+    for (const target of targets) {
+      const card = state.cards.find((entry) => entry.id === target.id);
       if (card?.state === column) {
-        succeeded.push(id);
+        succeeded.push(target.id);
         continue;
       }
       try {
-        await api(`/api/cards/${id}/${endpoint}`, { method: "POST", body });
-        succeeded.push(id);
+        await api(`/api/cards/${target.id}/${endpoint}`, {
+          method: "POST",
+          body: { ...body, expectedRevision: target.revision },
+        });
+        succeeded.push(target.id);
         moved += 1;
       } catch (error) {
-        failures.push({
-          id,
-          message: error instanceof Error ? error.message : String(error),
-        });
+        failures.push(bulkFailureRecord(target.id, error));
       }
     }
     for (const id of succeeded) state.selection.delete(id);
@@ -4216,7 +4407,7 @@ function startApp() {
 
   async function bulkDelete(ids) {
     if (state.bulkBusy) return;
-    const targets = [...new Set(ids)].filter((id) => findCard(id));
+    const targets = bulkTargets(ids);
     if (targets.length === 0) return;
     const prompt =
       targets.length === 1
@@ -4228,15 +4419,15 @@ function startApp() {
     syncSelectionUI();
     const succeeded = [];
     const failures = [];
-    for (const id of targets) {
+    for (const target of targets) {
       try {
-        await api(`/api/cards/${id}`, { method: "DELETE" });
-        succeeded.push(id);
-      } catch (error) {
-        failures.push({
-          id,
-          message: error instanceof Error ? error.message : String(error),
+        await api(`/api/cards/${target.id}`, {
+          method: "DELETE",
+          body: { expectedRevision: target.revision },
         });
+        succeeded.push(target.id);
+      } catch (error) {
+        failures.push(bulkFailureRecord(target.id, error));
       }
     }
     for (const id of succeeded) state.selection.delete(id);

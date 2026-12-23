@@ -3,8 +3,9 @@
  * Column multi-select check, driven with Playwright against the real Web UI.
  *
  * It seeds cards through the API, then proves the user-facing contract:
- * per-column selection, select-all of rendered cards only, bulk move with a
- * partial failure kept selected and named, and confirmed bulk delete.
+ * per-column selection, select-all of rendered cards only, confirmed bulk
+ * move/delete, live-move selection pruning, keyboard focus restoration,
+ * optimistic revision conflicts, and partial-failure reporting.
  *
  *   pnpm --filter @wayblink/kanbanplus-web bulk-check
  */
@@ -16,23 +17,21 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { startServer } from "@wayblink/kanbanplus-server";
 
-const dir = mkdtempSync(join(tmpdir(), "ukb-bulk-check-"));
 const actor = { name: "bulk-checker", type: "human" };
-const server = await startServer({
-  dir,
-  uiDir: fileURLToPath(new URL("../src", import.meta.url)),
-  port: 0,
-  token: "bulk-check",
-  actor,
-  owner: actor.name,
-});
-const base = `http://127.0.0.1:${server.port}`;
 
 let failures = 0;
 const check = (label, ok, detail) => {
   console.log(`${ok ? "✓" : "✗"} ${label}${detail ? ` — ${detail}` : ""}`);
   if (!ok) failures += 1;
 };
+
+let dir = "";
+let server = null;
+let base = "";
+let browser = null;
+let page = null;
+let consoleErrors = [];
+const writeRequests = [];
 
 async function api(path, { method = "GET", body, expected } = {}) {
   const separator = path.includes("?") ? "&" : "?";
@@ -68,15 +67,44 @@ const bulk = ".board-bulk";
 const checkbox = (id) => `${cardSelector(id)} .card-select`;
 const selectionText = () => page.locator(`${bulk} .bulk-count`).textContent();
 
-const browser = await chromium.launch({ headless: true });
-const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
-const consoleErrors = [];
-page.on("console", (message) => {
-  if (message.type() === "error") consoleErrors.push(message.text());
-});
-page.on("pageerror", (error) => consoleErrors.push(error.message));
-
 try {
+  dir = mkdtempSync(join(tmpdir(), "ukb-bulk-check-"));
+  server = await startServer({
+    dir,
+    uiDir: fileURLToPath(new URL("../src", import.meta.url)),
+    port: 0,
+    token: "bulk-check",
+    actor,
+    owner: actor.name,
+  });
+  base = `http://127.0.0.1:${server.port}`;
+  browser = await chromium.launch({ headless: true });
+  page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  page.on("pageerror", (error) => consoleErrors.push(error.message));
+  // Record every card write the page itself issues. `api()` above runs in
+  // Node, so it does not pollute this list.
+  page.on("request", (request) => {
+    const method = request.method();
+    if (!["POST", "PATCH", "DELETE", "PUT"].includes(method)) return;
+    let path = "";
+    try {
+      path = new URL(request.url()).pathname;
+    } catch {
+      return;
+    }
+    if (!path.startsWith("/api/cards")) return;
+    let body = null;
+    try {
+      body = request.postDataJSON();
+    } catch {
+      // A bodyless DELETE is still a write worth counting.
+    }
+    writeRequests.push({ method, path, body });
+  });
+
   const todoA = await create("Bulk todo A");
   const todoB = await create("Bulk todo B");
   const todoC = await create("Bulk todo C");
@@ -86,6 +114,32 @@ try {
     waitUntil: "networkidle",
   });
   await page.locator(cardSelector(keep.id)).waitFor();
+
+  let refreshRound = 0;
+  const dialogAccept = () => page.once("dialog", (dialog) => dialog.accept());
+  const dialogDismiss = () => page.once("dialog", (dialog) => dialog.dismiss());
+
+  /** Edit `keep` elsewhere and wait for the SSE-triggered board redraw. */
+  async function refreshViaSse() {
+    refreshRound += 1;
+    await page.evaluate(() => {
+      window.__preRefreshFirstCard = document.querySelector("#board .card");
+    });
+    const boardResponse = page.waitForResponse(
+      (response) =>
+        response.url().includes("/api/board") &&
+        response.request().method() === "GET",
+    );
+    await api(`/api/cards/${keep.id}`, {
+      method: "PATCH",
+      body: { title: `Bulk keep (edited ${refreshRound})` },
+    });
+    await boardResponse;
+    await page.waitForFunction(
+      () =>
+        window.__preRefreshFirstCard !== document.querySelector("#board .card"),
+    );
+  }
 
   const selectButton = page.locator("#select-cards");
   check(
@@ -135,25 +189,90 @@ try {
     (await page.locator("#card-page").isHidden()) &&
       locationHash() === "#/board",
   );
-  const nextBoard = page.waitForResponse(
+  await refreshViaSse();
+  check(
+    "selection survives an SSE board refresh",
+    await page.locator(checkbox(todoA.id)).isChecked(),
+  );
+
+  // A live refresh replaces every node in the board and the bulk bar. Focus
+  // must come back to the rebuilt control the reader was on.
+  await page.locator(checkbox(todoA.id)).focus();
+  await refreshViaSse();
+  const focusedCardBox = await page.evaluate(() => {
+    const active = document.activeElement;
+    if (!active?.classList.contains("card-select")) return null;
+    return active.closest(".card")?.dataset.cardId ?? null;
+  });
+  check(
+    "SSE refresh keeps focus on the ticked card's checkbox",
+    focusedCardBox === String(todoA.id),
+    String(focusedCardBox),
+  );
+  await page.locator('.column[data-column="todo"] .column-select').focus();
+  await refreshViaSse();
+  const focusedColumnBox = await page.evaluate(() => {
+    const active = document.activeElement;
+    return active?.classList.contains("column-select")
+      ? active.dataset.col
+      : null;
+  });
+  check(
+    "SSE refresh keeps focus on the column select-all checkbox",
+    focusedColumnBox === "todo",
+    String(focusedColumnBox),
+  );
+  await page.locator(`${bulk} .bulk-target`).focus();
+  await refreshViaSse();
+  check(
+    "SSE refresh keeps focus on the bulk target dropdown",
+    (await page.evaluate(() => document.activeElement?.id)) === "bulk-target",
+    await page.evaluate(() => document.activeElement?.id ?? "none"),
+  );
+  await page.locator(`${bulk} .bulk-target`).selectOption("review");
+  await page.locator(`${bulk} .bulk-move`).focus();
+  await refreshViaSse();
+  check(
+    "SSE refresh keeps focus on a bulk bar button",
+    (await page.evaluate(() => document.activeElement?.id)) === "bulk-move",
+    await page.evaluate(() => document.activeElement?.id ?? "none"),
+  );
+
+  // If another client moves a ticked card to a different column, the card is
+  // still on the board — but its old tick must not follow it there.
+  const mover = await create("Bulk moves away");
+  await page.locator(cardSelector(mover.id)).waitFor();
+  await page.locator(checkbox(mover.id)).click();
+  check(
+    "two cards selected before the live move",
+    (await selectionText()).includes("2 selected"),
+    await selectionText(),
+  );
+  const movedResponse = page.waitForResponse(
     (response) =>
       response.url().includes("/api/board") &&
       response.request().method() === "GET",
   );
-  await page.evaluate(() => {
-    window.__oldFirstCard = document.querySelector("#board .card");
+  await api(`/api/cards/${mover.id}/move`, {
+    method: "POST",
+    body: { to: "review" },
   });
-  await api(`/api/cards/${keep.id}`, {
-    method: "PATCH",
-    body: { title: "Bulk keep (edited)" },
-  });
-  await nextBoard;
-  await page.waitForFunction(
-    () => window.__oldFirstCard !== document.querySelector("#board .card"),
-  );
+  await movedResponse;
+  await page
+    .locator(`.column[data-column="review"] ${cardSelector(mover.id)}`)
+    .waitFor();
   check(
-    "selection survives an SSE board refresh",
-    await page.locator(checkbox(todoA.id)).isChecked(),
+    "an SSE move to another column drops only that card's tick",
+    !(await page.locator(checkbox(mover.id)).isChecked()) &&
+      (await page.locator(checkbox(todoA.id)).isChecked()) &&
+      (await selectionText()).includes("1 selected"),
+    await selectionText(),
+  );
+  await page.locator(checkbox(todoA.id)).click();
+  check(
+    "clicking that card clears the last tick",
+    (await selectionText()).includes("0 selected"),
+    await selectionText(),
   );
 
   // Keyboard users tick with Space on the focused checkbox; that must not be
@@ -163,14 +282,14 @@ try {
   check(
     "Space ticks the focused checkbox without opening the card",
     (await page.locator(checkbox(keep.id)).isChecked()) &&
-      (await selectionText()).includes("2 selected") &&
+      (await selectionText()).includes("1 selected") &&
       (await page.locator("#card-page").isHidden()),
     await selectionText(),
   );
   await page.keyboard.press("Space");
   check(
     "Space again clears that card",
-    (await selectionText()).includes("1 selected"),
+    (await selectionText()).includes("0 selected"),
   );
 
   const todoSelectAll = page.locator(
@@ -192,7 +311,8 @@ try {
     await selectionText(),
   );
 
-  // Move three selected cards: A, B, C -> Review.
+  // Move three selected cards: A, B, C -> Review. Moving is confirmed, and
+  // cancelling must send nothing.
   await todoSelectAll.click();
   await page.locator(checkbox(keep.id)).click();
   check(
@@ -201,6 +321,18 @@ try {
     await selectionText(),
   );
   await page.locator(`${bulk} .bulk-target`).selectOption("review");
+  const writesBeforeMoveCancel = writeRequests.length;
+  dialogDismiss();
+  await page.locator(`${bulk} .bulk-move`).click();
+  await page.waitForTimeout(150);
+  check(
+    "cancelling bulk move sends no write and keeps every tick",
+    writeRequests.length === writesBeforeMoveCancel &&
+      (await selectionText()).includes("3 selected") &&
+      (await api(`/api/cards/${todoA.id}`)).card.state === "todo",
+    `${writeRequests.length - writesBeforeMoveCancel} writes`,
+  );
+  dialogAccept();
   await page.locator(`${bulk} .bulk-move`).click();
   await page.waitForFunction(() =>
     document
@@ -221,13 +353,45 @@ try {
     "bulk move lands every selected card in the target column and leaves the rest",
     keepAfterMove.card.state === "todo",
   );
+  const movedWrites = writeRequests.filter(
+    (write) =>
+      write.method === "POST" &&
+      [todoA, todoB, todoC].some((card) =>
+        write.path.endsWith(`/api/cards/${card.id}/review`),
+      ),
+  );
+  check(
+    "bulk move posts each card's snapshot revision",
+    movedWrites.length === 3 &&
+      movedWrites.every(
+        (write) => write.body?.expectedRevision === todoA.revision,
+      ),
+    JSON.stringify(movedWrites.map((write) => write.body)),
+  );
 
-  // Dragging a selected card moves the whole selection out of the box too.
+  // Dragging a selected card moves the whole selection too, but only after
+  // the same confirmation; dismissing it keeps every card where it was.
   const dragA = await create("Bulk drag A");
   const dragB = await create("Bulk drag B");
   await page.locator(cardSelector(dragB.id)).waitFor();
   await page.locator(checkbox(dragA.id)).click();
   await page.locator(checkbox(dragB.id)).click();
+  const writesBeforeDragCancel = writeRequests.length;
+  dialogDismiss();
+  await page.dragAndDrop(
+    cardSelector(dragA.id),
+    '.column[data-column="someday"] .card-list',
+  );
+  await page.waitForTimeout(150);
+  check(
+    "cancelling a dragged bulk move sends no write and keeps the ticks",
+    writeRequests.length === writesBeforeDragCancel &&
+      (await selectionText()).includes("2 selected") &&
+      (await api(`/api/cards/${dragA.id}`)).card.state === "todo" &&
+      (await api(`/api/cards/${dragB.id}`)).card.state === "todo",
+    `${writeRequests.length - writesBeforeDragCancel} writes`,
+  );
+  dialogAccept();
   await page.dragAndDrop(
     cardSelector(dragA.id),
     '.column[data-column="someday"] .card-list',
@@ -246,7 +410,29 @@ try {
       throw new Error(`dragged #${card.id} stayed in ${current.card.state}`);
     }
   }
-  check("dragging one selected card moves the whole selection", true);
+  check("confirming a dragged bulk move moves the whole selection", true);
+
+  // A lone card drag stays a plain move: no batch confirmation.
+  const solo = await create("Bulk solo drag");
+  await page.locator(cardSelector(solo.id)).waitFor();
+  let soloDialog = false;
+  const soloDialogHandler = (dialog) => {
+    soloDialog = true;
+    void dialog.accept();
+  };
+  page.on("dialog", soloDialogHandler);
+  await page.dragAndDrop(
+    cardSelector(solo.id),
+    '.column[data-column="review"] .card-list',
+  );
+  await page
+    .locator(`.column[data-column="review"] ${cardSelector(solo.id)}`)
+    .waitFor();
+  page.off("dialog", soloDialogHandler);
+  check(
+    "dragging a single unselected card moves it without a batch confirmation",
+    !soloDialog && (await api(`/api/cards/${solo.id}`)).card.state === "review",
+  );
 
   // A blocked card cannot enter Doing. Moving blocker + blocked must apply the
   // valid half, keep the failed card selected, and name it in the notice.
@@ -261,6 +447,7 @@ try {
   await page.locator(checkbox(blocker.id)).click();
   await page.locator(checkbox(blocked.id)).click();
   await page.locator(`${bulk} .bulk-target`).selectOption("doing");
+  dialogAccept();
   await page.locator(`${bulk} .bulk-move`).click();
   await page
     .locator(`${bulk} .bulk-notice`)
@@ -306,6 +493,78 @@ try {
     await selectionText(),
   );
 
+  // More than three failures keep the total in the summary and expose every
+  // per-card reason behind a disclosure, retranslated by error code.
+  const wideBlocker = await create("Bulk wide blocker");
+  const wideBlocked = [];
+  for (let index = 0; index < 5; index += 1) {
+    const card = await create(`Bulk wide blocked ${index}`);
+    await api(`/api/cards/${card.id}/block`, {
+      method: "POST",
+      body: { blockedBy: wideBlocker.id },
+    });
+    wideBlocked.push(card);
+  }
+  await page.locator(cardSelector(wideBlocked.at(-1).id)).waitFor();
+  // Relation changes bump revision; let the SSE read land before snapshotting.
+  await refreshViaSse();
+  for (const card of wideBlocked) await page.locator(checkbox(card.id)).click();
+  await page.locator(`${bulk} .bulk-target`).selectOption("doing");
+  const errorsBeforeWideFailure = consoleErrors.length;
+  dialogAccept();
+  await page.locator(`${bulk} .bulk-move`).click();
+  const wideNotice = page.locator(`${bulk} .bulk-notice`);
+  await wideNotice.filter({ hasText: "0 moved, 5 failed" }).waitFor();
+  const wideSummary = await wideNotice
+    .locator(".bulk-notice-summary")
+    .textContent();
+  const wideDetails = wideNotice.locator("details.bulk-failures");
+  check(
+    "more than three failures keep the total and offer a disclosure",
+    wideSummary.includes("0 moved, 5 failed") &&
+      (await wideDetails.count()) === 1 &&
+      (await wideDetails.locator("summary").textContent()) ===
+        "View all 5 failure details",
+    wideSummary,
+  );
+  await wideDetails.locator("summary").click();
+  const wideDetailTexts = await wideDetails.locator("li").allTextContents();
+  check(
+    "expanding the disclosure lists every failed card with its reason",
+    (await wideDetails.evaluate((element) => element.open)) &&
+      wideDetailTexts.length === 5 &&
+      wideBlocked.every((card) =>
+        wideDetailTexts.some(
+          (text) =>
+            text.includes(`#${card.id}`) && text.includes("invalid state"),
+        ),
+      ),
+    wideDetailTexts.join(" | "),
+  );
+  await page.locator('.lang-option[data-lang="zh"]').click();
+  const wideChinese = await page
+    .locator(`${bulk} .bulk-notice`)
+    .locator("details.bulk-failures li")
+    .allTextContents();
+  check(
+    "failure details are retranslated from their stored error code",
+    (await page
+      .locator(`${bulk} .bulk-notice`)
+      .filter({ hasText: "查看全部 5 条失败明细" })
+      .count()) === 1 &&
+      wideChinese.length === 5 &&
+      wideChinese.every((text) => text.includes("状态无效")),
+    wideChinese.join(" | "),
+  );
+  await page.locator('.lang-option[data-lang="en"]').click();
+  const wideErrors = consoleErrors.splice(errorsBeforeWideFailure);
+  check(
+    "the five refused moves are the only console network errors",
+    wideErrors.length === 5 && wideErrors.every((text) => text.includes("409")),
+    wideErrors.join(" | "),
+  );
+  await page.locator(`${bulk} .bulk-clear`).click();
+
   // Delete asks first: dismissing keeps the cards and the selection.
   const delA = await create("Bulk delete A");
   const delB = await create("Bulk delete B");
@@ -313,14 +572,14 @@ try {
   await page.locator(cardSelector(keepDel.id)).waitFor();
   await page.locator(checkbox(delA.id)).click();
   await page.locator(checkbox(delB.id)).click();
-  page.once("dialog", (dialog) => dialog.dismiss());
+  dialogDismiss();
   await page.locator(`${bulk} .bulk-delete`).click();
   check(
     "dismissing the delete confirmation keeps cards selected",
     (await api(`/api/cards/${delA.id}`)).card.state === "todo" &&
       (await selectionText()).includes("2 selected"),
   );
-  page.once("dialog", (dialog) => dialog.accept());
+  dialogAccept();
   await page.locator(`${bulk} .bulk-delete`).click();
   await page.waitForFunction(() =>
     document
@@ -333,6 +592,197 @@ try {
   check(
     "confirmed bulk delete removes exactly the selected cards",
     delAGone.error && delBGone.error && keepDelAfter.card.id === keepDel.id,
+  );
+
+  // A search narrows the board: select-all may only take the cards shown.
+  const filterA = await create("Filter needle alpha", {
+    project: "bulk-filter",
+  });
+  const filterB = await create("Filter needle beta", {
+    project: "bulk-filter",
+  });
+  const filterC = await create("Filter needle hidden", {
+    project: "bulk-other",
+  });
+  await page.locator(cardSelector(filterC.id)).waitFor();
+  await page.locator("#filter-q").fill("Filter needle");
+  await page.waitForFunction(
+    () => document.querySelectorAll("#board .card").length === 3,
+  );
+  await page.locator('.column[data-column="todo"] .column-select').click();
+  check(
+    "select-all under a search takes only matching cards",
+    (await selectionText()).includes("3 selected") &&
+      (await page.locator(checkbox(filterA.id)).isChecked()) &&
+      (await page.locator(checkbox(filterB.id)).isChecked()) &&
+      (await page.locator(checkbox(filterC.id)).isChecked()),
+    await selectionText(),
+  );
+  await page.locator("#filter-q").fill("");
+  await page.waitForFunction(
+    () => document.querySelectorAll("#board .card").length > 3,
+  );
+  check(
+    "clearing the search keeps only the previously visible cards selected",
+    (await selectionText()).includes("3 selected") &&
+      !(await page.locator(checkbox(keepDel.id)).isChecked()) &&
+      (await page.locator(checkbox(filterA.id)).isChecked()),
+    await selectionText(),
+  );
+  await page.locator(`${bulk} .bulk-clear`).click();
+
+  // A project filter narrows both the server read and what select-all takes.
+  const projectResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/board") &&
+      response.request().method() === "GET",
+  );
+  await page.locator("#filter-project").selectOption("bulk-filter");
+  await projectResponse;
+  await page.waitForFunction(
+    () => document.querySelectorAll("#board .card").length === 2,
+  );
+  await page.locator('.column[data-column="todo"] .column-select').click();
+  check(
+    "select-all under a project filter takes only that project's cards",
+    (await selectionText()).includes("2 selected") &&
+      (await page.locator(checkbox(filterA.id)).isChecked()) &&
+      (await page.locator(checkbox(filterB.id)).isChecked()),
+    await selectionText(),
+  );
+  const otherProjectResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/board") &&
+      response.request().method() === "GET",
+  );
+  await page.locator("#filter-project").selectOption("bulk-other");
+  await otherProjectResponse;
+  await page.locator(cardSelector(filterC.id)).waitFor();
+  await page.waitForFunction(
+    () => document.querySelectorAll("#board .card").length === 1,
+  );
+  check(
+    "changing project drops ticks on cards that left the filter",
+    (await selectionText()).includes("0 selected") &&
+      !(await page.locator(checkbox(filterC.id)).isChecked()),
+    await selectionText(),
+  );
+  await page.locator('.column[data-column="todo"] .column-select').click();
+  check(
+    "select-all after a project filter selects only the new visible slice",
+    (await selectionText()).includes("1 selected") &&
+      (await page.locator(checkbox(filterC.id)).isChecked()),
+    await selectionText(),
+  );
+  await page.locator(`${bulk} .bulk-clear`).click();
+  const resetProjectResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/board") &&
+      response.request().method() === "GET",
+  );
+  await page.locator("#filter-project").selectOption("");
+  await resetProjectResponse;
+  await page.waitForFunction(
+    () => document.querySelectorAll("#board .card").length > 3,
+  );
+
+  // A card changed by another client while the move confirmation is open is
+  // refused with a 409 rather than silently moved using yesterday's snapshot.
+  const raceMovingA = await create("Bulk race move A");
+  const raceMovingB = await create("Bulk race move B");
+  await page.locator(cardSelector(raceMovingB.id)).waitFor();
+  await page.locator(checkbox(raceMovingA.id)).click();
+  await page.locator(checkbox(raceMovingB.id)).click();
+  await page.locator(`${bulk} .bulk-target`).selectOption("doing");
+  const errorsBeforeRaceMove = consoleErrors.length;
+  page.once("dialog", async (dialog) => {
+    await api(`/api/cards/${raceMovingB.id}/move`, {
+      method: "POST",
+      body: { to: "review" },
+    });
+    await dialog.accept();
+  });
+  await page.locator(`${bulk} .bulk-move`).click();
+  await page
+    .locator(`${bulk} .bulk-notice`)
+    .filter({ hasText: `#${raceMovingB.id}` })
+    .waitFor();
+  const raceMoveNotice = await page
+    .locator(`${bulk} .bulk-notice`)
+    .textContent();
+  const raceMovedA = await api(`/api/cards/${raceMovingA.id}`);
+  const raceMovedB = await api(`/api/cards/${raceMovingB.id}`);
+  check(
+    "a bulk move reports the card another client moved after the snapshot",
+    raceMovedA.card.state === "doing" &&
+      raceMovedB.card.state === "review" &&
+      raceMoveNotice.includes(`#${raceMovingB.id}`) &&
+      raceMoveNotice.includes("revision conflict"),
+    raceMoveNotice,
+  );
+  const raceMoveErrors = consoleErrors.splice(errorsBeforeRaceMove);
+  check(
+    "the refused bulk move is the only extra console error",
+    raceMoveErrors.length === 1 && raceMoveErrors[0].includes("409"),
+    raceMoveErrors.join(" | "),
+  );
+  await page.locator("#select-cards").click();
+  await page.locator("#select-cards").click();
+
+  // The same guarantee for deletion: the moved card must still exist.
+  const raceDeleteA = await create("Bulk race delete A");
+  const raceDeleteB = await create("Bulk race delete B");
+  await page.locator(cardSelector(raceDeleteB.id)).waitFor();
+  await page.locator(checkbox(raceDeleteA.id)).click();
+  await page.locator(checkbox(raceDeleteB.id)).click();
+  const errorsBeforeRaceDelete = consoleErrors.length;
+  page.once("dialog", async (dialog) => {
+    await api(`/api/cards/${raceDeleteB.id}/move`, {
+      method: "POST",
+      body: { to: "review" },
+    });
+    await dialog.accept();
+  });
+  await page.locator(`${bulk} .bulk-delete`).click();
+  await page
+    .locator(`${bulk} .bulk-notice`)
+    .filter({ hasText: `#${raceDeleteB.id}` })
+    .waitFor();
+  const raceDeleteNotice = await page
+    .locator(`${bulk} .bulk-notice`)
+    .textContent();
+  const raceDeletedAGone = await api(`/api/cards/${raceDeleteA.id}`, {
+    expected: 404,
+  });
+  const raceDeletedB = await api(`/api/cards/${raceDeleteB.id}`);
+  check(
+    "bulk delete refuses a card moved after the snapshot instead of deleting it",
+    raceDeletedAGone.error &&
+      raceDeletedB.card.state === "review" &&
+      raceDeleteNotice.includes(`#${raceDeleteB.id}`) &&
+      raceDeleteNotice.includes("revision conflict"),
+    raceDeleteNotice,
+  );
+  const raceDeleteWrites = writeRequests.filter(
+    (write) =>
+      write.method === "DELETE" &&
+      [raceDeleteA.id, raceDeleteB.id].some((id) =>
+        write.path.endsWith(`/api/cards/${id}`),
+      ),
+  );
+  check(
+    "every bulk delete carries the revision captured at confirmation",
+    raceDeleteWrites.length === 2 &&
+      raceDeleteWrites.every(
+        (write) => write.body?.expectedRevision === raceDeleteA.revision,
+      ),
+    JSON.stringify(raceDeleteWrites.map((write) => write.body)),
+  );
+  const raceDeleteErrors = consoleErrors.splice(errorsBeforeRaceDelete);
+  check(
+    "the refused bulk delete is the only extra console error",
+    raceDeleteErrors.length === 1 && raceDeleteErrors[0].includes("409"),
+    raceDeleteErrors.join(" | "),
   );
 
   // A collapsed Done column renders only a preview. Select-all must only take
@@ -436,10 +886,13 @@ try {
     consoleErrors.length === 0,
     consoleErrors.slice(0, 2).join(" | "),
   );
+} catch (error) {
+  failures += 1;
+  console.error(`✗ bulk check aborted: ${error?.stack ?? error}`);
 } finally {
-  await browser.close();
-  await server.close().catch(() => undefined);
-  rmSync(dir, { recursive: true, force: true });
+  if (browser) await browser.close().catch(() => undefined);
+  if (server) await server.close().catch(() => undefined);
+  if (dir) rmSync(dir, { recursive: true, force: true });
 }
 
 console.log(`  screenshot → /tmp/ukb-bulk-check.png\n`);
