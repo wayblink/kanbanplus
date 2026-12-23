@@ -169,6 +169,9 @@ importers:
       '@wayblink/kanbanplus-config':
         specifier: workspace:*
         version: link:../config
+      '@wayblink/kanbanplus-telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
 
   packages/server:
     dependencies:

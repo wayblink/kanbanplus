@@ -27,7 +27,8 @@
     ]
   },
   "dependencies": {
-    "@wayblink/kanbanplus-config": "workspace:*"
+    "@wayblink/kanbanplus-config": "workspace:*",
+    "@wayblink/kanbanplus-telemetry": "workspace:*"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",

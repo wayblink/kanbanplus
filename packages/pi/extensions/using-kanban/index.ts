@@ -1,4 +1,5 @@
 import { basename, dirname } from "node:path";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
@@ -6,6 +7,7 @@ import { Text, type KeyId } from "@earendil-works/pi-tui";
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
+  ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { loadConfig, resolveTransport } from "./config.js";
 import { checkoutCliPath, resolveCliBin } from "./cli-path.js";
@@ -34,6 +36,11 @@ import {
 import { BoardOverlay } from "./overlay.js";
 import { buildBoardDigest, isDigestDisabled } from "./board-digest.js";
 import { parseBoardJson, type OverlayView } from "./overlay-render.js";
+import {
+  PI_RUNTIME_SOURCE,
+  createPiRuntimeHeartbeat,
+  type PiRuntimeContext,
+} from "./runtime-heartbeat.js";
 import {
   WEB_VERB,
   createDetachedWebSpawner,
@@ -459,6 +466,59 @@ export default function usingKanbanExtension(pi: ExtensionAPI): void {
       .trim();
     return { code: result.code, output: output || "(no output)" };
   };
+
+  /* ------------------------------ runtime ------------------------------- */
+
+  let heartbeatFailed = false;
+  const heartbeat = createPiRuntimeHeartbeat({
+    write: async (snapshot) => {
+      const { writeRuntimeAgentSnapshot } =
+        await import("@wayblink/kanbanplus-telemetry");
+      const dir = process.env.UKB_DIR?.trim() || homedir();
+      writeRuntimeAgentSnapshot(dir, snapshot);
+    },
+    onError: (error) => {
+      if (heartbeatFailed) return;
+      heartbeatFailed = true;
+      try {
+        process.stderr.write(
+          `[using-kanban] ${PI_RUNTIME_SOURCE} heartbeat failed — ${error instanceof Error ? error.message : String(error)}\n`,
+        );
+      } catch {
+        // stderr is best-effort too.
+      }
+    },
+  });
+
+  const runtimeContext = (ctx: ExtensionContext): PiRuntimeContext => ({
+    sessionId: ctx.sessionManager.getSessionId(),
+    cwd: ctx.cwd,
+    model: ctx.model ?? null,
+  });
+
+  pi.on("session_start", async (_event, ctx) => {
+    await heartbeat.start(runtimeContext(ctx));
+  });
+  pi.on("model_select", async (_event, ctx) => {
+    await heartbeat.model(runtimeContext(ctx));
+  });
+  pi.on("turn_start", async (_event, ctx) => {
+    await heartbeat.turnStart(runtimeContext(ctx));
+  });
+  pi.on("turn_end", async (_event, ctx) => {
+    await heartbeat.turnEnd(runtimeContext(ctx));
+  });
+  try {
+    pi.on("agent_settled", async (_event, ctx) => {
+      await heartbeat.settled(runtimeContext(ctx));
+    });
+  } catch {
+    // Older Pi hosts do not expose the final-settled event. Their snapshots
+    // still refresh on turns and expire by TTL when the process exits.
+  }
+  pi.on("session_shutdown", async () => {
+    await heartbeat.shutdown();
+  });
 
   /* -------------------------------- web ---------------------------------- */
 
