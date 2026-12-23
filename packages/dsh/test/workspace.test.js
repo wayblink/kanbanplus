@@ -108,6 +108,29 @@ test("matching ignores case; the board's spelling is returned", () => {
   );
 });
 
+test("a workspace whose folder keeps its old name follows the renamed project", () => {
+  const renamed = ["iceberg", "kanbanplus", "using-memory"];
+  assert.equal(
+    projectFromWorkspace(
+      "/Users/x/yard/personal-skills/using-kanban/packages/dsh",
+      renamed,
+    ),
+    "kanbanplus",
+  );
+  assert.equal(
+    projectFromWorkspace("/Users/x/yard/using-kanban", renamed),
+    "kanbanplus",
+  );
+  // A project that is still called using-kanban is not shadowed by the alias.
+  assert.equal(
+    projectFromWorkspace("/Users/x/yard/using-kanban", [
+      "using-kanban",
+      "kanbanplus",
+    ]),
+    "using-kanban",
+  );
+});
+
 test("missing input forces the unscoped view instead of throwing", () => {
   assert.equal(projectFromWorkspace(undefined, PROJECTS), null);
   assert.equal(projectFromWorkspace("", PROJECTS), null);

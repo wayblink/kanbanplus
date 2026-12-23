@@ -2062,10 +2062,14 @@ window.__ModuleLoader__.load({
      * The board project a working directory belongs to: the deepest path segment
      * that names one of the board's projects.
      *
-     * Deepest, so a Session opened in `…/using-kanban/packages/dsh` still lands on
-     * `using-kanban`; whole-segment equality only, so `using-kanban-tools` is not
-     * mistaken for `using-kanban`. No match means "no workspace project" and the
+     * Deepest, so a Session opened in `…/kanbanplus/packages/dsh` still lands on
+     * `kanbanplus`; whole-segment equality only, so `kanbanplus-tools` is not
+     * mistaken for `kanbanplus`. No match means "no workspace project" and the
      * panel keeps the whole board.
+     *
+     * The DSH workspace title can be renamed without renaming its directory, so
+     * a folder that still carries a project's former name resolves to the
+     * project that name became. An actual project with the old name always wins.
      *
      * @param {string | undefined} cwd
      * @param {readonly string[]} projects
@@ -2085,8 +2089,12 @@ window.__ModuleLoader__.load({
       for (let index = segments.length - 1; index >= 0; index -= 1) {
         const segment = segments[index];
         if (segment === "" || segment === "." || segment === "..") continue;
-        const hit = known.get(segment.toLowerCase());
+        const lower = segment.toLowerCase();
+        const hit = known.get(lower);
         if (hit !== undefined) return hit;
+        const alias =
+          lower === "using-kanban" ? known.get("kanbanplus") : undefined;
+        if (alias !== undefined) return alias;
       }
       return null;
     }
