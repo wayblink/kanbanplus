@@ -78,10 +78,34 @@ describe("storage and dir resolution", () => {
   it("resolves the auth switch and lets it drive open access", () => {
     expect(resolveAuth({}, {})).toBeUndefined();
     expect(resolveAuth({ auth: "off" }, {})).toBe(false);
+    expect(resolveAuth({ auth: "enable" }, {})).toBe(true);
+    expect(resolveAuth({ auth: " disabled " }, {})).toBe(false);
     expect(resolveAuth({}, { UKB_AUTH: "off" })).toBe(false);
+    expect(resolveAuth({}, { UKB_AUTH: "enabled" })).toBe(true);
     expect(resolveAuth({}, {}, { auth: false })).toBe(false);
+    // Blank env falls through to the file; the flag still beats both.
+    expect(resolveAuth({}, { UKB_AUTH: "  " }, { auth: false })).toBe(false);
+    expect(
+      resolveAuth({ auth: "on" }, { UKB_AUTH: "off" }, { auth: false }),
+    ).toBe(true);
+    expect(resolveAuth({}, { UKB_AUTH: "on" }, { auth: false })).toBe(true);
     expect(resolveOpenAccess({}, {}, {}, false)).toBe(true);
     expect(resolveOpenAccess({}, {}, {}, true)).toBe(false);
+  });
+
+  it("rejects invalid auth values on both the flag and the environment", () => {
+    expect(() => resolveAuth({ auth: "maybe" }, {})).toThrowError(UsageError);
+    expect(() => resolveAuth({ auth: "maybe" }, {})).toThrowError(
+      /--auth.*"maybe".*on\|off/i,
+    );
+    expect(() => resolveAuth({}, { UKB_AUTH: "maybe" })).toThrowError(
+      UsageError,
+    );
+    expect(() => resolveAuth({}, { UKB_AUTH: "maybe" })).toThrowError(
+      /UKB_AUTH.*"maybe".*on\|off/i,
+    );
+    // A bare --auth must not silently mean "on".
+    expect(() => resolveAuth({ auth: true }, {})).toThrowError(UsageError);
   });
 
   it("resolves open access from the flag, environment or config", () => {

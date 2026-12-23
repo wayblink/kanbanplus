@@ -1,19 +1,29 @@
 #!/usr/bin/env node
-import { loadConfig, resolveOwnerName } from "@wayblink/kanbanplus-config";
+import {
+  loadConfig,
+  resolveAuthSwitch,
+  resolveOwnerName,
+} from "@wayblink/kanbanplus-config";
 import { startServer } from "./server.js";
 import type { ServerOptions } from "./options.js";
 
 interface ParsedArgs {
   options: ServerOptions;
   quiet: boolean;
+  authFlag?: string;
 }
 
 function parseArgs(argv: readonly string[]): ParsedArgs {
   const options: ServerOptions = {};
   let quiet = false;
+  let authFlag: string | undefined;
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
+    if (arg !== undefined && arg.startsWith("--auth=")) {
+      authFlag = arg.slice("--auth=".length);
+      continue;
+    }
     const next = (): string => {
       const value = argv[index + 1];
       if (value === undefined) throw new Error(`${arg} needs a value`);
@@ -43,11 +53,9 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
         options.openAccess = true;
         break;
       case "--auth": {
-        const value = next().trim().toLowerCase();
-        if (!["on", "off", "1", "0", "true", "false"].includes(value)) {
-          throw new Error(`--auth expects on|off (got "${value}")`);
-        }
-        options.auth = ["on", "1", "true"].includes(value);
+        // Kept raw until main, so flag → env is resolved in one place by the
+        // shared parser (the standalone server ignores config.auth).
+        authFlag = next();
         break;
       }
       case "--allow-anonymous":
@@ -87,7 +95,7 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
     }
   }
 
-  return { options, quiet };
+  return { options, quiet, ...(authFlag === undefined ? {} : { authFlag }) };
 }
 
 function printHelp(): void {
@@ -103,6 +111,13 @@ function printHelp(): void {
       "  --host <addr>       bind address (default 127.0.0.1)",
       "  --port <n>          port (default: random free port)",
       "  --token <token>     machine token for scripts (default: generated)",
+      "  --auth on|off       the one access switch (default: on): off disables",
+      "                      login and the per-card guard and allows anonymous",
+      "                      writes — personal/trusted board only",
+      "                      precedence: --auth → UKB_AUTH. The standalone",
+      "                      server deliberately ignores config.auth so a",
+      "                      personal config cannot open a non-loopback bind.",
+      "  --open-access      legacy per-card guard switch (prefer --auth)",
       "  --allow-anonymous   allow a non-loopback bind with no accounts: reads",
       "                      open, writes still need the token (trusted LAN only)",
       "  --owner <name>      the human on this machine (default: the config",
@@ -120,18 +135,18 @@ function printHelp(): void {
 }
 
 async function main(): Promise<void> {
-  const { options, quiet } = parseArgs(process.argv.slice(2));
+  const { options, quiet, authFlag } = parseArgs(process.argv.slice(2));
   // The config file is read at the edge, not inside the resolvers, so an
   // embedder (or a test) gets a predictable server when it passes nothing.
   const config = loadConfig(process.env);
   const owner = options.owner ?? resolveOwnerName({ env: process.env, config });
+  const auth = resolveAuthSwitch({
+    flag: authFlag,
+    env: process.env,
+  });
   const running = await startServer({
     ...options,
-    auth:
-      options.auth ??
-      (process.env.UKB_AUTH === undefined
-        ? undefined
-        : /^(on|1|true|yes)$/iu.test(process.env.UKB_AUTH)),
+    auth,
     openAccess:
       options.openAccess ??
       /^(1|true|yes)$/iu.test(process.env.UKB_OPEN_ACCESS ?? ""),

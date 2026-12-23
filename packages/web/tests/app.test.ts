@@ -721,6 +721,17 @@ describe("documentation in both languages", () => {
       });
     }
   });
+
+  it("documents the single auth switch and marks --open-access as legacy", () => {
+    for (const docs of [DOCS.en, DOCS.zh]) {
+      const section = docs.find((entry) => entry.id === "shared-board");
+      expect(section).toBeDefined();
+      const text = JSON.stringify(section);
+      expect(text).toContain("--auth on|off");
+      expect(text).toContain("--open-access");
+      expect(text).toMatch(/legacy|旧/);
+    }
+  });
 });
 
 describe("card scope", () => {

@@ -93,3 +93,61 @@ describe("remote transport", () => {
     expect(options.token).toBeNull();
   });
 });
+
+describe("auth switch", () => {
+  it("accepts every spelling on --auth and UKB_AUTH", () => {
+    for (const value of ["on", "TRUE", "1", "yes", "enable", " Enabled "]) {
+      expect(resolveMcpOptions(["--auth", value], {}, {}).auth, value).toBe(
+        true,
+      );
+    }
+    for (const value of ["off", "FALSE", "0", "no", "disable", " Disabled "]) {
+      expect(resolveMcpOptions(["--auth", value], {}, {}).auth, value).toBe(
+        false,
+      );
+      expect(resolveMcpOptions([], { UKB_AUTH: value }, {}).auth, value).toBe(
+        false,
+      );
+    }
+  });
+
+  it("resolves flag → env → explicit config and lets off drive openAccess", () => {
+    const off = resolveMcpOptions(["--auth", "off"], {}, {});
+    expect(off.auth).toBe(false);
+    expect(off.openAccess).toBe(true);
+
+    const on = resolveMcpOptions(["--auth", "on"], { UKB_AUTH: "off" }, {});
+    expect(on.auth).toBe(true);
+    expect(on.openAccess).toBe(false);
+
+    expect(resolveMcpOptions([], { UKB_AUTH: "off" }, {}).auth).toBe(false);
+    expect(resolveMcpOptions([], {}, { auth: false }).auth).toBe(false);
+    expect(resolveMcpOptions([], {}, { auth: false }).openAccess).toBe(true);
+    expect(resolveMcpOptions([], {}, { auth: true }).openAccess).toBe(false);
+    expect(resolveMcpOptions([], {}, {}).auth).toBeUndefined();
+    // Blank env falls through to the file rather than becoming false.
+    expect(
+      resolveMcpOptions([], { UKB_AUTH: "  " }, { auth: false }).auth,
+    ).toBe(false);
+  });
+
+  it("rejects invalid non-empty values instead of silently turning auth off", () => {
+    expect(() => resolveMcpOptions(["--auth", "maybe"], {}, {})).toThrowError(
+      /--auth.*"maybe".*on\|off/i,
+    );
+    expect(() =>
+      resolveMcpOptions([], { UKB_AUTH: "maybe" }, { auth: false }),
+    ).toThrowError(/UKB_AUTH.*"maybe".*on\|off/i);
+    expect(() => resolveMcpOptions(["--auth", "garbage"], {}, {})).toThrow();
+  });
+
+  it("keeps the legacy guard-only flag working without changing auth", () => {
+    const options = resolveMcpOptions(
+      ["--auth", "on", "--open-access"],
+      {},
+      {},
+    );
+    expect(options.auth).toBe(true);
+    expect(options.openAccess).toBe(true);
+  });
+});

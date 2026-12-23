@@ -181,6 +181,7 @@ Run the installer from the repository you want your agent to work on (`--dry-run
 ## Configuration, Shared Hosting & Docs
 
 - **Shared config file**: `~/.config/ukb/config.json` (or `$XDG_CONFIG_HOME/ukb/config.json`) holds `owner`, `agent`, `server`, `auth`, `guidance`, `overlay`, and `loop` defaults.
+- **Access switch**: `auth: true` (default) requires accounts and keeps the per-card guard; `auth: false` turns both off and allows anonymous writes on a personal or trusted board only. The CLI, `ukb web`, and MCP resolve `--auth on|off` → `UKB_AUTH` → explicit `config.auth`. Standalone `ukb-server` deliberately reads only `--auth` → `UKB_AUTH`: deployment auth stays explicit so a personal config cannot open a non-loopback bind. Accepted values are `on|off`, `true|false`, `1|0`, `yes|no`, `enable|enabled`, and `disable|disabled` (case-insensitive); any other non-empty value is an error, never a silent `off`. `--open-access` and `--allow-anonymous` remain legacy per-card/bind knobs.
 - **Storage backends**: SQLite (default at `~/.ukb/board.db`), JSONL, in-memory, or Postgres (`--storage postgres --pg-url ...`).
 - **Shared HTTPS server**: Includes accounts (`kb user add`), revocable machine tokens (`kb user token add`), client login (`kb login`), board migration (`kb migrate --to postgres|<url>`), and a Docker Compose stack with Caddy + Postgres (`ghcr.io/wayblink/kanbanplus:latest`).
 

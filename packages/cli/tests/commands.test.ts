@@ -510,6 +510,15 @@ describe("board commands", () => {
     expect(section).not.toContain("ukb overlay");
   });
 
+  it("documents the single auth switch in the setup help", async () => {
+    const help = await run(["help"], tempDir());
+    const text = help.out.join("\n");
+    const setup = text.slice(text.indexOf("setup:"), text.indexOf("priority:"));
+    expect(setup).toContain("--auth on|off");
+    expect(setup).toContain("UKB_AUTH");
+    expect(setup).toContain("--open-access");
+  });
+
   it("adds a rolling 24h pulse to board JSON only when requested", async () => {
     const dir = tempDir();
     await run(["add", "ship it", "--project", "demo"], dir);

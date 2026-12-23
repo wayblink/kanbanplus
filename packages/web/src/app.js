@@ -1562,7 +1562,7 @@ const DOCS_EN = [
           ],
           [
             "Card permissions",
-            "The creator, assignee, or board owner can edit a card. The creator or board owner can delete it. On a personal board, `--open-access` or `UKB_OPEN_ACCESS=1` lets any caller with write access edit or delete any card. Server authentication still applies.",
+            "The creator, assignee, or board owner can edit a card. The creator or board owner can delete it. `--auth on|off` (or `UKB_AUTH`) is the single access switch: `on` (default) keeps accounts and this guard; `off` disables both for a personal or trusted board only, allowing anonymous writes. `--open-access` is kept only as a legacy alias for the per-card guard.",
           ],
         ],
       },
@@ -1572,7 +1572,7 @@ const DOCS_EN = [
       },
       {
         t: "p",
-        text: "The server defaults to loopback. With no accounts, reads are open on loopback and writes require the server token. A non-loopback bind requires an account or `--allow-anonymous`, which opens reads on a trusted LAN and keeps the write-token requirement.",
+        text: "The server defaults to loopback. With no accounts, reads are open on loopback and writes require the server token. A non-loopback bind requires an account, `--allow-anonymous` (opens reads on a trusted LAN and keeps the write-token requirement), or `--auth off` (personal or trusted board only; no login and anonymous writes).",
       },
       {
         t: "p",
@@ -1923,7 +1923,7 @@ const DOCS_ZH = [
           ],
           [
             "卡片权限",
-            "创建者、负责人和看板所有者可以编辑卡片。创建者和看板所有者可以删除卡片。个人看板可用 `--open-access` 或 `UKB_OPEN_ACCESS=1` 允许所有具有写权限的调用者编辑和删除任意卡片，服务端仍会校验身份凭据。",
+            "创建者、负责人和看板所有者可以编辑卡片。创建者和看板所有者可以删除卡片。`--auth on|off`（或 `UKB_AUTH`）是唯一的访问开关：`on`（默认）保留账号校验和这层权限守卫；`off` 仅在个人或受信任看板上同时关闭两者，并允许匿名写入。`--open-access` 仅作为卡片权限守卫的旧别名保留。",
           ],
         ],
       },
@@ -1933,7 +1933,7 @@ const DOCS_ZH = [
       },
       {
         t: "p",
-        text: "服务默认绑定回环地址。没有账户时，本机可直接读取，写入需要服务端令牌。绑定非回环地址需要先创建账户，或在受信任的局域网显式使用 `--allow-anonymous` 开放读取。后者仍要求写入令牌。",
+        text: "服务默认绑定回环地址。没有账户时，本机可直接读取，写入需要服务端令牌。绑定非回环地址需要先创建账户，或在受信任的局域网显式使用 `--allow-anonymous` 开放读取（仍要求写入令牌），或用 `--auth off` 关闭登录与卡片守卫（仅限个人或受信任主机，允许匿名写入）。",
       },
       {
         t: "p",

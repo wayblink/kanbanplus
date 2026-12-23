@@ -9,9 +9,12 @@ import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import {
   __resetConfigWarning,
+  AuthSwitchError,
   loadConfig,
   machineName,
+  parseAuthSwitch,
   resolveConfigPath,
+  resolveAuthSwitch,
   resolveOwnerName,
   validateGuidanceFields,
   type UkbConfig,
@@ -333,6 +336,94 @@ describe("resolveOwnerName", () => {
         hostname: () => "box.local",
       }),
     ).toBe("box");
+  });
+});
+
+describe("auth switch", () => {
+  it("accepts every supported spelling, case-insensitively and trimmed", () => {
+    for (const value of [
+      "on",
+      "ON",
+      " On ",
+      "true",
+      " TRUE ",
+      "1",
+      "yes",
+      "enable",
+      "enabled",
+    ]) {
+      expect(parseAuthSwitch(value), value).toBe(true);
+    }
+    for (const value of [
+      "off",
+      "OFF",
+      " Off ",
+      "false",
+      " FALSE ",
+      "0",
+      "no",
+      "disable",
+      "disabled",
+    ]) {
+      expect(parseAuthSwitch(value), value).toBe(false);
+    }
+  });
+
+  it("treats a blank value as unset, not as a boolean", () => {
+    expect(parseAuthSwitch("")).toBeUndefined();
+    expect(parseAuthSwitch("   ")).toBeUndefined();
+  });
+
+  it("throws a clear error for a non-empty invalid value", () => {
+    expect(() => parseAuthSwitch("maybe")).toThrowError(AuthSwitchError);
+    expect(() => parseAuthSwitch("maybe")).toThrowError(
+      /invalid auth switch value "maybe".*on\|off.*enable.*disabled/i,
+    );
+    expect(() => parseAuthSwitch("2")).toThrowError(AuthSwitchError);
+  });
+
+  it("resolves flag → env → explicit config, with one parser", () => {
+    expect(
+      resolveAuthSwitch({
+        flag: " off ",
+        env: { UKB_AUTH: "on" },
+        config: { auth: true },
+      }),
+    ).toBe(false);
+    expect(
+      resolveAuthSwitch({
+        env: { UKB_AUTH: "enable" },
+        config: { auth: false },
+      }),
+    ).toBe(true);
+    expect(resolveAuthSwitch({ env: {}, config: { auth: false } })).toBe(false);
+    expect(resolveAuthSwitch({ env: {} })).toBeUndefined();
+  });
+
+  it("falls through a blank env value to the file", () => {
+    expect(
+      resolveAuthSwitch({ env: { UKB_AUTH: "   " }, config: { auth: false } }),
+    ).toBe(false);
+  });
+
+  it("names the bad source and never treats an invalid value as off", () => {
+    expect(() =>
+      resolveAuthSwitch({ flag: "maybe", env: { UKB_AUTH: "off" } }),
+    ).toThrowError(/--auth.*"maybe".*on\|off/i);
+    expect(() =>
+      resolveAuthSwitch({
+        env: { UKB_AUTH: "maybe" },
+        config: { auth: false },
+      }),
+    ).toThrowError(/UKB_AUTH.*"maybe".*on\|off/i);
+    // A bare --auth has no value and must not silently mean "on".
+    expect(() => resolveAuthSwitch({ flag: true })).toThrowError(
+      /--auth.*value/i,
+    );
+    // The higher-precedence source wins without parsing the lower one.
+    expect(resolveAuthSwitch({ flag: "on", env: { UKB_AUTH: "maybe" } })).toBe(
+      true,
+    );
   });
 });
 

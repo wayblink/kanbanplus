@@ -256,6 +256,12 @@ setup:
   kb web [--host H] [--port N] [--no-open]
                                      start the API + Web UI (--host 0.0.0.0
                                      needs an account or --allow-anonymous)
+  kb web --auth on|off              the one access switch (default: on): off
+                                     disables login and the per-card guard and
+                                     allows anonymous writes — personal or
+                                     trusted board only (env UKB_AUTH; config
+                                     auth). --open-access is a legacy alias for
+                                     the per-card guard only.
   kb web --allow-anonymous          bind a trusted network without accounts:
                                      reads open, writes still need the token
                                      (never for the internet)
@@ -322,7 +328,7 @@ global flags:
 
 config: ~/.config/ukb/config.json — one file for the CLI, the MCP server,
   kb web and the Pi panel. It carries owner (override with UKB_OWNER), agent,
-  guidance, overlay and loop defaults. \`kb doctor\` prints the path, the owner
+  auth, guidance, overlay and loop defaults. \`kb doctor\` prints the path, the owner
   and who you are acting as.
 
 frameworks for init: claude-code, codex, opencode (anything else gets the generic setup)

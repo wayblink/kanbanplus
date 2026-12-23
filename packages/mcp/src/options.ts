@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { z } from "zod";
 import type { ActorSchema, StorageKind } from "@wayblink/kanbanplus-core";
 import {
+  resolveAuthSwitch,
   resolveOwnerName,
   resolveTransport,
   type UkbConfig,
@@ -83,6 +84,7 @@ export function resolveMcpOptions(
     env,
     config,
   });
+  const auth = parsed.auth ?? resolveAuthSwitch({ env, config });
 
   return {
     dir,
@@ -93,16 +95,9 @@ export function resolveMcpOptions(
     token: transport.token,
     postgresUrl:
       parsed.pgUrl ?? env.UKB_PG_URL ?? env.DATABASE_URL ?? undefined,
-    auth:
-      parsed.auth ??
-      (env.UKB_AUTH === undefined
-        ? config.auth
-        : /^(on|1|true|yes)$/iu.test(env.UKB_AUTH)),
+    auth,
     openAccess:
-      (parsed.auth ??
-        (env.UKB_AUTH === undefined
-          ? config.auth
-          : /^(on|1|true|yes)$/iu.test(env.UKB_AUTH))) === false ||
+      auth === false ||
       parsed.openAccess === true ||
       (env.UKB_OPEN_ACCESS !== undefined
         ? /^(1|true|yes)$/iu.test(env.UKB_OPEN_ACCESS)
@@ -156,8 +151,7 @@ function parseArgv(argv: readonly string[]): McpOptions {
         options.openAccess = true;
         break;
       case "--auth": {
-        const value = next().trim().toLowerCase();
-        options.auth = ["on", "1", "true", "yes"].includes(value);
+        options.auth = resolveAuthSwitch({ flag: next() });
         break;
       }
       case "--help":
@@ -170,8 +164,12 @@ function parseArgv(argv: readonly string[]): McpOptions {
             "  --storage <kind>   sqlite (default) | jsonl | memory",
             "  --agent <name>     actor name for this server (e.g. claude-code)",
             "  --agent-type <t>   agent (default) | human",
+            "  --auth on|off      the one access switch (default: on); off also",
+            "                      turns off the per-card guard (personal board)",
+            "  --open-access      legacy per-card guard switch (prefer --auth)",
             "",
-            "Env equivalents: UKB_DIR, UKB_STORAGE, UKB_AGENT, UKB_AGENT_TYPE",
+            "Env equivalents: UKB_DIR, UKB_STORAGE, UKB_AGENT, UKB_AGENT_TYPE,",
+            "UKB_AUTH (flag → UKB_AUTH → config.auth)",
           ].join("\n"),
         );
       default:

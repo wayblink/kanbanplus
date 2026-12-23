@@ -153,6 +153,107 @@ export interface UkbConfig {
   readonly auth?: boolean;
 }
 
+/* ------------------------------ auth switch ------------------------------ */
+
+/**
+ * The complete spelling set for the one auth switch. It is deliberately wider
+ * than the help text (`on|off`) so an old `UKB_AUTH=1` or a habit spelling
+ * such as `enable` keeps working — but only when it is unambiguous.
+ */
+export const AUTH_SWITCH_ON = [
+  "on",
+  "true",
+  "1",
+  "yes",
+  "enable",
+  "enabled",
+] as const;
+export const AUTH_SWITCH_OFF = [
+  "off",
+  "false",
+  "0",
+  "no",
+  "disable",
+  "disabled",
+] as const;
+
+const AUTH_SWITCH_EXPECTED =
+  "on|off (also accepted: true|false, 1|0, yes|no, enable|enabled, disable|disabled)";
+
+/** A non-empty auth value that is not in the shared on/off vocabulary. */
+export class AuthSwitchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AuthSwitchError";
+  }
+}
+
+/**
+ * The single auth-value parser for every front door.
+ *
+ * `on|off` is the canonical spelling; the aliases are the union of what the
+ * CLI, server and MCP previously accepted. A blank value means "not supplied"
+ * so the caller can fall through to the next source. Anything else throws —
+ * silently treating a typo as `off` would open a board that was meant to stay
+ * protected.
+ */
+export function parseAuthSwitch(
+  value: string,
+  source = "auth switch",
+): boolean | undefined {
+  const trimmed = value.trim();
+  const normalized = trimmed.toLowerCase();
+  if (normalized === "") return undefined;
+  if ((AUTH_SWITCH_ON as readonly string[]).includes(normalized)) return true;
+  if ((AUTH_SWITCH_OFF as readonly string[]).includes(normalized)) return false;
+  throw new AuthSwitchError(
+    `invalid ${source} value "${trimmed}" — expected ${AUTH_SWITCH_EXPECTED}`,
+  );
+}
+
+export interface AuthSwitchSources {
+  /**
+   * The raw `--auth` flag; `true` is a bare flag with no value, which is an
+   * error rather than an implicit "on".
+   */
+  readonly flag?: string | true | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly config?: { readonly auth?: boolean } | undefined;
+}
+
+/**
+ * Resolve the auth switch for every front door: `--auth` (only when given) →
+ * `UKB_AUTH` (when non-blank) → explicit `config.auth`. The first source
+ * present wins; lower sources are not parsed, so a stale bad value cannot
+ * override an explicit flag or environment value. The standalone server calls
+ * this without `config` on purpose — deployment auth stays explicit.
+ */
+export function resolveAuthSwitch(
+  sources: AuthSwitchSources = {},
+): boolean | undefined {
+  const env = sources.env ?? process.env;
+  const flag = sources.flag;
+  if (flag !== undefined) {
+    if (flag === true) {
+      throw new AuthSwitchError(
+        `--auth needs a value: expected ${AUTH_SWITCH_EXPECTED}`,
+      );
+    }
+    const parsed = parseAuthSwitch(flag, "--auth");
+    if (parsed === undefined) {
+      throw new AuthSwitchError(
+        `--auth needs a value: expected ${AUTH_SWITCH_EXPECTED}`,
+      );
+    }
+    return parsed;
+  }
+  const envValue = env.UKB_AUTH;
+  if (envValue !== undefined && envValue.trim() !== "") {
+    return parseAuthSwitch(envValue, "UKB_AUTH");
+  }
+  return sources.config?.auth;
+}
+
 /* ------------------------------ file location ------------------------------ */
 
 /** Expand a leading `~` / `~/`. A `~user` form is left alone, like the shell. */

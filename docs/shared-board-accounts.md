@@ -126,10 +126,17 @@ board, and so a shared board has _some_ separation.
   also allows anonymous writes, so use it only for a personal/trusted board —
   never on a public host.
 
-Set it in `~/.config/ukb/config.json` for the local CLI/Pi/DSH, with
-`UKB_AUTH=off` or `--auth off` for one invocation, or in the server
-environment (`.env`: `UKB_AUTH=off`). The old `openAccess`/`allowAnonymous`
-fields remain accepted as legacy aliases, but new setups should use `auth`.
+The CLI, `ukb web`, and MCP resolve `--auth` → `UKB_AUTH` → an explicit
+`auth` in `~/.config/ukb/config.json`. The standalone `ukb-server` deliberately
+reads only `--auth` → `UKB_AUTH` and ignores `config.auth`: deployment
+authentication stays explicit, so a personal config file cannot open a
+non-loopback bind. Use `UKB_AUTH=off` (`.env` in Docker) or `--auth off` on
+the server command line when you really want that. Accepted spellings are
+`on|off`, `true|false`, `1|0`, `yes|no`, `enable|enabled`, and
+`disable|disabled` (case-insensitive); any other non-empty value is a startup
+error, never a silent `off`. The old `openAccess`/`allowAnonymous` fields and
+`--open-access`/`--allow-anonymous` flags remain legacy per-card/bind knobs,
+but new setups should use `auth`.
 
 The usual cause of "only the creator can delete" on a personal board is that
 the browser is signed in as `admin` while the server's `owner` is the machine

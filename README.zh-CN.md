@@ -181,6 +181,7 @@ kb init --for dsh
 ## 配置、团队部署与文档导航
 
 - **统一配置文件**：`~/.config/ukb/config.json`（或 `$XDG_CONFIG_HOME/ukb/config.json`）存放 `owner`、`agent`、`server`、`auth`、`guidance`、`overlay` 与 `loop` 默认配置。
+- **访问开关**：`auth: true`（默认）要求账号校验并保留卡片权限守卫；`auth: false` 仅用于个人或受信任看板，同时关闭两者并允许匿名写入。CLI、`ukb web` 与 MCP 按 `--auth on|off` → `UKB_AUTH` → 显式 `config.auth` 的顺序解析；独立 `ukb-server` 有意只读 `--auth` → `UKB_AUTH`，让部署侧的认证保持显式，避免个人配置文件意外放开非回环绑定。合法值包括大小写不敏感的 `on|off`、`true|false`、`1|0`、`yes|no`、`enable|enabled`、`disable|disabled`，其他非空值一律报错，不会静默当成 `off`。`--open-access` 与 `--allow-anonymous` 保留为旧的卡片守卫/绑定策略开关。
 - **多存储后端**：默认 SQLite（`~/.ukb/board.db`），支持 JSONL、内存或 Postgres（`--storage postgres --pg-url ...`）。
 - **团队 HTTPS 托管**：内置账号管理（`kb user add`）、可吊销机器令牌（`kb user token add`）、客户端登录（`kb login`）、数据迁移（`kb migrate --to postgres|<url>`），以及 Caddy + Postgres + 自动备份的 Docker Compose 栈（`ghcr.io/wayblink/kanbanplus:latest`）。
 

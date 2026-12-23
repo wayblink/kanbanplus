@@ -66,7 +66,10 @@ password. Both are required. `POSTGRES_USER`/`POSTGRES_DB` default to `ukb`.
 For a personal, single-user board you may also set `UKB_AUTH=off`: that turns
 off the login challenge and the per-card creator/assignee guard, and allows
 anonymous writes. It is for a trusted/personal host only; leave `auth` on
-(default) for a board shared by several people.
+(default) for a board shared by several people. The standalone `ukb-server`
+reads `--auth on|off` → `UKB_AUTH` and deliberately ignores `config.auth` so
+deployment auth stays explicit; in the container, set `UKB_AUTH` in `.env` as
+above.
 
 ## 4. Build
 
