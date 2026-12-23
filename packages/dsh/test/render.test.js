@@ -910,6 +910,42 @@ test("the panel keeps search, a labelled project filter and Full board", () => {
   );
 });
 
+test("the sidebar wraps its controls and board in one dark command surface", () => {
+  const tree = renderPanel();
+  const nodes = elementNodes(tree);
+  const hasClass = (name) =>
+    nodes.some((node) =>
+      String(node.props?.className ?? "")
+        .split(" ")
+        .includes(name),
+    );
+
+  assert.equal(tree.props.className, "kp-board-shell");
+  assert.ok(hasClass("kp-console"), "the upper controls share one console");
+  assert.ok(hasClass("kp-brand"), "the product title has a branded lockup");
+  assert.ok(hasClass("kp-filterbar"), "the filters are visually grouped");
+  assert.ok(hasClass("kp-board-scroll"), "the board has its own dark canvas");
+  assert.ok(hasClass("kp-section-dark"), "state sections use the dark surface");
+  assert.ok(
+    cardRows(tree).every((node) =>
+      String(node.props.className).includes("kp-card-line-dark"),
+    ),
+    "sidebar card rows use the same dark surface language",
+  );
+
+  const toolTree = loadClient([], board()).get("tool.call.toolview:ukb")({
+    phase: "result",
+    block: {
+      isError: false,
+      content: [{ type: "text", text: JSON.stringify(board()) }],
+    },
+  });
+  assert.ok(
+    !JSON.stringify(toolTree).includes("kp-section-dark"),
+    "the compact tool view keeps the host theme",
+  );
+});
+
 /** Let the async `startFullBoard` chain finish before the next render. */
 async function flushPromises(times = 5) {
   for (let index = 0; index < times; index += 1) {

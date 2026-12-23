@@ -53,6 +53,29 @@ window.__ModuleLoader__.load({
         "var(--dsw-alias-state-error-primary, color-mix(in srgb, currentColor 80%, transparent))",
     };
 
+    // The sidebar is a purpose-built command surface. Keeping one fixed midnight
+    // palette here makes the console, cockpit and board read as one instrument
+    // even when the Host itself is in its light theme.
+    const DARK = {
+      text: "#e6edf8",
+      text2: "#a7b6ce",
+      text3: "#7688a5",
+      caption: "#7688a5",
+      base: "#080d18",
+      layer1: "rgba(148, 163, 184, 0.08)",
+      layer2: "rgba(148, 163, 184, 0.14)",
+      card: "rgba(15, 23, 42, 0.72)",
+      border1: "rgba(148, 163, 184, 0.16)",
+      border2: "rgba(148, 163, 184, 0.26)",
+      border3: "rgba(148, 163, 184, 0.38)",
+      hover: "rgba(148, 163, 184, 0.12)",
+      accent: "#7dd3fc",
+      business: "#7dd3fc",
+      success: "#34d399",
+      warn: "#fbbf24",
+      danger: "#fb7185",
+    };
+
     const TAB_KIND = "ukb-board";
     const TAB_ID = "@wayblink/kanbanplus-dsh/board";
     const COCKPIT_COLLAPSED_KEY = "ukb.panel.cockpit.collapsed";
@@ -88,7 +111,13 @@ window.__ModuleLoader__.load({
     /* -------------------------------- primitives ------------------------------ */
 
     function chip(text, options = {}) {
-      const { strong = false, color = null, mono = false } = options;
+      const {
+        strong = false,
+        color = null,
+        mono = false,
+        dark = false,
+      } = options;
+      const P = dark ? DARK : T;
       return h(
         "span",
         {
@@ -103,9 +132,9 @@ window.__ModuleLoader__.load({
               ? "500 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace"
               : "500 11px/1 inherit",
             letterSpacing: "0.01em",
-            color: color ?? (strong ? T.text : T.text2),
-            background: T.layer1,
-            border: `1px solid ${T.border1}`,
+            color: color ?? (strong ? P.text : P.text2),
+            background: P.layer1,
+            border: `1px solid ${P.border1}`,
             whiteSpace: "nowrap",
             maxWidth: 180,
             overflow: "hidden",
@@ -117,25 +146,27 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function iconButton(label, onClick, active = false) {
+    function iconButton(label, onClick, active = false, options = {}) {
+      const P = options.dark === true ? DARK : T;
       return h(
         "button",
         {
           type: "button",
           onClick,
+          className: options.className,
           title: label,
           "aria-label": label,
           style: {
             display: "inline-flex",
             alignItems: "center",
             justifyContent: "center",
-            height: 28,
-            minWidth: 28,
-            padding: "0 8px",
-            borderRadius: 8,
-            border: `1px solid ${active ? T.border3 : T.border1}`,
-            background: active ? T.layer2 : "transparent",
-            color: active ? T.text : T.text2,
+            height: 30,
+            minWidth: 30,
+            padding: "0 10px",
+            borderRadius: 9,
+            border: `1px solid ${active ? P.border3 : P.border1}`,
+            background: active ? P.layer2 : "transparent",
+            color: active ? P.text : P.text2,
             font: "500 11px/1 inherit",
             cursor: "pointer",
             transition:
@@ -146,7 +177,14 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function projectSelect(projects, value, onChange, following = false) {
+    function projectSelect(
+      projects,
+      value,
+      onChange,
+      following = false,
+      dark = false,
+    ) {
+      const P = dark ? DARK : T;
       return h(
         "select",
         {
@@ -158,12 +196,13 @@ window.__ModuleLoader__.load({
             ? `Filter by project — following this session's workspace (${value})`
             : "Filter by project",
           style: {
-            height: 28,
-            padding: "0 8px",
-            borderRadius: 8,
-            border: `1px solid ${T.border1}`,
-            background: T.layer1,
-            color: T.text,
+            height: 30,
+            padding: "0 9px",
+            borderRadius: 9,
+            border: `1px solid ${P.border1}`,
+            background: P.layer1,
+            color: P.text,
+            colorScheme: dark ? "dark" : undefined,
             font: "500 11.5px/1 inherit",
             cursor: "pointer",
             maxWidth: 170,
@@ -184,11 +223,14 @@ window.__ModuleLoader__.load({
       disabled,
       title,
       onClick,
+      dark = false,
+      className,
     }) {
       return h(
         "button",
         {
           type: "button",
+          className,
           "data-action": action,
           "aria-pressed": active,
           "aria-label": `${label} — ${title}`,
@@ -196,27 +238,48 @@ window.__ModuleLoader__.load({
           title,
           onClick,
           style: {
-            height: 28,
-            padding: "0 7px",
-            borderRadius: 8,
-            border: `1px solid ${active ? T.accent : T.border1}`,
-            background: active ? T.layer2 : "transparent",
-            color: active ? T.text : T.text2,
+            height: 30,
+            padding: "0 8px",
+            borderRadius: 9,
+            border: `1px solid ${
+              active
+                ? dark
+                  ? DARK.accent
+                  : T.accent
+                : dark
+                  ? DARK.border1
+                  : T.border1
+            }`,
+            background: active
+              ? dark
+                ? DARK.layer2
+                : T.layer2
+              : "transparent",
+            color: active
+              ? dark
+                ? DARK.text
+                : T.text
+              : dark
+                ? DARK.text2
+                : T.text2,
             font: "650 10.5px/1 inherit",
             letterSpacing: "0.02em",
             flexShrink: 0,
             cursor: disabled ? "default" : "pointer",
             opacity: disabled ? 0.45 : 1,
+            colorScheme: dark ? "dark" : undefined,
           },
         },
         label,
       );
     }
 
-    function searchInput(value, onChange) {
+    function searchInput(value, onChange, dark = false) {
+      const P = dark ? DARK : T;
       return h(
         "div",
         {
+          className: dark ? "kp-search" : undefined,
           style: {
             display: "flex",
             alignItems: "center",
@@ -232,11 +295,13 @@ window.__ModuleLoader__.load({
               alignItems: "center",
               gap: 6,
               width: "100%",
-              height: 28,
-              padding: "0 8px",
-              borderRadius: 8,
-              border: `1px solid ${T.border1}`,
-              background: T.layer1,
+              height: 32,
+              padding: "0 10px",
+              borderRadius: 9,
+              border: `1px solid ${P.border1}`,
+              background: P.layer1,
+              color: P.text,
+              colorScheme: dark ? "dark" : undefined,
             },
           },
           h(
@@ -275,7 +340,7 @@ window.__ModuleLoader__.load({
               border: "none",
               outline: "none",
               background: "transparent",
-              color: T.text,
+              color: P.text,
               font: "400 12px/1 inherit",
             },
           }),
@@ -290,7 +355,7 @@ window.__ModuleLoader__.load({
                   style: {
                     border: "none",
                     background: "transparent",
-                    color: T.text3,
+                    color: P.text3,
                     cursor: "pointer",
                     font: "500 13px/1 inherit",
                     padding: 0,
@@ -309,9 +374,10 @@ window.__ModuleLoader__.load({
       "500 10px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace";
 
     /** A compact priority label: HIGH is loud, NORMAL/LOW stay quiet. */
-    function priorityBadge(card) {
+    function priorityBadge(card, dark = false) {
       const priority = card.priority ?? "normal";
       const high = priority === "high";
+      const P = dark ? DARK : T;
       return h(
         "span",
         {
@@ -322,12 +388,12 @@ window.__ModuleLoader__.load({
             padding: high ? "0 4px" : "0 2px",
             borderRadius: 4,
             border: high
-              ? `1px solid color-mix(in srgb, ${T.danger} 32%, transparent)`
+              ? `1px solid color-mix(in srgb, ${P.danger} 32%, transparent)`
               : "none",
             background: high
-              ? `color-mix(in srgb, ${T.danger} 9%, transparent)`
+              ? `color-mix(in srgb, ${P.danger} 11%, transparent)`
               : "none",
-            color: high ? T.danger : T.text3,
+            color: high ? P.danger : P.text3,
             font: META_FONT,
             letterSpacing: "0.02em",
             opacity: priority === "low" ? 0.65 : 1,
@@ -349,7 +415,7 @@ window.__ModuleLoader__.load({
      * text is escaped by the renderer — no `dangerouslySetInnerHTML`, no raw
      * HTML support.
      */
-    function inlineMarkdown(text, accent) {
+    function inlineMarkdown(text, accent, theme = T) {
       const out = [];
       let index = 0;
       let key = 0;
@@ -368,8 +434,8 @@ window.__ModuleLoader__.load({
                   key: key++,
                   style: {
                     font: "500 10.5px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace",
-                    background: T.layer2,
-                    border: `1px solid ${T.border1}`,
+                    background: theme.layer2,
+                    border: `1px solid ${theme.border1}`,
                     borderRadius: 4,
                     padding: "0 3px",
                   },
@@ -389,7 +455,7 @@ window.__ModuleLoader__.load({
               h(
                 "strong",
                 { key: key++, style: { fontWeight: 650 } },
-                ...inlineMarkdown(text.slice(index + 2, end), accent),
+                ...inlineMarkdown(text.slice(index + 2, end), accent, theme),
               ),
             );
             index = end + 2;
@@ -403,7 +469,7 @@ window.__ModuleLoader__.load({
               h(
                 "em",
                 { key: key++ },
-                ...inlineMarkdown(text.slice(index + 1, end), accent),
+                ...inlineMarkdown(text.slice(index + 1, end), accent, theme),
               ),
             );
             index = end + 1;
@@ -427,9 +493,12 @@ window.__ModuleLoader__.load({
                       href,
                       target: "_blank",
                       rel: "noreferrer",
-                      style: { color: T.business, textDecoration: "underline" },
+                      style: {
+                        color: theme.business,
+                        textDecoration: "underline",
+                      },
                     },
-                    ...inlineMarkdown(label, accent),
+                    ...inlineMarkdown(label, accent, theme),
                   ),
                 );
                 index = closeParen + 1;
@@ -437,7 +506,7 @@ window.__ModuleLoader__.load({
               }
               // A relative path is a repo document, not a panel URL: keep the
               // label but do not create a dead link.
-              out.push(...inlineMarkdown(label, accent));
+              out.push(...inlineMarkdown(label, accent, theme));
               index = closeParen + 1;
               continue;
             }
@@ -458,7 +527,7 @@ window.__ModuleLoader__.load({
     const MD_TABLE_SEPARATOR =
       /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/u;
 
-    function markdownBlocks(source, accent) {
+    function markdownBlocks(source, accent, theme = T) {
       const lines = String(source).replace(/\r\n?/gu, "\n").split("\n");
       const blocks = [];
       let index = 0;
@@ -467,7 +536,7 @@ window.__ModuleLoader__.load({
       const headingStyle = (level) => ({
         margin: level <= 2 ? "10px 0 4px" : "8px 0 3px",
         font: `650 ${level === 1 ? 15 : level === 2 ? 13.5 : 12.5}px/1.35 inherit`,
-        color: T.text,
+        color: theme.text,
       });
       const isBlank = (line) => line.trim() === "";
       const startsBlock = (line) =>
@@ -505,8 +574,8 @@ window.__ModuleLoader__.load({
                   margin: "0 0 7px",
                   padding: "7px 9px",
                   borderRadius: 6,
-                  border: `1px solid ${T.border1}`,
-                  background: T.layer2,
+                  border: `1px solid ${theme.border1}`,
+                  background: theme.layer2,
                   overflow: "auto",
                   maxHeight: 320,
                 },
@@ -534,7 +603,7 @@ window.__ModuleLoader__.load({
             h(
               tag,
               { key: key++, style: headingStyle(level) },
-              ...inlineMarkdown(heading[2], accent),
+              ...inlineMarkdown(heading[2], accent, theme),
             ),
           );
           index += 1;
@@ -547,7 +616,7 @@ window.__ModuleLoader__.load({
               key: key++,
               style: {
                 border: 0,
-                borderTop: `1px solid ${T.border2}`,
+                borderTop: `1px solid ${theme.border2}`,
                 margin: "8px 0",
               },
             }),
@@ -579,7 +648,7 @@ window.__ModuleLoader__.load({
             index += 1;
           }
           const cellStyle = {
-            border: `1px solid ${T.border1}`,
+            border: `1px solid ${theme.border1}`,
             padding: "3px 6px",
             textAlign: "left",
             verticalAlign: "top",
@@ -610,11 +679,11 @@ window.__ModuleLoader__.load({
                         key: cellIndex,
                         style: {
                           ...cellStyle,
-                          background: T.layer1,
+                          background: theme.layer1,
                           fontWeight: 650,
                         },
                       },
-                      ...inlineMarkdown(cell, accent),
+                      ...inlineMarkdown(cell, accent, theme),
                     ),
                   ),
                 ),
@@ -630,7 +699,7 @@ window.__ModuleLoader__.load({
                       h(
                         "td",
                         { key: cellIndex, style: cellStyle },
-                        ...inlineMarkdown(cell, accent),
+                        ...inlineMarkdown(cell, accent, theme),
                       ),
                     ),
                   ),
@@ -655,11 +724,11 @@ window.__ModuleLoader__.load({
                 style: {
                   margin: "0 0 7px",
                   padding: "2px 0 2px 9px",
-                  borderLeft: `3px solid ${T.border3}`,
-                  color: T.text2,
+                  borderLeft: `3px solid ${theme.border3}`,
+                  color: theme.text2,
                 },
               },
-              ...markdownBlocks(quote.join("\n"), accent),
+              ...markdownBlocks(quote.join("\n"), accent, theme),
             ),
           );
           continue;
@@ -703,7 +772,7 @@ window.__ModuleLoader__.load({
                       disabled: true,
                       style: { margin: "0 5px 0 0", verticalAlign: "middle" },
                     }),
-                ...inlineMarkdown(body, accent),
+                ...inlineMarkdown(body, accent, theme),
               ),
             );
           }
@@ -730,40 +799,45 @@ window.__ModuleLoader__.load({
           h(
             "p",
             { key: key++, style: paragraphStyle },
-            ...inlineMarkdown(paragraph.join(" "), accent),
+            ...inlineMarkdown(paragraph.join(" "), accent, theme),
           ),
         );
       }
       return blocks;
     }
 
-    function detailBlock(detail, accent) {
+    function detailBlock(detail, accent, dark = false) {
+      const P = dark ? DARK : T;
       if (detail === undefined || detail === null) {
         return h(
           "div",
-          { style: { font: "400 11.5px/1.4 inherit", color: T.text3 } },
+          { style: { font: "400 11.5px/1.4 inherit", color: P.text3 } },
           "Loading card…",
         );
       }
       if (detail.status === "error") {
         return h(
           "div",
-          { style: { font: "400 11.5px/1.4 inherit", color: T.danger } },
+          { style: { font: "400 11.5px/1.4 inherit", color: P.danger } },
           detail.error,
         );
       }
       const fields = detail.fields ?? {};
       const chips = [];
-      if (fields["parent"]) chips.push(chip(fields["parent"], { mono: true }));
+      if (fields["parent"])
+        chips.push(chip(fields["parent"], { mono: true, dark }));
       if (fields["blocked by"] && fields["blocked by"] !== "—")
         chips.push(
-          chip(`blocked by ${fields["blocked by"]}`, { color: T.warn }),
+          chip(`blocked by ${fields["blocked by"]}`, { color: P.warn, dark }),
         );
       if (fields["created by"])
-        chips.push(chip(`by ${fields["created by"].split(" · ")[0]}`));
+        chips.push(
+          chip(`by ${fields["created by"].split(" · ")[0]}`, { dark }),
+        );
       return h(
         "div",
         {
+          className: dark ? "kp-card-detail-dark" : undefined,
           style: {
             display: "flex",
             flexDirection: "column",
@@ -772,10 +846,10 @@ window.__ModuleLoader__.load({
             // Follow the host theme: the base surface is white in light mode
             // and the dark surface in dark mode. The column accent stays on the
             // row/border, not on the reading surface.
-            background: T.base,
-            border: `1px solid ${T.border1}`,
-            borderRadius: 8,
-            padding: "6px 8px",
+            background: P.base,
+            border: `1px solid ${P.border1}`,
+            borderRadius: 10,
+            padding: "8px 9px",
           },
         },
         chips.length > 0
@@ -792,22 +866,22 @@ window.__ModuleLoader__.load({
                 style: {
                   overflowWrap: "anywhere",
                   font: "400 12px/1.6 inherit",
-                  color: T.text2,
+                  color: P.text2,
                   maxHeight: 420,
                   overflow: "auto",
                 },
               },
-              ...markdownBlocks(detail.body, accent),
+              ...markdownBlocks(detail.body, accent, P),
             )
           : h(
               "div",
-              { style: { font: "400 11.5px/1.4 inherit", color: T.text3 } },
+              { style: { font: "400 11.5px/1.4 inherit", color: P.text3 } },
               "No body.",
             ),
         detail.history
           ? h(
               "details",
-              { style: { font: "400 11px/1.4 inherit", color: T.text3 } },
+              { style: { font: "400 11px/1.4 inherit", color: P.text3 } },
               h("summary", { style: { cursor: "pointer" } }, "History"),
               h(
                 "pre",
@@ -817,7 +891,7 @@ window.__ModuleLoader__.load({
                     whiteSpace: "pre-wrap",
                     overflowWrap: "anywhere",
                     font: "400 10.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace",
-                    color: T.text3,
+                    color: P.text3,
                     maxHeight: 180,
                     overflow: "auto",
                   },
@@ -962,6 +1036,8 @@ window.__ModuleLoader__.load({
       const card = row.card;
       const depth = row.depth;
       const compact = options?.compact === true;
+      const dark = options?.surface === "dark";
+      const P = dark ? DARK : T;
       const expanded = options?.expanded === true;
       const accent = options?.accent ?? T.text3;
       const sectionState = options?.state ?? row.state;
@@ -986,6 +1062,7 @@ window.__ModuleLoader__.load({
           key: String(card.id),
           "data-card": card.id,
           "data-depth": depth,
+          className: dark ? "kp-card-line kp-card-line-dark" : undefined,
           role: "button",
           tabIndex: 0,
           title: typeof card.title === "string" ? card.title : "",
@@ -1002,22 +1079,32 @@ window.__ModuleLoader__.load({
             gap: 6,
             minWidth: 0,
             marginLeft: depth === 0 ? 0 : 12,
-            borderLeft: depth === 0 ? "none" : `1px solid ${T.border2}`,
-            padding: compact ? "2px 6px" : "3px 7px",
+            borderLeft: depth === 0 ? "none" : `1px solid ${P.border2}`,
+            padding: compact ? "3px 7px" : "5px 8px",
             paddingLeft: depth === 0 ? 7 : 8,
-            borderRadius: 7,
+            borderRadius: 9,
             background: expanded
-              ? `color-mix(in srgb, ${accent} 9%, transparent)`
-              : "transparent",
+              ? dark
+                ? `color-mix(in srgb, ${accent} 15%, #0b1220)`
+                : `color-mix(in srgb, ${accent} 9%, transparent)`
+              : dark
+                ? "rgba(255, 255, 255, 0.018)"
+                : "transparent",
             cursor: "pointer",
             whiteSpace: "nowrap",
             overflow: "hidden",
           },
           onMouseEnter: (event) => {
-            if (!expanded) event.currentTarget.style.background = T.hover;
+            if (!expanded)
+              event.currentTarget.style.background = dark
+                ? DARK.hover
+                : T.hover;
           },
           onMouseLeave: (event) => {
-            if (!expanded) event.currentTarget.style.background = "transparent";
+            if (!expanded)
+              event.currentTarget.style.background = dark
+                ? "rgba(255, 255, 255, 0.018)"
+                : "transparent";
           },
         },
         row.state !== sectionState
@@ -1046,9 +1133,9 @@ window.__ModuleLoader__.load({
                   whiteSpace: "nowrap",
                   padding: "0 5px",
                   borderRadius: 5,
-                  border: `1px solid ${T.border1}`,
-                  background: T.layer1,
-                  color: T.text2,
+                  border: `1px solid ${P.border1}`,
+                  background: P.layer1,
+                  color: P.text2,
                   font: META_FONT,
                 },
               },
@@ -1064,16 +1151,16 @@ window.__ModuleLoader__.load({
               flex: "0 0 auto",
               padding: "0 4px",
               borderRadius: 5,
-              border: `1px solid color-mix(in srgb, ${accent} 26%, ${T.border1})`,
-              background: `color-mix(in srgb, ${accent} 8%, transparent)`,
-              color: T.text2,
+              border: `1px solid color-mix(in srgb, ${accent} 30%, ${P.border1})`,
+              background: `color-mix(in srgb, ${accent} 11%, transparent)`,
+              color: dark ? "#c7d7ee" : P.text2,
               font: META_FONT,
               fontVariantNumeric: "tabular-nums",
             },
           },
           `#${card.id}`,
         ),
-        priorityBadge(card),
+        priorityBadge(card, dark),
         h(
           "span",
           {
@@ -1083,7 +1170,7 @@ window.__ModuleLoader__.load({
               overflow: "hidden",
               textOverflow: "ellipsis",
               whiteSpace: "nowrap",
-              color: T.text,
+              color: P.text,
               font: `${row.state === "doing" ? 500 : 400} ${compact ? 11.5 : 12}px/1.4 inherit`,
             },
           },
@@ -1096,7 +1183,7 @@ window.__ModuleLoader__.load({
                 style: {
                   flex: "0 0 auto",
                   font: META_FONT,
-                  color: T.text3,
+                  color: P.text3,
                 },
               },
               hierarchy,
@@ -1109,7 +1196,7 @@ window.__ModuleLoader__.load({
                 style: {
                   flex: "0 0 auto",
                   font: META_FONT,
-                  color: T.warn,
+                  color: P.warn,
                 },
               },
               `⛔${blocked}`,
@@ -1122,7 +1209,7 @@ window.__ModuleLoader__.load({
                 style: {
                   flex: "0 0 auto",
                   font: META_FONT,
-                  color: T.text3,
+                  color: P.text3,
                 },
               },
               `✎${noteCount}`,
@@ -1135,7 +1222,7 @@ window.__ModuleLoader__.load({
                 style: {
                   flex: "0 0 auto",
                   font: META_FONT,
-                  color: T.text2,
+                  color: P.text2,
                 },
               },
               owner,
@@ -1160,7 +1247,7 @@ window.__ModuleLoader__.load({
               marginBottom: 4,
             },
           },
-          detailBlock(options?.detail, accent),
+          detailBlock(options?.detail, accent, dark),
         ),
       );
     }
@@ -1168,13 +1255,15 @@ window.__ModuleLoader__.load({
     /** A small column-footer control: page arrows and the show-all toggle. */
     function columnButton(label, action, options = {}) {
       const disabled = options.disabled === true;
+      const dark = options.dark === true;
+      const P = dark ? DARK : T;
       // The show-all toggle is the column's primary action, so it carries the
       // column colour; the arrows stay a neutral, legible outline.
       const accent = typeof options.accent === "string" ? options.accent : null;
       const background =
         accent === null
-          ? T.layer1
-          : `color-mix(in srgb, ${accent} 13%, ${T.base})`;
+          ? P.layer1
+          : `color-mix(in srgb, ${accent} 13%, ${P.base})`;
       return h(
         "button",
         {
@@ -1195,15 +1284,15 @@ window.__ModuleLoader__.load({
             borderRadius: 5,
             border: `1px solid ${
               accent === null
-                ? T.border2
-                : `color-mix(in srgb, ${accent} 42%, ${T.border1})`
+                ? P.border2
+                : `color-mix(in srgb, ${accent} 42%, ${P.border1})`
             }`,
             background: disabled ? "transparent" : background,
             color: disabled
-              ? T.caption
+              ? P.caption
               : accent === null
-                ? T.text2
-                : `color-mix(in srgb, ${accent} 62%, ${T.text})`,
+                ? P.text2
+                : `color-mix(in srgb, ${accent} 62%, ${P.text})`,
             font: `${accent === null ? 500 : 600} 10px/1 inherit`,
             cursor: disabled ? "default" : "pointer",
             opacity: disabled ? 0.45 : 1,
@@ -1224,6 +1313,8 @@ window.__ModuleLoader__.load({
     function section(state, rows, options) {
       const pageSize = Math.max(1, options?.limit ?? ROWS_PER_PAGE);
       const compact = options?.compact === true;
+      const dark = options?.surface === "dark";
+      const P = dark ? DARK : T;
       const color = STATE_COLOR[state] ?? T.text3;
       const collapsed = options?.collapsed === true;
       const shownAll = options?.shownAll === true;
@@ -1254,7 +1345,7 @@ window.__ModuleLoader__.load({
                     flexWrap: "wrap",
                     gap: 4,
                     padding: "4px 2px 2px",
-                    color: T.text2,
+                    color: P.text2,
                     font: "500 10.5px/1.5 inherit",
                   },
                 },
@@ -1262,6 +1353,7 @@ window.__ModuleLoader__.load({
                   ? null
                   : columnButton("‹", "prev", {
                       disabled: page === 0,
+                      dark,
                       title: `Previous page of ${STATE_LABEL[state]}`,
                       onClick: () => options?.onPage?.(state, page - 1),
                     }),
@@ -1282,6 +1374,7 @@ window.__ModuleLoader__.load({
                   ? null
                   : columnButton("›", "next", {
                       disabled: page >= pageCount - 1,
+                      dark,
                       title: `Next page of ${STATE_LABEL[state]}`,
                       onClick: () => options?.onPage?.(state, page + 1),
                     }),
@@ -1291,7 +1384,7 @@ window.__ModuleLoader__.load({
                     width: 1,
                     height: 10,
                     margin: "0 3px",
-                    background: T.border2,
+                    background: P.border2,
                   },
                 }),
                 columnButton(
@@ -1302,6 +1395,7 @@ window.__ModuleLoader__.load({
                       ? `Show one page of ${STATE_LABEL[state]}`
                       : `Show all ${total} ${STATE_LABEL[state]} cards`,
                     accent: color,
+                    dark,
                     onClick: () => options?.onToggleExpand?.(state),
                   },
                 ),
@@ -1311,7 +1405,7 @@ window.__ModuleLoader__.load({
                 {
                   style: {
                     font: "400 11px/1.4 inherit",
-                    color: T.text3,
+                    color: P.text3,
                     paddingLeft: 4,
                   },
                 },
@@ -1323,19 +1417,26 @@ window.__ModuleLoader__.load({
         "section",
         {
           key: state,
+          className: dark ? "kp-section kp-section-dark" : undefined,
           style: {
+            "--kp-accent": color,
             display: "flex",
             flexDirection: "column",
             borderRadius: 12,
-            border: `1px solid ${T.border1}`,
+            border: `1px solid ${P.border1}`,
             borderLeft: `3px solid ${color}`,
-            background: `color-mix(in srgb, ${color} 4%, ${T.base})`,
+            background: dark
+              ? DARK.card
+              : `color-mix(in srgb, ${color} 4%, ${T.base})`,
             overflow: "hidden",
           },
         },
         h(
           "div",
           {
+            className: dark
+              ? "kp-section-head kp-section-head-dark"
+              : undefined,
             onClick: () => options?.onToggleSection?.(state),
             role: "button",
             tabIndex: 0,
@@ -1348,8 +1449,10 @@ window.__ModuleLoader__.load({
               gap: 7,
               padding: "7px 10px",
               cursor: "pointer",
-              background: `color-mix(in srgb, ${color} 12%, ${T.base})`,
-              borderBottom: collapsed ? "none" : `1px solid ${T.border1}`,
+              background: dark
+                ? `color-mix(in srgb, ${color} 10%, ${DARK.base})`
+                : `color-mix(in srgb, ${color} 12%, ${T.base})`,
+              borderBottom: collapsed ? "none" : `1px solid ${P.border1}`,
               position: "sticky",
               top: 0,
               zIndex: 1,
@@ -1372,7 +1475,7 @@ window.__ModuleLoader__.load({
                 font: "700 11px/1.2 inherit",
                 letterSpacing: "0.06em",
                 textTransform: "uppercase",
-                color,
+                color: dark ? "#dbe7f7" : color,
               },
             },
             STATE_LABEL[state] ?? state,
@@ -1382,7 +1485,7 @@ window.__ModuleLoader__.load({
             {
               style: {
                 font: "600 10.5px/1 inherit",
-                color,
+                color: dark ? "#dbe7f7" : color,
                 background: `color-mix(in srgb, ${color} 16%, transparent)`,
                 border: `1px solid color-mix(in srgb, ${color} 30%, transparent)`,
                 borderRadius: 999,
@@ -1394,7 +1497,7 @@ window.__ModuleLoader__.load({
           h("span", { style: { flex: "1 1 auto" } }),
           h(
             "span",
-            { style: { font: "600 10px/1 inherit", color: T.text3 } },
+            { style: { font: "600 10px/1 inherit", color: P.text3 } },
             collapsed ? "▸" : "▾",
           ),
         ),
@@ -1418,8 +1521,8 @@ window.__ModuleLoader__.load({
                       style: {
                         padding: "8px 8px",
                         borderRadius: 7,
-                        border: `1px dashed ${T.border1}`,
-                        color: T.caption,
+                        border: `1px dashed ${P.border1}`,
+                        color: P.caption,
                         font: "400 11.5px/1.3 inherit",
                         textAlign: "center",
                       },
@@ -2096,9 +2199,166 @@ window.__ModuleLoader__.load({
     // query collapses the four-tile rows by the sidebar's real width instead
     // of the window width.
     const COCKPIT_CSS = `
+.kp-board-shell {
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  container-name: kp-board;
+  background:
+    radial-gradient(ellipse 80% 32% at 12% 0%, rgba(79, 70, 229, 0.16), transparent 72%),
+    radial-gradient(ellipse 65% 24% at 92% 4%, rgba(16, 185, 129, 0.08), transparent 70%),
+    #080d18;
+  scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+}
+.kp-board-shell .kp-console {
+  position: relative;
+  margin: 12px 12px 0;
+  padding: 12px 12px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 16px;
+  background:
+    radial-gradient(ellipse 70% 100% at 0% 0%, rgba(79, 70, 229, 0.16), transparent 68%),
+    linear-gradient(180deg, rgba(18, 27, 46, 0.96), rgba(10, 16, 29, 0.96));
+  box-shadow: 0 16px 34px rgba(2, 6, 23, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.kp-board-shell .kp-console-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.kp-board-shell .kp-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.kp-board-shell .kp-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(125, 211, 252, 0.32);
+  border-radius: 10px;
+  background: linear-gradient(145deg, rgba(56, 189, 248, 0.2), rgba(79, 70, 229, 0.22));
+  color: #bae6fd;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 18px rgba(56, 189, 248, 0.1);
+}
+.kp-board-shell .kp-brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.kp-board-shell .kp-brand-title {
+  color: #f8fafc;
+  font-size: 14px;
+  font-weight: 750;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+}
+.kp-board-shell .kp-brand-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: #8194b1;
+  font-size: 10.5px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.kp-board-shell .kp-brand-meta i {
+  width: 3px;
+  height: 3px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: #475569;
+}
+.kp-board-shell .kp-fullboard {
+  flex: 0 0 auto;
+  border-color: rgba(125, 211, 252, 0.28) !important;
+  background: rgba(56, 189, 248, 0.08) !important;
+  color: #bae6fd !important;
+}
+.kp-board-shell .kp-fullboard:hover {
+  border-color: rgba(125, 211, 252, 0.5) !important;
+  background: rgba(56, 189, 248, 0.15) !important;
+}
+.kp-board-shell .kp-filterbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.12);
+}
+.kp-board-shell .kp-search { flex: 1 1 100% !important; }
+.kp-board-shell .kp-project-filter {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+.kp-board-shell .kp-project-label {
+  margin-right: 2px;
+  color: #8194b1 !important;
+  font-size: 9px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.09em !important;
+}
+.kp-board-shell .kp-search label {
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.kp-board-shell .kp-search label:focus-within {
+  border-color: rgba(125, 211, 252, 0.52);
+  background: rgba(56, 189, 248, 0.07);
+}
+.kp-board-shell .kp-board-scroll {
+  scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+}
+.kp-board-shell .kp-section-dark {
+  border-color: rgba(148, 163, 184, 0.15) !important;
+  border-left-color: var(--kp-accent) !important;
+  background: linear-gradient(180deg, rgba(17, 26, 44, 0.82), rgba(10, 16, 29, 0.82)) !important;
+  box-shadow: 0 10px 24px rgba(2, 6, 23, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.025);
+}
+.kp-board-shell .kp-section-head-dark {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--kp-accent) 13%, transparent), rgba(148, 163, 184, 0.035)) !important;
+  border-bottom-color: rgba(148, 163, 184, 0.12) !important;
+}
+.kp-board-shell .kp-section-head-dark:hover {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--kp-accent) 18%, transparent), rgba(148, 163, 184, 0.06)) !important;
+}
+.kp-board-shell .kp-card-line-dark {
+  border: 1px solid transparent;
+  transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+.kp-board-shell .kp-card-line-dark:hover {
+  border-color: rgba(148, 163, 184, 0.14);
+  background: rgba(148, 163, 184, 0.08) !important;
+}
+.kp-board-shell .kp-card-line-dark:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--kp-accent) 72%, white);
+  outline-offset: 1px;
+}
+.kp-board-shell .kp-card-detail-dark {
+  border-color: rgba(148, 163, 184, 0.16) !important;
+  background: rgba(2, 6, 23, 0.52) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025);
+}
+@container kp-board (max-width: 340px) {
+  .kp-board-shell .kp-project-label { display: none !important; }
+  .kp-board-shell .kp-project-filter { justify-content: flex-start; }
+}
 .kp-cockpit {
   box-sizing: border-box;
-  padding: 10px 14px 4px;
+  padding: 10px 12px 0;
   min-width: 0;
   color: #f8fafc;
   font-family: inherit;
@@ -3717,123 +3977,129 @@ window.__ModuleLoader__.load({
       return h(
         "div",
         {
+          className: "kp-board-shell",
           style: {
             display: "flex",
             flexDirection: "column",
             height: "100%",
             minHeight: 0,
-            color: T.text,
+            background: DARK.base,
+            color: DARK.text,
           },
         },
         h(
           "div",
           {
-            style: {
-              display: "flex",
-              alignItems: "flex-end",
-              gap: 8,
-              padding: "12px 14px 6px",
-              flexWrap: "wrap",
-            },
+            className: "kp-console",
           },
-          h(
-            "span",
-            {
-              style: { font: "650 14px/1.2 inherit", letterSpacing: "-0.01em" },
-            },
-            "KanbanPlus",
-          ),
-          h(
-            "span",
-            { style: { font: "500 11px/1 inherit", color: T.text3 } },
-            scoped ? `${total} of ${grandTotal}` : `${grandTotal} cards`,
-          ),
-          at !== null
-            ? h(
-                "span",
-                { style: { font: "400 10.5px/1 inherit", color: T.caption } },
-                timeAgo(at),
-              )
-            : null,
-          h("span", { style: { flex: "1 1 auto" } }),
-          iconButton(
-            fullBoard.status === "opening" ? "Starting…" : "Full board ↗",
-            openFullBoard,
-          ),
-        ),
-        h(
-          "div",
-          {
-            style: {
-              display: "flex",
-              alignItems: "flex-end",
-              gap: 6,
-              padding: "0 14px 8px",
-              flexWrap: "wrap",
-              borderBottom: `1px solid ${T.border1}`,
-            },
-          },
-          searchInput(query, setQuery),
           h(
             "div",
-            {
-              role: "group",
-              "aria-label": "Project filters",
-              "data-project-filter": "true",
-              style: {
-                display: "flex",
-                flexDirection: "row",
-                alignItems: "center",
-                flexWrap: "nowrap",
-                gap: 6,
-              },
-            },
+            { className: "kp-console-head" },
             h(
-              "span",
+              "div",
+              { className: "kp-brand" },
+              h(
+                "span",
+                { className: "kp-brand-mark" },
+                h(KanbanGlyph, { size: 18 }),
+              ),
+              h(
+                "div",
+                { className: "kp-brand-copy" },
+                h("span", { className: "kp-brand-title" }, "KanbanPlus"),
+                h(
+                  "span",
+                  { className: "kp-brand-meta" },
+                  h(
+                    "span",
+                    null,
+                    scoped
+                      ? `${total} of ${grandTotal}`
+                      : `${grandTotal} cards`,
+                  ),
+                  h("i"),
+                  h("span", null, at !== null ? timeAgo(at) : "connecting"),
+                ),
+              ),
+            ),
+            iconButton(
+              fullBoard.status === "opening" ? "Starting…" : "Full board ↗",
+              openFullBoard,
+              false,
+              { dark: true, className: "kp-fullboard" },
+            ),
+          ),
+          h(
+            "div",
+            { className: "kp-filterbar" },
+            searchInput(query, setQuery, true),
+            h(
+              "div",
               {
+                role: "group",
+                "aria-label": "Project filters",
+                "data-project-filter": "true",
+                className: "kp-project-filter",
                 style: {
-                  color: T.text3,
-                  fontSize: 10,
-                  fontWeight: 600,
-                  letterSpacing: "0.04em",
-                  textTransform: "uppercase",
+                  display: "flex",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  flexWrap: "nowrap",
+                  gap: 6,
                 },
               },
-              "Project",
+              h(
+                "span",
+                {
+                  className: "kp-project-label",
+                  style: {
+                    color: DARK.text3,
+                    fontSize: 9,
+                    fontWeight: 700,
+                    letterSpacing: "0.09em",
+                    textTransform: "uppercase",
+                  },
+                },
+                "Project",
+              ),
+              projectSelect(
+                projects,
+                project,
+                setProjectChoice,
+                projectChoice === undefined && workspaceProject !== null,
+                true,
+              ),
+              projectShortcut({
+                label: "ALL",
+                action: "project-all",
+                active: project === null,
+                title: "Show all projects",
+                onClick: () => setProjectChoice(null),
+                dark: true,
+              }),
+              projectShortcut({
+                label: "CURRENT",
+                action: "project-current",
+                active:
+                  workspaceProject !== null && project === workspaceProject,
+                disabled: workspaceProject === null,
+                title:
+                  workspaceProject === null
+                    ? "No project matches this session's workspace"
+                    : `Show current project (${workspaceProject})`,
+                onClick: () => {
+                  if (workspaceProject !== null)
+                    setProjectChoice(workspaceProject);
+                },
+                dark: true,
+              }),
             ),
-            projectSelect(
-              projects,
-              project,
-              setProjectChoice,
-              projectChoice === undefined && workspaceProject !== null,
-            ),
-            projectShortcut({
-              label: "ALL",
-              action: "project-all",
-              active: project === null,
-              title: "Show all projects",
-              onClick: () => setProjectChoice(null),
-            }),
-            projectShortcut({
-              label: "CURRENT",
-              action: "project-current",
-              active: workspaceProject !== null && project === workspaceProject,
-              disabled: workspaceProject === null,
-              title:
-                workspaceProject === null
-                  ? "No project matches this session's workspace"
-                  : `Show current project (${workspaceProject})`,
-              onClick: () => {
-                if (workspaceProject !== null)
-                  setProjectChoice(workspaceProject);
-              },
-            }),
           ),
         ),
         fullBoard.status === "error"
           ? footerNote(
               `Could not start the full board: ${fullBoard.error}`,
-              T.warn,
+              DARK.warn,
             )
           : null,
         fullBoard.status === "ready"
@@ -3845,7 +4111,7 @@ window.__ModuleLoader__.load({
                   target: "_blank",
                   rel: "noopener noreferrer",
                   style: {
-                    color: T.accent,
+                    color: DARK.accent,
                     fontWeight: 500,
                     wordBreak: "break-all",
                   },
@@ -3854,7 +4120,7 @@ window.__ModuleLoader__.load({
                   ? "Open the remote board ↗"
                   : "Open the full board ↗",
               ),
-              T.text2,
+              DARK.text2,
             )
           : null,
         telemetry
@@ -3877,7 +4143,7 @@ window.__ModuleLoader__.load({
                 style: {
                   padding: "18px 14px",
                   font: "400 12px/1.5 inherit",
-                  color: T.text3,
+                  color: DARK.text3,
                 },
               },
               "Reading the board…",
@@ -3890,7 +4156,7 @@ window.__ModuleLoader__.load({
                 style: {
                   padding: "16px 14px",
                   font: "400 12px/1.5 inherit",
-                  color: T.text2,
+                  color: DARK.text2,
                 },
               },
               `Could not read the board: ${error}`,
@@ -3900,11 +4166,12 @@ window.__ModuleLoader__.load({
           ? h(
               "div",
               {
+                className: "kp-board-scroll",
                 style: {
                   flex: "1 1 auto",
                   minHeight: 0,
                   overflow: "auto",
-                  padding: "10px 14px 14px",
+                  padding: "10px 12px 16px",
                   scrollbarWidth: "thin",
                 },
               },
@@ -3918,7 +4185,7 @@ window.__ModuleLoader__.load({
                         alignItems: "center",
                         gap: 8,
                         padding: "28px 0",
-                        color: T.text3,
+                        color: DARK.text3,
                       },
                     },
                     h(
@@ -3931,13 +4198,17 @@ window.__ModuleLoader__.load({
                     // The workspace default is the only filter here: clearing it
                     // would land on the same empty view, so offer the whole board.
                     workspaceProject !== null && projectChoice === undefined
-                      ? iconButton("Show all projects", () =>
-                          setProjectChoice(null),
+                      ? iconButton(
+                          "Show all projects",
+                          () => setProjectChoice(null),
+                          false,
+                          { dark: true },
                         )
                       : null,
                   )
                 : boardView(filtered, {
                     compact: false,
+                    surface: "dark",
                     expandedId,
                     detail:
                       expandedId === null ? undefined : details[expandedId],
