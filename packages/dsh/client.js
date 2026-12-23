@@ -150,6 +150,7 @@ window.__ModuleLoader__.load({
         "select",
         {
           value: value ?? "",
+          "aria-label": "Project",
           onChange: (event) =>
             onChange(event.target.value === "" ? null : event.target.value),
           title: following
@@ -1950,6 +1951,55 @@ window.__ModuleLoader__.load({
 
     /* ------------------------------- full board ------------------------------- */
 
+    /** A blank tab opened inside the click handler, or null when blocked. */
+    function openBlankTab() {
+      try {
+        return typeof window === "undefined" ||
+          typeof window.open !== "function"
+          ? null
+          : window.open("about:blank", "_blank");
+      } catch {
+        return null;
+      }
+    }
+
+    /** Send the blank tab to `url`, or fall back to a programmatic link click. */
+    function openInTab(tab, url) {
+      if (tab !== null && tab !== undefined) {
+        try {
+          tab.opener = null;
+          tab.location.replace(url);
+          return true;
+        } catch {
+          // A tab the host closed in the meantime: fall through.
+        }
+      }
+      try {
+        if (
+          typeof document === "undefined" ||
+          typeof document.createElement !== "function"
+        ) {
+          return false;
+        }
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.target = "_blank";
+        anchor.rel = "noopener noreferrer";
+        anchor.click();
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function closeTab(tab) {
+      try {
+        tab?.close?.();
+      } catch {
+        // The tab is the host's; it may already be gone.
+      }
+    }
+
     /* --------------------------------- cockpit -------------------------------- */
 
     const COCKPIT_STYLE_ID = "kp-cockpit-style";
@@ -3303,6 +3353,7 @@ window.__ModuleLoader__.load({
       // the 20s refresh re-renders the same page instead of resetting it.
       const [pages, setPages] = useState({});
       const [expandedStates, setExpandedStates] = useState(() => new Set());
+      const [fullBoard, setFullBoard] = useState({ status: "idle" });
 
       const toggleCard = useCallback(
         (id) => {
@@ -3347,6 +3398,29 @@ window.__ModuleLoader__.load({
         });
         setPages((current) => ({ ...current, [state]: 0 }));
       }, []);
+
+      /** Open the full KanbanPlus Web board in a new tab. */
+      const openFullBoard = useCallback(() => {
+        if (fullBoard.status === "opening") return;
+        const tab = openBlankTab();
+        setFullBoard({ status: "opening" });
+        void startFullBoard().then((result) => {
+          if (!result.ok) {
+            closeTab(tab);
+            setFullBoard({ status: "error", error: result.error });
+            return;
+          }
+          if (openInTab(tab, result.url)) {
+            setFullBoard({ status: "idle" });
+            return;
+          }
+          setFullBoard({
+            status: "ready",
+            url: result.url,
+            mode: result.mode,
+          });
+        });
+      }, [fullBoard.status]);
 
       const projects = useMemo(
         () => (board === null ? [] : projectsOf(board)),
@@ -3437,7 +3511,7 @@ window.__ModuleLoader__.load({
           {
             style: {
               display: "flex",
-              alignItems: "center",
+              alignItems: "flex-end",
               gap: 8,
               padding: "12px 14px 6px",
               flexWrap: "wrap",
@@ -3463,13 +3537,17 @@ window.__ModuleLoader__.load({
               )
             : null,
           h("span", { style: { flex: "1 1 auto" } }),
+          iconButton(
+            fullBoard.status === "opening" ? "Starting…" : "Full board ↗",
+            openFullBoard,
+          ),
         ),
         h(
           "div",
           {
             style: {
               display: "flex",
-              alignItems: "center",
+              alignItems: "flex-end",
               gap: 6,
               padding: "0 14px 8px",
               flexWrap: "wrap",
@@ -3477,13 +3555,63 @@ window.__ModuleLoader__.load({
             },
           },
           searchInput(query, setQuery),
-          projectSelect(
-            projects,
-            project,
-            setProjectChoice,
-            projectChoice === undefined && workspaceProject !== null,
+          h(
+            "label",
+            {
+              style: {
+                display: "flex",
+                flexDirection: "column",
+                gap: 3,
+              },
+            },
+            h(
+              "span",
+              {
+                style: {
+                  color: T.text3,
+                  fontSize: 10,
+                  fontWeight: 600,
+                  letterSpacing: "0.04em",
+                  textTransform: "uppercase",
+                },
+              },
+              "Project",
+            ),
+            projectSelect(
+              projects,
+              project,
+              setProjectChoice,
+              projectChoice === undefined && workspaceProject !== null,
+            ),
           ),
         ),
+        fullBoard.status === "error"
+          ? footerNote(
+              `Could not start the full board: ${fullBoard.error}`,
+              T.warn,
+            )
+          : null,
+        fullBoard.status === "ready"
+          ? footerNote(
+              h(
+                "a",
+                {
+                  href: fullBoard.url,
+                  target: "_blank",
+                  rel: "noopener noreferrer",
+                  style: {
+                    color: T.accent,
+                    fontWeight: 500,
+                    wordBreak: "break-all",
+                  },
+                },
+                fullBoard.mode === "remote"
+                  ? "Open the remote board ↗"
+                  : "Open the full board ↗",
+              ),
+              T.text2,
+            )
+          : null,
         telemetry
           ? renderCockpit({
               data: telemetry,
@@ -3586,6 +3714,21 @@ window.__ModuleLoader__.load({
       if (seconds < 60) return `${seconds}s ago`;
       const minutes = Math.round(seconds / 60);
       return `${minutes}m ago`;
+    }
+
+    /** A one-line notice under the filter bar (a launch error, a blocked tab). */
+    function footerNote(content, color) {
+      return h(
+        "div",
+        {
+          style: {
+            padding: "8px 14px 0",
+            font: "400 11.5px/1.45 inherit",
+            color,
+          },
+        },
+        content,
+      );
     }
 
     /* ---------------------------------- chip ---------------------------------- */

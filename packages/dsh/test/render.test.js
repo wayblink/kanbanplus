@@ -509,8 +509,9 @@ function loadClient(hookValues, state, options = {}) {
  *
  * The state slots come in call order: the board state, its refresh nonce, the
  * query, the project choice, the expanded card id, the card details, the
- * collapsed sections, the column pages, the columns shown in full, the cockpit
- * telemetry, the hidden scatter actions, the hover tooltip and collapse state.
+ * collapsed sections, the column pages, the columns shown in full, the Full
+ * board launch state, the cockpit telemetry, the hidden scatter actions, the
+ * hover tooltip and collapse state.
  */
 function panelStateSlots({
   state = board(),
@@ -520,6 +521,7 @@ function panelStateSlots({
   details = {},
   pages = {},
   expandedStates = new Set(),
+  fullBoard = { status: "idle" },
   cockpit = { status: "ready", data: state, error: null },
   hiddenActions = new Set(),
   tip = null,
@@ -541,6 +543,7 @@ function panelStateSlots({
     new Set(),
     pages,
     expandedStates,
+    fullBoard,
     cockpit,
     hiddenActions,
     tip,
@@ -780,7 +783,7 @@ test("the board panel renders a ready board", () => {
   }
 });
 
-test("the panel keeps only search and project controls in its header", () => {
+test("the panel keeps search, a labelled project filter and Full board", () => {
   const tree = renderPanel();
   const labels = elementNodes(tree)
     .filter((node) => node.type === "button")
@@ -789,7 +792,6 @@ test("the panel keeps only search and project controls in its header", () => {
     "Compact",
     "Comfortable",
     "Refresh",
-    "Full board ↗",
     "All",
     "Mine",
     "Agent",
@@ -804,6 +806,15 @@ test("the panel keeps only search and project controls in its header", () => {
   assert.ok(
     elementNodes(tree).some((node) => node.type === "select"),
     "the project selector remains",
+  );
+  assert.ok(labels.includes("Full board ↗"), "Full board is restored");
+  assert.ok(
+    elementNodes(tree).some((node) => node.props?.["aria-label"] === "Project"),
+    "the project selector has an explicit accessible title",
+  );
+  assert.ok(
+    elementNodes(tree).some((node) => textOf(node) === "Project"),
+    "the project selector has a visible title",
   );
 });
 
