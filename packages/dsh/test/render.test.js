@@ -284,8 +284,8 @@ test("the cockpit accepts the legacy dsh live source as runtime telemetry", () =
   };
   state.last24h = pulse24h([]);
   const text = JSON.stringify(renderPanel({ state }));
-  assert.ok(text.includes("LIVE · RUNTIME"));
-  assert.ok(!text.includes("LIVE · BOARD"));
+  assert.ok(text.includes("1 main · 0 sub-agent"));
+  assert.ok(!text.includes("1 model families active"));
 });
 
 test("a selected project gets its own cockpit telemetry, not the global totals", async () => {
