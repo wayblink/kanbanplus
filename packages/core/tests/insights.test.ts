@@ -3,6 +3,7 @@ import {
   addDays,
   buildInsights,
   dateInZone,
+  parseStrictIsoTimestamp,
   percentile,
 } from "../src/insights.js";
 import type { Actor, Card, Event, EventType } from "../src/types.js";
@@ -69,6 +70,47 @@ describe("date bucketing", () => {
     expect(addDays("2026-10-01", -1)).toBe("2026-09-30");
     expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
     expect(addDays("2026-03-01", -1)).toBe("2026-02-28");
+  });
+});
+
+describe("parseStrictIsoTimestamp", () => {
+  it("parses explicit-offset timestamps to the same instant", () => {
+    expect(parseStrictIsoTimestamp("2026-10-19T12:00:00.000Z")).toBe(
+      Date.UTC(2026, 9, 19, 12, 0, 0, 0),
+    );
+    expect(parseStrictIsoTimestamp("2026-10-19T12:00Z")).toBe(
+      Date.UTC(2026, 9, 19, 12, 0, 0, 0),
+    );
+    expect(parseStrictIsoTimestamp("2026-10-19T20:00:00+08:00")).toBe(
+      Date.UTC(2026, 9, 19, 12, 0, 0, 0),
+    );
+    expect(parseStrictIsoTimestamp("2026-10-19T06:30:00-05:30")).toBe(
+      Date.UTC(2026, 9, 19, 12, 0, 0, 0),
+    );
+    expect(parseStrictIsoTimestamp("2024-02-29T12:00:00.5Z")).toBe(
+      Date.UTC(2024, 1, 29, 12, 0, 0, 500),
+    );
+  });
+
+  it("rejects non-ISO, timezone-less and impossible calendar values", () => {
+    for (const value of [
+      "0",
+      "1",
+      "2026-02-30T00:00:00.000Z",
+      "2026-13-01T00:00:00.000Z",
+      "2026-01-01T25:00:00.000Z",
+      "2026-02-29T00:00:00.000Z",
+      "2026-04-31T00:00:00.000Z",
+      "2026-10-19T12:00:00",
+      "2026-10-19",
+      "2026-10-19T12:00:00+24:00",
+      "2026-10-19T12:00:00+08:60",
+      "Mon, 19 Oct 2026 12:00:00 GMT",
+      " 2026-10-19T12:00:00.000Z",
+    ]) {
+      expect(parseStrictIsoTimestamp(value), value).toBeNull();
+    }
+    expect(parseStrictIsoTimestamp(undefined)).toBeNull();
   });
 });
 
@@ -170,6 +212,92 @@ describe("buildInsights", () => {
     ]) {
       expect(() => buildInsights({ ...base, ...range })).toThrow(RangeError);
     }
+  });
+
+  it("rejects loose Date.parse inputs, timezone-less times and impossible dates", () => {
+    const base = { events: [], cards: [], now: NOW };
+    for (const range of [
+      { pulseFrom: "0", pulseTo: "1" },
+      { pulseFrom: "1", pulseTo: "2" },
+      {
+        pulseFrom: "2026-02-30T00:00:00.000Z",
+        pulseTo: "2026-03-02T00:00:00.000Z",
+      },
+      {
+        pulseFrom: "2026-10-18T00:00:00",
+        pulseTo: "2026-10-19T00:00:00",
+      },
+      {
+        pulseFrom: "2026-10-18T00:00:00+24:00",
+        pulseTo: "2026-10-19T00:00:00.000Z",
+      },
+      {
+        pulseFrom: "2026-10-18T25:00:00.000Z",
+        pulseTo: "2026-10-19T00:00:00.000Z",
+      },
+      {
+        pulseFrom: "2026-13-01T00:00:00.000Z",
+        pulseTo: "2026-10-19T00:00:00.000Z",
+      },
+    ]) {
+      expect(
+        () => buildInsights({ ...base, ...range }),
+        JSON.stringify(range),
+      ).toThrow(RangeError);
+    }
+  });
+
+  it("accepts an exact 366-day empty range and rejects one millisecond more", () => {
+    const to = NOW.toISOString();
+    const from = new Date(NOW.getTime() - 366 * 86_400_000).toISOString();
+    const insights = buildInsights({
+      events: [],
+      cards: [],
+      now: NOW,
+      pulseFrom: from,
+      pulseTo: to,
+    });
+    expect(insights.last24h).toMatchObject({
+      from,
+      to,
+      created: 0,
+      done: 0,
+      transitions: 0,
+      transitionsList: [],
+    });
+    expect(insights.last24h.hourly).toHaveLength(366 * 24);
+
+    const tooWide = new Date(Date.parse(from) - 1).toISOString();
+    expect(() =>
+      buildInsights({
+        events: [],
+        cards: [],
+        now: NOW,
+        pulseFrom: tooWide,
+        pulseTo: to,
+      }),
+    ).toThrow(RangeError);
+  });
+
+  it("returns zeroed telemetry for a custom range with no events", () => {
+    const insights = buildInsights({
+      events: [],
+      cards: [],
+      now: NOW,
+      pulseFrom: "2026-10-17T00:00:00.000Z",
+      pulseTo: "2026-10-18T00:00:00.000Z",
+    });
+    expect(insights.last24h).toMatchObject({
+      from: "2026-10-17T00:00:00.000Z",
+      to: "2026-10-18T00:00:00.000Z",
+      created: 0,
+      done: 0,
+      net: 0,
+      transitions: 0,
+      transitionsList: [],
+      recentWins: [],
+    });
+    expect(insights.last24h.hourly).toHaveLength(24);
   });
 
   it("counts deleted-card history and separates human and agent actors", () => {

@@ -2,6 +2,7 @@ import {
   DEFAULT_INSIGHT_DAYS,
   MAX_INSIGHT_DAYS,
   buildInsights,
+  parseStrictIsoTimestamp,
 } from "@wayblink/kanbanplus-core";
 import { readRuntimeAgentsSnapshot } from "@wayblink/kanbanplus-telemetry";
 import { HttpError, sendJson } from "../http.js";
@@ -27,8 +28,7 @@ export async function getInsights(ctx: RequestContext): Promise<void> {
       ? null
       : rawProject.trim().toLowerCase();
   const runtime = readRuntimeAgentsSnapshot(ctx.options.dir);
-  const pulseFrom = optionalQuery(ctx, "pulseFrom");
-  const pulseTo = optionalQuery(ctx, "pulseTo");
+  const { pulseFrom, pulseTo } = parsePulseQuery(ctx);
   try {
     const insights = buildInsights({
       events: await ctx.kanban.events(),
@@ -49,9 +49,46 @@ export async function getInsights(ctx: RequestContext): Promise<void> {
   }
 }
 
-function optionalQuery(ctx: RequestContext, name: string): string | undefined {
-  const value = ctx.query.get(name)?.trim();
-  return value ? value : undefined;
+/**
+ * Read the historical-pulse bounds. Both naming styles are accepted, but one
+ * request must pick one, and both ends must be present. The value itself is
+ * checked by the same strict core parser `buildInsights` uses, so a bad bound
+ * fails before any event log is read.
+ */
+function parsePulseQuery(ctx: RequestContext): {
+  pulseFrom?: string;
+  pulseTo?: string;
+} {
+  const camel = ctx.query.has("pulseFrom") || ctx.query.has("pulseTo");
+  const kebab = ctx.query.has("pulse-from") || ctx.query.has("pulse-to");
+  if (camel && kebab) {
+    throw new HttpError(
+      400,
+      "invalid_input",
+      "use either pulseFrom/pulseTo or pulse-from/pulse-to, not both",
+    );
+  }
+  const from = ctx.query.get(camel ? "pulseFrom" : "pulse-from");
+  const to = ctx.query.get(camel ? "pulseTo" : "pulse-to");
+  if ((from === null) !== (to === null)) {
+    throw new HttpError(
+      400,
+      "invalid_input",
+      "pulseFrom and pulseTo must be supplied together",
+    );
+  }
+  if (from === null || to === null) return {};
+  if (
+    parseStrictIsoTimestamp(from) === null ||
+    parseStrictIsoTimestamp(to) === null
+  ) {
+    throw new HttpError(
+      400,
+      "invalid_input",
+      "pulse range must use strict ISO-8601 timestamps with an explicit time zone",
+    );
+  }
+  return { pulseFrom: from, pulseTo: to };
 }
 
 function parseDays(ctx: RequestContext): number {

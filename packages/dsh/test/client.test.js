@@ -15,6 +15,7 @@ const here = dirname(fileURLToPath(import.meta.url));
  */
 function loadClient({
   fetch = async () => ({ ok: true, text: async () => "{}" }),
+  localStorage,
 } = {}) {
   const calls = { tabs: [], slots: [], openTab: [] };
   const context = {
@@ -79,6 +80,7 @@ function loadClient({
     clearInterval: () => {},
     URL,
     console,
+    ...(localStorage === undefined ? {} : { localStorage }),
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
@@ -150,4 +152,113 @@ test("startFullBoard reports a Host failure instead of a blank tab", async () =>
   const result = await module.internals.startFullBoard();
   assert.equal(result.ok, false);
   assert.match(result.error, /ukb CLI not found/);
+});
+
+test("readPulseRange keeps a valid cached range", () => {
+  const removed = [];
+  const range = {
+    from: "2026-10-01T00:00:00.000Z",
+    to: "2026-10-02T00:00:00.000Z",
+  };
+  const { module } = loadClient({
+    localStorage: {
+      getItem: () => JSON.stringify(range),
+      setItem: () => {},
+      removeItem: (key) => removed.push(key),
+    },
+  });
+  const cached = module.internals.readPulseRange();
+  assert.equal(cached.from, range.from);
+  assert.equal(cached.to, range.to);
+  assert.deepEqual(removed, []);
+});
+
+test("readPulseRange ignores and clears broken, impossible or oversized cached ranges", () => {
+  const badValues = [
+    "{",
+    "null",
+    JSON.stringify({ from: 0, to: 1 }),
+    JSON.stringify({ from: "0", to: "1" }),
+    JSON.stringify({
+      from: "2026-02-30T00:00:00.000Z",
+      to: "2026-03-02T00:00:00.000Z",
+    }),
+    JSON.stringify({
+      from: "2026-10-18T00:00:00",
+      to: "2026-10-19T00:00:00",
+    }),
+    JSON.stringify({
+      from: "2099-01-01T00:00:00.000Z",
+      to: "2099-01-02T00:00:00.000Z",
+    }),
+    JSON.stringify({
+      from: "2020-01-01T00:00:00.000Z",
+      to: "2021-01-02T00:00:00.000Z",
+    }),
+  ];
+  for (const value of badValues) {
+    const removed = [];
+    const { module } = loadClient({
+      localStorage: {
+        getItem: () => value,
+        setItem: () => {},
+        removeItem: (key) => removed.push(key),
+      },
+    });
+    assert.equal(module.internals.readPulseRange(), null, value);
+    assert.deepEqual(removed, ["ukb.panel.cockpit.range"], `cleared ${value}`);
+  }
+});
+
+test("readPulseRange tolerates storage that throws or refuses removal", () => {
+  const thrown = new Error("storage blocked");
+  const unavailable = loadClient({
+    localStorage: {
+      getItem: () => {
+        throw thrown;
+      },
+      setItem: () => {
+        throw thrown;
+      },
+      removeItem: () => {
+        throw thrown;
+      },
+    },
+  });
+  assert.equal(unavailable.module.internals.readPulseRange(), null);
+
+  const unremovable = loadClient({
+    localStorage: {
+      getItem: () => "{",
+      setItem: () => {},
+      removeItem: () => {
+        throw thrown;
+      },
+    },
+  });
+  assert.equal(unremovable.module.internals.readPulseRange(), null);
+});
+
+test("the shared strict ISO parser rejects loose and impossible timestamps", () => {
+  const { module } = loadClient();
+  const parse = module.internals.parseStrictIsoTimestamp;
+  assert.equal(typeof parse, "function");
+  assert.equal(
+    parse("2026-10-19T20:00:00+08:00"),
+    Date.UTC(2026, 9, 19, 12, 0, 0, 0),
+  );
+  for (const value of [
+    "0",
+    "1",
+    "2026-02-30T00:00:00.000Z",
+    "2026-10-19T12:00:00",
+    "2026-10-19T25:00:00.000Z",
+    "2026-10-19T12:00:00+24:00",
+  ]) {
+    assert.equal(parse(value), null, value);
+  }
+  assert.equal(
+    module.internals.validatePulseRange("2026-10-02T00:00", "2026-10-01T00:00"),
+    "Start must be before end.",
+  );
 });

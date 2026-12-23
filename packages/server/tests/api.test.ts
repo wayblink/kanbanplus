@@ -958,6 +958,72 @@ describe("insights", () => {
     }
   });
 
+  it("accepts kebab-case pulse bounds but rejects mixed or half ranges", async () => {
+    const from = "2026-01-01T00:00:00.000Z";
+    const to = "2026-01-02T00:00:00.000Z";
+    const kebab = await request(
+      `/api/insights?days=1&pulse-from=${encodeURIComponent(from)}&pulse-to=${encodeURIComponent(to)}`,
+    );
+    expect(kebab.status).toBe(200);
+    expect(await json<InsightsBody>(kebab)).toMatchObject({
+      last24h: { from, to },
+    });
+
+    for (const query of [
+      `pulseFrom=${encodeURIComponent(from)}&pulseTo=${encodeURIComponent(to)}&pulse-from=${encodeURIComponent(from)}&pulse-to=${encodeURIComponent(to)}`,
+      `pulseFrom=${encodeURIComponent(from)}&pulse-to=${encodeURIComponent(to)}`,
+      `pulseFrom=${encodeURIComponent(from)}`,
+      `pulseTo=${encodeURIComponent(to)}`,
+      `pulse-from=${encodeURIComponent(from)}`,
+      `pulse-to=${encodeURIComponent(to)}`,
+    ]) {
+      const response = await request(`/api/insights?days=1&${query}`);
+      expect(response.status, query).toBe(400);
+      const body = await json<{ error: { code: string } }>(response);
+      expect(body.error.code).toBe("invalid_input");
+    }
+  });
+
+  it("rejects non-ISO, timezone-less and impossible calendar pulse bounds", async () => {
+    for (const query of [
+      "pulseFrom=0&pulseTo=1",
+      "pulseFrom=1&pulseTo=2",
+      "pulseFrom=2026-02-30T00:00:00.000Z&pulseTo=2026-03-02T00:00:00.000Z",
+      "pulseFrom=2026-13-01T00:00:00.000Z&pulseTo=2026-12-01T00:00:00.000Z",
+      "pulseFrom=2026-01-01T00:00:00&pulseTo=2026-01-02T00:00:00",
+      "pulseFrom=2026-01-01T00:00:00%2B24:00&pulseTo=2026-01-02T00:00:00.000Z",
+    ]) {
+      const response = await request(`/api/insights?days=1&${query}`);
+      expect(response.status, query).toBe(400);
+      const body = await json<{ error: { code: string } }>(response);
+      expect(body.error.code).toBe("invalid_input");
+    }
+  });
+
+  it("accepts a 366-day empty range and rejects one millisecond more", async () => {
+    const to = new Date(Date.now() - 60_000);
+    const from = new Date(to.getTime() - 366 * 86_400_000);
+    const exact = await request(
+      `/api/insights?days=1&pulseFrom=${encodeURIComponent(from.toISOString())}&pulseTo=${encodeURIComponent(to.toISOString())}`,
+    );
+    expect(exact.status).toBe(200);
+    const body = await json<InsightsBody>(exact);
+    expect(body.last24h).toMatchObject({
+      from: from.toISOString(),
+      to: to.toISOString(),
+      created: 0,
+      done: 0,
+      transitions: 0,
+    });
+    expect(body.last24h.hourly).toHaveLength(366 * 24);
+
+    const tooWide = new Date(from.getTime() - 1);
+    const rejected = await request(
+      `/api/insights?days=1&pulseFrom=${encodeURIComponent(tooWide.toISOString())}&pulseTo=${encodeURIComponent(to.toISOString())}`,
+    );
+    expect(rejected.status).toBe(400);
+  });
+
   it("cuts days in the requested zone", async () => {
     await createCard("zone test");
     const response = await request("/api/insights?days=1&tz=Asia/Shanghai");

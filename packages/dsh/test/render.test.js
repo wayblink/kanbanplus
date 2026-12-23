@@ -96,6 +96,35 @@ function pulse24h(transitionsList, extra = {}) {
   };
 }
 
+/** A promise the test resolves by hand, to hold a cockpit request open. */
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** One scoped cockpit answer with a live row and a selected-period pulse. */
+function cockpitFrame(project, live, pulseOverrides = {}) {
+  return {
+    project,
+    generatedAt: new Date().toISOString(),
+    live,
+    last24h: pulse24h([], {
+      done: 0,
+      created: 0,
+      net: 0,
+      activeCards: 0,
+      previous: { done: 0, created: 0 },
+      actors: { humans: 0, agents: 0 },
+      ...pulseOverrides,
+    }),
+  };
+}
+
 test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
   const state = board();
   state.live = {
@@ -326,6 +355,379 @@ test("the cockpit requests and renders an adjustable historical range", async ()
   } finally {
     dispose();
   }
+});
+
+test("applying a project range keeps the live row while the new history loads", async () => {
+  const state = board();
+  state.live = {
+    doing: 99,
+    review: 99,
+    todo: 99,
+    activeAgents: 99,
+    mainAgents: 99,
+    source: "runtime",
+    models: [],
+  };
+  state.last24h = pulse24h([], { done: 99 });
+  const live = {
+    doing: 1,
+    review: 0,
+    todo: 2,
+    activeAgents: 4,
+    mainAgents: 1,
+    subagents: 3,
+    orchestratingAgents: 0,
+    idleAgents: 0,
+    source: "runtime",
+    models: [],
+  };
+  const defaultFrame = cockpitFrame("using-kanban", live, { done: 11 });
+  const gate = deferred();
+  let customRequests = 0;
+  const fetchMock = async (url) => {
+    const target = String(url);
+    if (!target.includes("/api/ukb/cockpit")) {
+      return { ok: true, text: async () => JSON.stringify(state) };
+    }
+    if (target.includes("pulseFrom=")) {
+      customRequests += 1;
+      return gate.promise;
+    }
+    return { ok: true, text: async () => JSON.stringify(defaultFrame) };
+  };
+  const panel = interactivePanel({
+    state,
+    props: workspaceProps("/Users/x/yard/using-kanban"),
+    cockpit: { status: "loading", data: null, error: null },
+    fetch: fetchMock,
+  });
+  let tree = panel.render();
+  let dispose = panel.flushEffects();
+  await flushPromises();
+  tree = panel.render();
+  assert.ok(statText(tree, "Active Agents").includes("4"));
+  assert.ok(statText(tree, "Completed").includes("11"));
+  dispose();
+
+  const inputs = elementNodes(tree).filter(
+    (node) => node.type === "input" && node.props.type === "datetime-local",
+  );
+  inputs[0].props.onChange({ target: { value: "2026-10-01T00:00" } });
+  inputs[1].props.onChange({ target: { value: "2026-10-02T00:00" } });
+  tree = panel.render();
+  controls(tree, "apply-pulse-range")[0].props.onClick();
+  tree = panel.render();
+  assert.ok(
+    statText(tree, "Active Agents").includes("4"),
+    "the live row stays before the new range request even starts",
+  );
+  assert.equal(
+    statNode(tree, "Completed"),
+    undefined,
+    "the previous range's numbers are not shown as the new range",
+  );
+  assert.ok(textOf(tree).includes("Loading the selected period"));
+
+  dispose = panel.flushEffects();
+  await flushPromises();
+  tree = panel.render();
+  assert.equal(customRequests, 1, "the selected range was requested");
+  assert.ok(
+    statText(tree, "Active Agents").includes("4"),
+    "the live row survives the pending range request",
+  );
+  assert.equal(statNode(tree, "Completed"), undefined);
+  assert.ok(textOf(tree).includes("Loading the selected period"));
+  assert.equal(controls(tree, "reset-pulse-range").length, 1);
+
+  gate.resolve({
+    ok: true,
+    text: async () =>
+      JSON.stringify(cockpitFrame("using-kanban", live, { done: 5 })),
+  });
+  await flushPromises();
+  tree = panel.render();
+  assert.ok(statText(tree, "Completed").includes("5"));
+  assert.ok(statText(tree, "Active Agents").includes("4"));
+  dispose();
+});
+
+test("a global custom range never borrows the board's default 24h numbers", async () => {
+  const state = board();
+  state.live = {
+    doing: 99,
+    review: 99,
+    todo: 99,
+    activeAgents: 99,
+    mainAgents: 99,
+    source: "runtime",
+    models: [],
+  };
+  state.last24h = pulse24h([], {
+    done: 99,
+    created: 88,
+    net: 99,
+    activeCards: 77,
+    previous: { done: 1, created: 1 },
+    actors: { humans: 99, agents: 99 },
+  });
+  const live = {
+    doing: 2,
+    review: 1,
+    todo: 3,
+    activeAgents: 6,
+    mainAgents: 2,
+    subagents: 4,
+    orchestratingAgents: 0,
+    idleAgents: 1,
+    source: "runtime",
+    models: [],
+  };
+  const defaultFrame = cockpitFrame(null, live, { done: 28, created: 12 });
+  const customFrame = cockpitFrame(null, live, { done: 4, created: 1 });
+  const gate = deferred();
+  let mode = "custom";
+  let defaultRequests = 0;
+  let customRequests = 0;
+  const fetchMock = async (url) => {
+    const target = String(url);
+    if (!target.includes("/api/ukb/cockpit")) {
+      return { ok: true, text: async () => JSON.stringify(state) };
+    }
+    if (target.includes("pulseFrom=")) {
+      customRequests += 1;
+      if (mode === "error") {
+        return {
+          ok: false,
+          status: 400,
+          text: async () =>
+            JSON.stringify({
+              error: { code: "invalid_input", message: "invalid pulse range" },
+            }),
+        };
+      }
+      if (mode === "custom-ok") {
+        return { ok: true, text: async () => JSON.stringify(customFrame) };
+      }
+      return gate.promise;
+    }
+    defaultRequests += 1;
+    return { ok: true, text: async () => JSON.stringify(defaultFrame) };
+  };
+  const panel = interactivePanel({
+    state,
+    cockpit: { status: "loading", data: null, error: null },
+    fetch: fetchMock,
+  });
+  let tree = panel.render();
+  let dispose = panel.flushEffects();
+  await flushPromises();
+  tree = panel.render();
+  assert.ok(statText(tree, "Completed").includes("28"));
+  assert.ok(statText(tree, "Active Agents").includes("6"));
+  dispose();
+
+  const inputs = elementNodes(tree).filter(
+    (node) => node.type === "input" && node.props.type === "datetime-local",
+  );
+  inputs[0].props.onChange({ target: { value: "2026-10-01T00:00" } });
+  inputs[1].props.onChange({ target: { value: "2026-10-02T00:00" } });
+  tree = panel.render();
+  controls(tree, "apply-pulse-range")[0].props.onClick();
+  tree = panel.render();
+  assert.ok(statText(tree, "Active Agents").includes("6"));
+  assert.equal(
+    statNode(tree, "Completed"),
+    undefined,
+    "the board's default 24h totals are not rendered for a custom range",
+  );
+  assert.ok(textOf(tree).includes("Loading the selected period"));
+
+  dispose = panel.flushEffects();
+  await flushPromises();
+  tree = panel.render();
+  assert.equal(customRequests, 1);
+  assert.ok(statText(tree, "Active Agents").includes("6"));
+  assert.equal(statNode(tree, "Completed"), undefined);
+  assert.ok(!textOf(tree).includes("Completed 99"));
+
+  mode = "error";
+  gate.resolve({
+    ok: false,
+    status: 400,
+    text: async () =>
+      JSON.stringify({
+        error: { code: "invalid_input", message: "invalid pulse range" },
+      }),
+  });
+  await flushPromises();
+  tree = panel.render();
+  assert.ok(statText(tree, "Active Agents").includes("6"));
+  assert.equal(statNode(tree, "Completed"), undefined);
+  assert.ok(
+    textOf(tree).includes("invalid pulse range"),
+    "the server's readable error replaces the history",
+  );
+  assert.equal(controls(tree, "reset-pulse-range").length, 1);
+  assert.equal(controls(tree, "apply-pulse-range").length, 1);
+
+  const beforeReset = defaultRequests;
+  mode = "custom-ok";
+  controls(tree, "reset-pulse-range")[0].props.onClick();
+  tree = panel.render();
+  dispose = panel.flushEffects();
+  await flushPromises();
+  tree = panel.render();
+  assert.ok(
+    defaultRequests > beforeReset,
+    "Reset 24h requested the default range",
+  );
+  assert.ok(statText(tree, "Completed").includes("28"));
+  assert.ok(statText(tree, "Active Agents").includes("6"));
+  dispose();
+});
+
+test("a 400 from the cockpit still renders the project cockpit and a working Reset 24h", async () => {
+  const state = board();
+  state.live = {
+    doing: 99,
+    review: 99,
+    todo: 99,
+    activeAgents: 99,
+    mainAgents: 99,
+    source: "runtime",
+    models: [],
+  };
+  state.last24h = pulse24h([], { done: 99 });
+  const live = {
+    doing: 1,
+    review: 0,
+    todo: 0,
+    activeAgents: 3,
+    mainAgents: 1,
+    subagents: 2,
+    orchestratingAgents: 0,
+    idleAgents: 0,
+    source: "runtime",
+    models: [],
+  };
+  const defaultFrame = cockpitFrame("using-kanban", live, { done: 7 });
+  const fetchMock = async (url) => {
+    const target = String(url);
+    if (!target.includes("/api/ukb/cockpit")) {
+      return { ok: true, text: async () => JSON.stringify(state) };
+    }
+    if (target.includes("pulseFrom=")) {
+      return {
+        ok: false,
+        status: 400,
+        text: async () =>
+          JSON.stringify({
+            error: { code: "invalid_input", message: "invalid pulse range" },
+          }),
+      };
+    }
+    return { ok: true, text: async () => JSON.stringify(defaultFrame) };
+  };
+  const range = {
+    from: "2026-10-01T00:00:00.000Z",
+    to: "2026-10-02T00:00:00.000Z",
+  };
+  const panel = interactivePanel({
+    state,
+    props: workspaceProps("/Users/x/yard/using-kanban"),
+    pulseRange: range,
+    pulseDraft: range,
+    cockpit: { status: "loading", data: null, error: null },
+    fetch: fetchMock,
+  });
+  let tree = panel.render();
+  let dispose = panel.flushEffects();
+  await flushPromises();
+  tree = panel.render();
+  const text = textOf(tree);
+  assert.ok(text.includes("Live Command Center"));
+  assert.ok(
+    text.includes("invalid pulse range"),
+    "the server message is readable",
+  );
+  assert.equal(controls(tree, "apply-pulse-range").length, 1);
+  assert.equal(controls(tree, "reset-pulse-range").length, 1);
+  assert.equal(statNode(tree, "Completed"), undefined);
+  assert.ok(
+    !text.includes("99"),
+    "global live/totals do not leak into a project",
+  );
+  dispose();
+
+  controls(tree, "reset-pulse-range")[0].props.onClick();
+  tree = panel.render();
+  dispose = panel.flushEffects();
+  await flushPromises();
+  tree = panel.render();
+  assert.ok(statText(tree, "Completed").includes("7"));
+  assert.ok(statText(tree, "Active Agents").includes("3"));
+  dispose();
+});
+
+test("Reset 24h retries when the default range request failed", async () => {
+  const state = board();
+  state.last24h = pulse24h([], { done: 99 });
+  const live = {
+    doing: 1,
+    review: 0,
+    todo: 0,
+    activeAgents: 2,
+    mainAgents: 1,
+    subagents: 1,
+    orchestratingAgents: 0,
+    idleAgents: 0,
+    source: "runtime",
+    models: [],
+  };
+  const frame = cockpitFrame("using-kanban", live, { done: 9 });
+  let attempts = 0;
+  const fetchMock = async (url) => {
+    const target = String(url);
+    if (!target.includes("/api/ukb/cockpit")) {
+      return { ok: true, text: async () => JSON.stringify(state) };
+    }
+    attempts += 1;
+    if (attempts === 1) {
+      return {
+        ok: false,
+        status: 500,
+        text: async () =>
+          JSON.stringify({
+            error: { code: "server_error", message: "backend down" },
+          }),
+      };
+    }
+    return { ok: true, text: async () => JSON.stringify(frame) };
+  };
+  const panel = interactivePanel({
+    state,
+    props: workspaceProps("/Users/x/yard/using-kanban"),
+    cockpit: { status: "loading", data: null, error: null },
+    fetch: fetchMock,
+  });
+  let tree = panel.render();
+  let dispose = panel.flushEffects();
+  await flushPromises();
+  tree = panel.render();
+  assert.ok(textOf(tree).includes("backend down"));
+  assert.equal(controls(tree, "reset-pulse-range").length, 1);
+  dispose();
+
+  controls(tree, "reset-pulse-range")[0].props.onClick();
+  tree = panel.render();
+  dispose = panel.flushEffects();
+  await flushPromises();
+  tree = panel.render();
+  assert.ok(attempts >= 2, "Reset 24h retried the default range");
+  assert.ok(statText(tree, "Completed").includes("9"));
+  assert.ok(statText(tree, "Active Agents").includes("2"));
+  dispose();
 });
 
 test("a selected project gets its own cockpit telemetry, not the global totals", async () => {
@@ -607,6 +1009,7 @@ function panelStateSlots({
   hiddenActions = new Set(),
   tip = null,
   cockpitCollapsed = false,
+  cockpitNonce = 0,
 } = {}) {
   return [
     {
@@ -628,6 +1031,7 @@ function panelStateSlots({
     pulseRange,
     pulseDraft,
     pulseRangeError,
+    cockpitNonce,
     cockpit,
     hiddenActions,
     tip,

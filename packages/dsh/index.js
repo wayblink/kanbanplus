@@ -60,6 +60,95 @@ const TOOL_DESCRIPTION = [
   "Card bodies hold target files and acceptance criteria.",
 ].join(" ");
 
+/**
+ * The same strict timestamp gate as core's `parseStrictIsoTimestamp`: a full
+ * calendar date and wall-clock time with an explicit `Z` or `±HH:mm` zone.
+ * `Date.parse` is not a validator here — it accepts `"0"` and silently rolls
+ * impossible dates such as February 30 into March.
+ */
+const STRICT_ISO_TIMESTAMP =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|([+-])(\d{2}):(\d{2}))$/;
+
+/** @param {unknown} value */
+export function parseStrictIsoTimestamp(value) {
+  if (typeof value !== "string") return null;
+  const match = STRICT_ISO_TIMESTAMP.exec(value);
+  if (match === null) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = match[6] === undefined ? 0 : Number(match[6]);
+  const millisecond =
+    match[7] === undefined ? 0 : Number(match[7].padEnd(3, "0"));
+  const zone = match[8];
+
+  let offsetMs = 0;
+  if (zone !== "Z") {
+    const offsetHours = Number(match[10]);
+    const offsetMinutes = Number(match[11]);
+    if (offsetHours > 23 || offsetMinutes > 59) return null;
+    const sign = match[9] === "+" ? 1 : -1;
+    offsetMs = sign * (offsetHours * 60 + offsetMinutes) * 60_000;
+  }
+
+  const probe = new Date(0);
+  probe.setUTCFullYear(year, month - 1, day);
+  probe.setUTCHours(hour, minute, second, millisecond);
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() !== month - 1 ||
+    probe.getUTCDate() !== day ||
+    probe.getUTCHours() !== hour ||
+    probe.getUTCMinutes() !== minute ||
+    probe.getUTCSeconds() !== second ||
+    probe.getUTCMilliseconds() !== millisecond
+  ) {
+    return null;
+  }
+  const timestamp = probe.getTime() - offsetMs;
+  return Number.isFinite(timestamp) ? timestamp : null;
+}
+
+/**
+ * Resolve the cockpit's optional historical bounds. Both ends are required
+ * together, both naming styles are accepted but not mixed, and the same
+ * strict ISO + calendar + 366-day + not-in-the-future rules as core apply.
+ *
+ * @param {URLSearchParams} searchParams
+ * @param {number} [now]
+ * @returns {{ pulseFrom?: string, pulseTo?: string }}
+ */
+export function parseCockpitPulseRange(searchParams, now = Date.now()) {
+  const camel = searchParams.has("pulseFrom") || searchParams.has("pulseTo");
+  const kebab = searchParams.has("pulse-from") || searchParams.has("pulse-to");
+  if (camel && kebab) {
+    throw new RangeError(
+      "use either pulseFrom/pulseTo or pulse-from/pulse-to, not both",
+    );
+  }
+  const rawFrom = searchParams.get(camel ? "pulseFrom" : "pulse-from");
+  const rawTo = searchParams.get(camel ? "pulseTo" : "pulse-to");
+  if ((rawFrom === null) !== (rawTo === null)) {
+    throw new RangeError("pulseFrom and pulseTo must be supplied together");
+  }
+  if (rawFrom === null || rawTo === null) return {};
+  const start = parseStrictIsoTimestamp(rawFrom);
+  const end = parseStrictIsoTimestamp(rawTo);
+  if (start === null || end === null) {
+    throw new RangeError(
+      "pulse range must use strict ISO-8601 timestamps with an explicit time zone",
+    );
+  }
+  if (start >= end) throw new RangeError("pulseFrom must be before pulseTo");
+  if (end > now) throw new RangeError("pulseTo cannot be in the future");
+  if (end - start > 366 * 86_400_000) {
+    throw new RangeError("pulse range cannot exceed 366 days");
+  }
+  return { pulseFrom: rawFrom, pulseTo: rawTo };
+}
+
 /** @param {string} text */
 function boundOutput(text) {
   if (text.length <= MAX_OUTPUT_CHARS) return text;
@@ -558,25 +647,16 @@ export function apply(ctx, rowConfig = {}) {
                 ? null
                 : rawProject.trim().toLowerCase();
             const timeZone = url.searchParams.get("tz")?.trim() || "UTC";
-            const pulseFrom =
-              url.searchParams.get("pulseFrom")?.trim() || undefined;
-            const pulseTo =
-              url.searchParams.get("pulseTo")?.trim() || undefined;
-            if (
-              (pulseFrom === undefined) !== (pulseTo === undefined) ||
-              (pulseFrom !== undefined &&
-                (!Number.isFinite(Date.parse(pulseFrom)) ||
-                  !Number.isFinite(Date.parse(pulseTo)) ||
-                  Date.parse(pulseFrom) >= Date.parse(pulseTo) ||
-                  Date.parse(pulseTo) > Date.now() ||
-                  Date.parse(pulseTo) - Date.parse(pulseFrom) >
-                    366 * 86_400_000))
-            ) {
+            let pulse;
+            try {
+              pulse = parseCockpitPulseRange(url.searchParams);
+            } catch (error) {
               return new Response(
                 JSON.stringify({
                   error: {
                     code: "invalid_input",
-                    message: "invalid pulse range",
+                    message:
+                      error instanceof Error ? error.message : String(error),
                   },
                 }),
                 {
@@ -588,8 +668,8 @@ export function apply(ctx, rowConfig = {}) {
             const board = await readBoard(
               project,
               timeZone,
-              pulseFrom,
-              pulseTo,
+              pulse.pulseFrom,
+              pulse.pulseTo,
             );
             const body = {
               project,

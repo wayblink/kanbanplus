@@ -239,6 +239,64 @@ export interface BuildInsightsOptions {
 
 const DAY_MS = 86_400_000;
 
+/**
+ * The only timestamp spellings the historical pulse accepts: a full calendar
+ * date, a wall-clock time, an optional seconds/fraction part, and an explicit
+ * `Z` or `±HH:mm` zone. `Date.parse` is deliberately not used as the gate: it
+ * accepts `"0"`, silently rolls `2026-02-30` into March, and reads a missing
+ * zone as the server's local time.
+ */
+const STRICT_ISO_TIMESTAMP =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|([+-])(\d{2}):(\d{2}))$/;
+
+/**
+ * Parse one strict ISO-8601 timestamp with an explicit zone into UTC
+ * milliseconds. Returns `null` for anything else, including impossible dates
+ * that `Date` would silently normalise.
+ */
+export function parseStrictIsoTimestamp(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const match = STRICT_ISO_TIMESTAMP.exec(value);
+  if (match === null) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = match[6] === undefined ? 0 : Number(match[6]);
+  const millisecond =
+    match[7] === undefined ? 0 : Number(match[7].padEnd(3, "0"));
+  const zone = match[8];
+
+  let offsetMs = 0;
+  if (zone !== "Z") {
+    const offsetHours = Number(match[10]);
+    const offsetMinutes = Number(match[11]);
+    if (offsetHours > 23 || offsetMinutes > 59) return null;
+    const sign = match[9] === "+" ? 1 : -1;
+    offsetMs = sign * (offsetHours * 60 + offsetMinutes) * 60_000;
+  }
+
+  // `Date.UTC` maps years 0–99 to 1900–1999, so build the probe on an existing
+  // epoch and set the full year explicitly. Then prove nothing was normalised.
+  const probe = new Date(0);
+  probe.setUTCFullYear(year, month - 1, day);
+  probe.setUTCHours(hour, minute, second, millisecond);
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() !== month - 1 ||
+    probe.getUTCDate() !== day ||
+    probe.getUTCHours() !== hour ||
+    probe.getUTCMinutes() !== minute ||
+    probe.getUTCSeconds() !== second ||
+    probe.getUTCMilliseconds() !== millisecond
+  ) {
+    return null;
+  }
+  const timestamp = probe.getTime() - offsetMs;
+  return Number.isFinite(timestamp) ? timestamp : null;
+}
+
 /** The same shape as `InsightsDay`, without the readonly modifiers. */
 interface MutableDay {
   date: string;
@@ -486,11 +544,15 @@ function resolvePulseRange(
   if (hasFrom !== hasTo) {
     throw new RangeError("pulseFrom and pulseTo must be supplied together");
   }
-  const end = hasTo ? Date.parse(options.pulseTo!) : now.getTime();
-  const start = hasFrom ? Date.parse(options.pulseFrom!) : end - DAY_MS;
-  if (!Number.isFinite(start) || !Number.isFinite(end)) {
+  const parsedFrom = hasFrom
+    ? parseStrictIsoTimestamp(options.pulseFrom)
+    : undefined;
+  const parsedTo = hasTo ? parseStrictIsoTimestamp(options.pulseTo) : undefined;
+  if ((hasFrom && parsedFrom === null) || (hasTo && parsedTo === null)) {
     throw new RangeError("pulse range must contain valid ISO timestamps");
   }
+  const end = parsedTo ?? now.getTime();
+  const start = parsedFrom ?? end - DAY_MS;
   if (start >= end) throw new RangeError("pulseFrom must be before pulseTo");
   if (end > now.getTime()) {
     throw new RangeError("pulseTo cannot be in the future");

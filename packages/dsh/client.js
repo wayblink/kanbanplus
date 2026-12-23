@@ -1701,6 +1701,18 @@ window.__ModuleLoader__.load({
       });
     }
 
+    /** A host error may be a string or `{ code, message }`; never show `[object Object]`. */
+    function errorText(error) {
+      if (typeof error === "string") return error;
+      if (error && typeof error === "object") {
+        if (typeof error.message === "string" && error.message.trim() !== "")
+          return error.message;
+        if (typeof error.code === "string" && error.code.trim() !== "")
+          return error.code;
+      }
+      return "request failed";
+    }
+
     /** One JSON answer from the first candidate that speaks JSON. */
     async function readBoardJson(project) {
       const tried = [];
@@ -1718,7 +1730,7 @@ window.__ModuleLoader__.load({
             continue;
           }
           if (body && typeof body === "object" && body.error) {
-            return { ok: false, error: String(body.error), tried };
+            return { ok: false, error: errorText(body.error), tried };
           }
           if (!response.ok) continue;
           return { ok: true, body, tried };
@@ -1754,7 +1766,7 @@ window.__ModuleLoader__.load({
             continue;
           }
           if (body && typeof body === "object" && body.error) {
-            return { ok: false, error: String(body.error), tried };
+            return { ok: false, error: errorText(body.error), tried };
           }
           if (!response.ok) continue;
           return { ok: true, body, tried };
@@ -1944,34 +1956,77 @@ window.__ModuleLoader__.load({
      * keeps the same state object. A failed refresh keeps the last good answer
      * for that exact scope; it never supplies global numbers for a project.
      */
-    function useCockpit(project, range) {
+    function useCockpit(project, range, nonce = 0) {
       const [state, setState] = useState({
         status: "loading",
         data: null,
         error: null,
+        key: null,
+        targetKey: null,
+        rangeLoading: false,
       });
       useEffect(() => {
         let alive = true;
         const scope = project ?? null;
-        // Drop another scope's answer the moment the filter changes; the stale
-        // project must never be readable as this project's numbers.
-        setState({ status: "loading", data: null, error: null });
+        const key = pulseScopeKey(scope, range);
+        // A new range keeps the current live snapshot: only a project switch
+        // (or the first load) drops the whole answer, so one scope's numbers
+        // can never stand in for another's.
+        setState((current) => {
+          const keepsScope =
+            current.data !== null &&
+            (current.data.project ?? null) === scope &&
+            current.key !== null;
+          if (!keepsScope) {
+            return {
+              status: "loading",
+              data: null,
+              error: null,
+              key: null,
+              targetKey: key,
+              rangeLoading: false,
+            };
+          }
+          const sameRange = current.key === key;
+          return {
+            ...current,
+            status: sameRange
+              ? current.status === "error"
+                ? "loading"
+                : current.status
+              : "loading",
+            error: null,
+            targetKey: key,
+            rangeLoading: true,
+          };
+        });
         const read = async () => {
           const result = await readCockpitJson(scope, range);
           if (!alive) return;
-          if (!result.ok) {
-            setState((current) => ({
-              status: "error",
-              data:
-                current.data !== null &&
-                (current.data.project ?? null) === scope
-                  ? current.data
-                  : null,
-              error: result.error,
-            }));
-            return;
-          }
-          setState({ status: "ready", data: result.body, error: null });
+          setState((current) => {
+            // A late answer for a range the user already replaced must not win.
+            if (current.targetKey !== key) return current;
+            const keepsScope =
+              current.data !== null && (current.data.project ?? null) === scope;
+            if (!result.ok) {
+              return {
+                status: "error",
+                data: keepsScope ? current.data : null,
+                error: result.error,
+                key: keepsScope ? current.key : null,
+                targetKey: key,
+                rangeLoading: false,
+              };
+            }
+            return {
+              status: "ready",
+              data: result.body,
+              error: null,
+              key,
+              targetKey: key,
+              rangeLoading: false,
+            };
+          });
         };
         void read();
         const timer = setInterval(read, 20_000);
@@ -1979,7 +2034,7 @@ window.__ModuleLoader__.load({
           alive = false;
           clearInterval(timer);
         };
-      }, [project, range?.from, range?.to]);
+      }, [project, range?.from, range?.to, nonce]);
       return state;
     }
 
@@ -2091,25 +2146,102 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function readPulseRange() {
-      try {
-        const value = JSON.parse(
-          globalThis.localStorage?.getItem(PULSE_RANGE_KEY) ?? "null",
-        );
-        if (
-          value &&
-          typeof value.from === "string" &&
-          typeof value.to === "string" &&
-          Number.isFinite(Date.parse(value.from)) &&
-          Number.isFinite(Date.parse(value.to)) &&
-          Date.parse(value.from) < Date.parse(value.to)
-        ) {
-          return { from: value.from, to: value.to };
-        }
-      } catch {
-        // Ignore malformed or unavailable storage and use the default range.
+    const PULSE_RANGE_MAX_MS = 366 * 86_400_000;
+
+    /** The same strict ISO gate as core's `parseStrictIsoTimestamp`. */
+    const STRICT_ISO_TIMESTAMP =
+      /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|([+-])(\d{2}):(\d{2}))$/;
+
+    function parseStrictIsoTimestamp(value) {
+      if (typeof value !== "string") return null;
+      const match = STRICT_ISO_TIMESTAMP.exec(value);
+      if (match === null) return null;
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
+      const hour = Number(match[4]);
+      const minute = Number(match[5]);
+      const second = match[6] === undefined ? 0 : Number(match[6]);
+      const millisecond =
+        match[7] === undefined ? 0 : Number(match[7].padEnd(3, "0"));
+      const zone = match[8];
+
+      let offsetMs = 0;
+      if (zone !== "Z") {
+        const offsetHours = Number(match[10]);
+        const offsetMinutes = Number(match[11]);
+        if (offsetHours > 23 || offsetMinutes > 59) return null;
+        const sign = match[9] === "+" ? 1 : -1;
+        offsetMs = sign * (offsetHours * 60 + offsetMinutes) * 60_000;
+      }
+
+      const probe = new Date(0);
+      probe.setUTCFullYear(year, month - 1, day);
+      probe.setUTCHours(hour, minute, second, millisecond);
+      if (
+        probe.getUTCFullYear() !== year ||
+        probe.getUTCMonth() !== month - 1 ||
+        probe.getUTCDate() !== day ||
+        probe.getUTCHours() !== hour ||
+        probe.getUTCMinutes() !== minute ||
+        probe.getUTCSeconds() !== second ||
+        probe.getUTCMilliseconds() !== millisecond
+      ) {
+        return null;
+      }
+      const timestamp = probe.getTime() - offsetMs;
+      return Number.isFinite(timestamp) ? timestamp : null;
+    }
+
+    /** Check a range in epoch milliseconds; null means valid. */
+    function pulseRangeProblem(start, end) {
+      if (!Number.isFinite(start) || !Number.isFinite(end)) {
+        return "Choose a valid start and end time.";
+      }
+      if (start >= end) return "Start must be before end.";
+      if (end > Date.now()) return "End cannot be in the future.";
+      if (end - start > PULSE_RANGE_MAX_MS) {
+        return "Range cannot exceed 366 days.";
       }
       return null;
+    }
+
+    function readPulseRange() {
+      let raw = null;
+      try {
+        raw = globalThis.localStorage?.getItem(PULSE_RANGE_KEY) ?? null;
+      } catch {
+        // Storage may be blocked; use the default 24h range.
+        return null;
+      }
+      if (raw === null) return null;
+      let value = null;
+      try {
+        value = JSON.parse(raw);
+      } catch {
+        value = null;
+      }
+      const from =
+        value && typeof value === "object"
+          ? parseStrictIsoTimestamp(value.from)
+          : null;
+      const to =
+        value && typeof value === "object"
+          ? parseStrictIsoTimestamp(value.to)
+          : null;
+      if (
+        from === null ||
+        to === null ||
+        pulseRangeProblem(from, to) !== null
+      ) {
+        try {
+          globalThis.localStorage?.removeItem?.(PULSE_RANGE_KEY);
+        } catch {
+          // Storage may be read-only or unavailable; the bad value is ignored.
+        }
+        return null;
+      }
+      return { from: value.from, to: value.to };
     }
 
     function writePulseRange(range) {
@@ -2135,16 +2267,12 @@ window.__ModuleLoader__.load({
     }
 
     function validatePulseRange(from, to) {
-      const start = Date.parse(from);
-      const end = Date.parse(to);
-      if (!Number.isFinite(start) || !Number.isFinite(end)) {
-        return "Choose a valid start and end time.";
-      }
-      if (start >= end) return "Start must be before end.";
-      if (end > Date.now()) return "End cannot be in the future.";
-      if (end - start > 366 * 86_400_000)
-        return "Range cannot exceed 366 days.";
-      return null;
+      return pulseRangeProblem(Date.parse(from), Date.parse(to));
+    }
+
+    /** The scope + range a cockpit answer belongs to; also the request key. */
+    function pulseScopeKey(project, range) {
+      return `${project ?? ""}\u0000${range?.from ?? ""}\u0000${range?.to ?? ""}`;
     }
 
     /* ------------------------------- full board ------------------------------- */
@@ -2496,6 +2624,25 @@ window.__ModuleLoader__.load({
 .kp-cockpit .kp-range-apply { border-color: rgba(56, 189, 248, 0.4); color: #7dd3fc; }
 .kp-cockpit .kp-range-error {
   flex: 1 1 100%;
+  color: #fca5a5;
+  font-size: 11px;
+}
+.kp-cockpit .kp-history-message {
+  margin: 0;
+  color: #94a3b8;
+  font: 500 11.5px/1.5 inherit;
+}
+.kp-cockpit .kp-history-state .kp-history-message {
+  padding: 10px 12px;
+  border: 1px dashed rgba(148, 163, 184, 0.24);
+  border-radius: 9px;
+}
+.kp-cockpit .kp-history-state[data-history-state="error"] .kp-history-message {
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #fca5a5;
+}
+.kp-cockpit .kp-history-error {
+  margin: 0 0 10px;
   color: #fca5a5;
   font-size: 11px;
 }
@@ -3108,9 +3255,10 @@ window.__ModuleLoader__.load({
         h(
           "button",
           {
-            type: "submit",
+            type: "button",
             className: "kp-range-apply",
             "data-action": "apply-pulse-range",
+            onClick: onApply,
           },
           "Apply",
         ),
@@ -3130,8 +3278,24 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /** A zero-value stand-in used only while no history for the range exists. */
+    const EMPTY_COCKPIT_PULSE = {
+      done: 0,
+      created: 0,
+      net: 0,
+      activeCards: 0,
+      transitions: 0,
+      previous: { done: 0, created: 0 },
+      actors: { humans: 0, agents: 0 },
+      transitionsList: [],
+    };
+
     function renderCockpit({
       data,
+      live: liveInput,
+      pulse: pulseInput,
+      historyLoading = false,
+      historyError = null,
       hiddenActions,
       setHiddenActions,
       tip,
@@ -3141,11 +3305,17 @@ window.__ModuleLoader__.load({
       setCollapsed,
       onOpenCard,
     }) {
-      const pulse = data?.last24h;
-      if (!pulse || typeof pulse !== "object") return null;
+      // Live status and historical numbers share a payload but not a lifetime:
+      // a range switch keeps the live snapshot while the new history loads,
+      // and a failure keeps the header and range controls so Reset 24h stays
+      // reachable.
+      const rawPulse = pulseInput ?? data?.last24h ?? null;
+      const hasPulse = rawPulse !== null && typeof rawPulse === "object";
+      const pulse = hasPulse ? rawPulse : EMPTY_COCKPIT_PULSE;
+      const liveData = liveInput ?? data?.live ?? null;
       const live =
-        data.live && typeof data.live === "object"
-          ? data.live
+        liveData !== null && typeof liveData === "object"
+          ? liveData
           : {
               doing: 0,
               review: 0,
@@ -3314,6 +3484,32 @@ window.__ModuleLoader__.load({
           stat("todo", "Ready Queue", live.todo, "Todo cards ready to claim"),
         ),
       );
+
+      // With no answer for this scope yet, the first row states that it is
+      // loading or unavailable instead of inventing zero counts.
+      const liveRowView =
+        liveData === null
+          ? h(
+              "div",
+              {
+                className: "kp-row-block kp-live-unavailable",
+                "data-live-state": "unavailable",
+              },
+              h(
+                "div",
+                { className: "kp-row-tag" },
+                h("i", { style: { background: "#34d399" } }),
+                "LIVE STATUS · NOW",
+              ),
+              h(
+                "p",
+                { className: "kp-history-message", role: "status" },
+                historyLoading
+                  ? "Loading live status…"
+                  : "Live status is unavailable until the cockpit request succeeds.",
+              ),
+            )
+          : liveRow;
 
       const doneNote = `Completed ${done} · Created ${created}`;
       const netNote =
@@ -3743,6 +3939,37 @@ window.__ModuleLoader__.load({
         scatterBody,
       );
 
+      // With no history for the active range, never show zeroed period tiles:
+      // say whether the range is loading or failed, and keep Reset 24h.
+      const row24View = hasPulse
+        ? row24
+        : h(
+            "div",
+            {
+              className: "kp-row-block kp-history-state",
+              "data-history-state": historyError ? "error" : "loading",
+            },
+            h(
+              "div",
+              { className: "kp-row-tag" },
+              h("i", { style: { background: "#38bdf8" } }),
+              "SELECTED PERIOD",
+            ),
+            h(
+              "p",
+              {
+                className: "kp-history-message",
+                role: historyError ? "alert" : "status",
+              },
+              historyError
+                ? `Could not load the selected period: ${historyError}`
+                : historyLoading
+                  ? "Loading the selected period…"
+                  : "No history for the selected period yet.",
+            ),
+          );
+      const scatterView = hasPulse ? scatterBox : null;
+
       return h(
         "div",
         { className: "kp-cockpit" },
@@ -3772,7 +3999,21 @@ window.__ModuleLoader__.load({
               h("h2", { className: "kp-heading" }, "Live Command Center"),
             ),
           ),
-          ...(collapsed ? [] : [rangeControls, liveRow, row24, scatterBox]),
+          ...(collapsed
+            ? []
+            : [
+                rangeControls,
+                liveRowView,
+                historyError && hasPulse
+                  ? h(
+                      "p",
+                      { className: "kp-history-error", role: "alert" },
+                      `Could not refresh the selected period: ${historyError}`,
+                    )
+                  : null,
+                row24View,
+                scatterView,
+              ].filter(Boolean)),
         ),
       );
     }
@@ -3875,9 +4116,10 @@ window.__ModuleLoader__.load({
       const [pulseRange, setPulseRange] = useState(readPulseRange);
       const [pulseDraft, setPulseDraft] = useState(pulseRange);
       const [pulseRangeError, setPulseRangeError] = useState(null);
+      const [cockpitNonce, setCockpitNonce] = useState(0);
       // Live + 24h telemetry scoped by the Host to the same project the board
       // list is filtered to. It polls on its own clock; see `useCockpit`.
-      const cockpit = useCockpit(project, pulseRange);
+      const cockpit = useCockpit(project, pulseRange, cockpitNonce);
       // Cockpit-only interaction state. Appended after the board hooks so the
       // existing hook slots keep their order.
       const [hiddenActions, setHiddenActions] = useState(() => new Set());
@@ -3900,12 +4142,14 @@ window.__ModuleLoader__.load({
         const to = new Date(pulseDraft.to).toISOString();
         const next = { from, to };
         setPulseRange(next);
+        setCockpitNonce((value) => value + 1);
         writePulseRange(next);
       }, [pulseDraft]);
       const resetPulseRange = useCallback(() => {
         setPulseRange(null);
         setPulseDraft(null);
         setPulseRangeError(null);
+        setCockpitNonce((value) => value + 1);
         writePulseRange(null);
       }, []);
       useCockpitStyle();
@@ -3943,30 +4187,73 @@ window.__ModuleLoader__.load({
         cockpitFrame !== null && (cockpitFrame.project ?? null) === project
           ? cockpitFrame
           : null;
-      // Only the whole-board view may borrow the board payload's global
-      // telemetry, and only when the cockpit route has not answered at all.
-      const telemetry =
-        scopedFrame ??
-        (project === null && board?.last24h
+      const currentCockpitKey = pulseScopeKey(project, pulseRange);
+      // Only a frame tagged with the active range may supply the historical
+      // numbers. Untagged legacy frames count for the default range only.
+      const frameMatchesRange =
+        scopedFrame !== null &&
+        (cockpit?.key === undefined
+          ? pulseRange === null
+          : cockpit.key === currentCockpitKey);
+      const historyPulse =
+        frameMatchesRange &&
+        scopedFrame.last24h &&
+        typeof scopedFrame.last24h === "object"
+          ? scopedFrame.last24h
+          : null;
+      // The live row belongs to the project scope, not to a time range: keep it
+      // visible while a new range loads or when that request fails.
+      const live =
+        scopedFrame?.live && typeof scopedFrame.live === "object"
+          ? scopedFrame.live
+          : project === null && board?.live && typeof board.live === "object"
+            ? board.live
+            : null;
+      // The default 24h board snapshot may stand in only before the cockpit has
+      // answered for the default range. An active custom range never borrows
+      // those numbers while loading or after a failure.
+      const fallbackHistory =
+        project === null &&
+        pulseRange === null &&
+        scopedFrame === null &&
+        board?.last24h
           ? {
               project: null,
               live: board.live ?? null,
               last24h: board.last24h,
             }
-          : null);
-      const rangeControls = telemetry
+          : null;
+      const pulse = historyPulse ?? fallbackHistory?.last24h ?? null;
+      const historyError =
+        cockpit?.status === "error" ? errorText(cockpit.error) : null;
+      const historyLoading = pulse === null && historyError === null;
+      const showCockpit =
+        pulse !== null ||
+        live !== null ||
+        pulseRange !== null ||
+        historyError !== null ||
+        cockpit?.status === "loading";
+      const inputPulse =
+        pulse ??
+        (pulseDraft
+          ? { from: pulseDraft.from, to: pulseDraft.to }
+          : {
+              from: new Date(Date.now() - 86_400_000).toISOString(),
+              to: new Date().toISOString(),
+            });
+      const rangeControls = showCockpit
         ? cockpitRangeControls({
-            pulse: telemetry.last24h,
+            pulse: inputPulse,
             draft: pulseDraft,
             error: pulseRangeError,
             onFrom: (from) =>
               setPulseDraft((current) => ({
                 from,
-                to: current?.to ?? localInputValue(telemetry.last24h?.to),
+                to: current?.to ?? localInputValue(inputPulse.to),
               })),
             onTo: (to) =>
               setPulseDraft((current) => ({
-                from: current?.from ?? localInputValue(telemetry.last24h?.from),
+                from: current?.from ?? localInputValue(inputPulse.from),
                 to,
               })),
             onApply: applyPulseRange,
@@ -4123,9 +4410,12 @@ window.__ModuleLoader__.load({
               DARK.text2,
             )
           : null,
-        telemetry
+        showCockpit
           ? renderCockpit({
-              data: telemetry,
+              live,
+              pulse,
+              historyLoading,
+              historyError,
               hiddenActions,
               setHiddenActions,
               tip,
@@ -4481,7 +4771,13 @@ window.__ModuleLoader__.load({
        * test reaches the pure workspace → project mapping through the factory
        * because a browser bundle cannot import its Node-testable siblings.
        */
-      internals: { projectFromWorkspace, startFullBoard },
+      internals: {
+        projectFromWorkspace,
+        startFullBoard,
+        parseStrictIsoTimestamp,
+        readPulseRange,
+        validatePulseRange,
+      },
       apply(ctx) {
         ctxRef.current = ctx;
         ctx.effect(() =>
