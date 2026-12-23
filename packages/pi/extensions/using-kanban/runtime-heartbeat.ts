@@ -23,12 +23,14 @@ import type {
 export const PI_RUNTIME_SOURCE = "pi";
 export const PI_HEARTBEAT_INTERVAL_MS = 15_000;
 /**
- * How long `agent_end` waits before reporting idle. Pi 1.7 may follow
- * `agent_end` with retries, compaction or a queued continuation before it
- * emits `agent_settled`; a short confirmation window gives the context's
- * `isIdle()` probe a chance to veto a premature idle write.
+ * How long `agent_end` waits before reporting idle. Retries, compaction or a
+ * queued continuation may follow `agent_end`; while `isIdle()` says the agent
+ * is still busy, confirmation backs off exponentially up to this cap. Pi
+ * 0.31+ exposes `isIdle()`, but only Pi 0.80.4+ emits `agent_settled`, so older
+ * hosts need this confirmation loop to reach idle once they become idle.
  */
 export const PI_HEARTBEAT_AGENT_END_SETTLE_DELAY_MS = 50;
+const PI_HEARTBEAT_AGENT_END_MAX_SETTLE_DELAY_MS = 1_000;
 /** Short cap for a CLI fallback invocation, so a stuck process cannot pile up. */
 export const PI_HEARTBEAT_CLI_TIMEOUT_MS = 3_000;
 /** A single snapshot write (including a fallback CLI run) must not block Pi. */
@@ -45,7 +47,7 @@ export interface PiRuntimeContext {
   readonly sessionId: string;
   readonly cwd: string;
   readonly model?: PiRuntimeModel | null | undefined;
-  /** Pi 1.7+ only; absent on older hosts. True when the agent is not streaming. */
+  /** Pi 0.31+; true when the agent is not streaming. */
   readonly isIdle?: (() => boolean) | undefined;
 }
 
@@ -358,8 +360,9 @@ export function createPiRuntimeHeartbeat(
     turnEnd(ctx) {
       // Pi may immediately start another turn for tool results, retries or a
       // queued follow-up. The agent is still running; `agent_end` (every Pi)
-      // and `agent_settled` (Pi 1.7+) are the final-idle signals. This event
-      // label still refreshes the snapshot so a turn boundary is observable.
+      // and `agent_settled` (Pi 0.80.4+) are the final-idle signals. This
+      // event label still refreshes the snapshot so a turn boundary is
+      // observable.
       return update(ctx, "running", "turn-end");
     },
 
@@ -368,30 +371,45 @@ export function createPiRuntimeHeartbeat(
       if (active === null || writerId === null) return Promise.resolve();
       if (ctx.sessionId !== active.ctx.sessionId) return Promise.resolve();
       const generation = lifecycle;
-      // `agent_end` is not the last word on Pi 1.7: retries, compaction and
-      // queued continuations run after it while `isIdle()` stays false, and a
-      // real ending emits `agent_settled`. Confirm after a short window instead
-      // of immediately writing idle; any new start event cancels the window.
-      const handle = setTimeout(() => {
-        agentEndTimer = null;
-        if (generation !== lifecycle) return;
-        if (active === null || writerId === null) return;
-        if (active.ctx.sessionId !== ctx.sessionId) return;
-        if (typeof ctx.isIdle === "function") {
+      const sessionId = ctx.sessionId;
+      // `agent_end` is not the last word: retries, compaction and queued
+      // continuations may run after it while `isIdle()` (Pi 0.31+) stays
+      // false. Pi 0.80.4+ also emits `agent_settled`, but older hosts rely on
+      // this probe alone, so keep backing off until it reports idle. Any new
+      // run, settled event, session start or shutdown cancels the loop.
+      const confirmIdle = (delay: number): void => {
+        const handle = setTimeout(() => {
+          agentEndTimer = null;
+          if (generation !== lifecycle) return;
+          if (active === null || writerId === null) return;
+          const latest = active.ctx;
+          if (latest.sessionId !== sessionId) return;
           let idle = true;
           try {
-            idle = ctx.isIdle();
+            if (typeof latest.isIdle === "function") {
+              idle = latest.isIdle();
+            } else if (typeof ctx.isIdle === "function") {
+              idle = ctx.isIdle();
+            }
           } catch (error) {
             // An unreadable probe is no better than an old host without one;
             // report it, then use the guarded idle fallback.
             report(error);
           }
-          if (!idle) return;
-        }
-        void update(ctx, "idle", "idle");
-      }, agentEndSettleDelayMs);
-      handle.unref?.();
-      agentEndTimer = handle;
+          if (!idle) {
+            confirmIdle(
+              Math.min(delay * 2, PI_HEARTBEAT_AGENT_END_MAX_SETTLE_DELAY_MS),
+            );
+            return;
+          }
+          // Use the latest context: a model_select during this window must not
+          // be overwritten by the older context captured at agent_end.
+          void update(latest, "idle", "idle");
+        }, delay);
+        handle.unref?.();
+        agentEndTimer = handle;
+      };
+      confirmIdle(agentEndSettleDelayMs);
       return Promise.resolve();
     },
 
@@ -578,14 +596,16 @@ export interface PiRuntimeWiringOptions {
 /**
  * Register the runtime heartbeat on a Pi-compatible event emitter.
  *
- * `agent_start` / `agent_end` exist on every Pi version; `agent_settled` is
- * the extra Pi 1.7+ signal. Register both final-idle events directly. Pi does
- * not throw for an unknown event name, so a `try { on("agent_settled") } catch`
- * probe can never detect an older host — it only hides a real registration
- * failure. `agent_end` only schedules a short confirmation that consults the
- * host's `isIdle()`, so a Pi 1.7 retry or compaction window is not reported as
- * idle; a host that lacks `agent_settled` still reaches idle through that
- * confirmation, and a host that emits both is deduplicated by the writer.
+ * `agent_start` / `agent_end` exist on every Pi version; `isIdle()` is
+ * available from Pi 0.31 and `agent_settled` from Pi 0.80.4. Register both
+ * final-idle events directly. Pi does not throw for an unknown event name, so
+ * a `try { on("agent_settled") } catch` probe can never detect an older host —
+ * it only hides a real registration failure. `agent_end` schedules a
+ * confirmation that consults the host's `isIdle()` and backs off while it
+ * reports busy, so a retry or compaction window is not reported as idle.
+ * Hosts that lack `agent_settled` still reach idle through that confirmation
+ * once `isIdle()` turns true; a host that emits both is deduplicated by the
+ * writer.
  *
  * The first failure is logged once; the next successful write clears the latch
  * so a later, unrelated failure is visible again.

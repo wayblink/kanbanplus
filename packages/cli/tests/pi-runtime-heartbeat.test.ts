@@ -400,8 +400,176 @@ describe("Pi runtime heartbeat", () => {
     await heartbeat.shutdown();
   });
 
+  it("keeps confirming idle on an old Pi without agent_settled until isIdle reports true", async () => {
+    vi.useFakeTimers();
+    const write = vi.fn<(snapshot: RuntimeAgentSnapshot) => void>();
+    const heartbeat = createPiRuntimeHeartbeat({
+      write,
+      pid: 42,
+      agentEndSettleDelayMs: 50,
+    });
+    let idle = false;
+    let probes = 0;
+    const ctx = context({
+      isIdle: () => {
+        probes += 1;
+        return idle;
+      },
+    });
+    const statuses = () =>
+      write.mock.calls.map(([value]) => value.agents[0]?.status);
+
+    await heartbeat.start(ctx);
+    await heartbeat.agentStart(ctx);
+    await heartbeat.agentEnd(ctx);
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(probes).toBe(1);
+    expect(statuses()).toEqual(["idle", "running"]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(probes).toBe(2);
+    expect(statuses()).toEqual(["idle", "running"]);
+
+    idle = true;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(probes).toBe(3);
+    expect(statuses()).toEqual(["idle", "running", "idle"]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(probes).toBe(3);
+    expect(write).toHaveBeenCalledTimes(3);
+    await heartbeat.shutdown();
+  });
+
+  it("caps the old-Pi confirmation backoff at one second", async () => {
+    vi.useFakeTimers();
+    const write = vi.fn<(snapshot: RuntimeAgentSnapshot) => void>();
+    const heartbeat = createPiRuntimeHeartbeat({
+      write,
+      pid: 42,
+      agentEndSettleDelayMs: 50,
+    });
+    let idle = false;
+    const probeTimes: number[] = [];
+    const ctx = context({
+      isIdle: () => {
+        probeTimes.push(Date.now());
+        return idle;
+      },
+    });
+
+    await heartbeat.start(ctx);
+    await heartbeat.agentStart(ctx);
+    await heartbeat.agentEnd(ctx);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    const gaps = probeTimes
+      .slice(1)
+      .map((time, index) => time - (probeTimes[index] ?? 0));
+    expect(gaps).toEqual([100, 200, 400, 800, 1_000, 1_000, 1_000]);
+
+    idle = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(probeTimes).toHaveLength(9);
+    expect(write.mock.calls.at(-1)?.[0].agents[0]?.status).toBe("idle");
+    await heartbeat.shutdown();
+  });
+
+  it("keeps the latest model when a delayed agent_end confirmation writes idle", async () => {
+    vi.useFakeTimers();
+    const write = vi.fn<(snapshot: RuntimeAgentSnapshot) => void>();
+    const heartbeat = createPiRuntimeHeartbeat({
+      write,
+      pid: 42,
+      agentEndSettleDelayMs: 50,
+    });
+    const original = context({ isIdle: () => true });
+    const updated = context({
+      model: { provider: "openai", id: "gpt-5" },
+      isIdle: () => true,
+    });
+
+    await heartbeat.start(original);
+    await heartbeat.agentStart(original);
+    await heartbeat.agentEnd(original);
+    await heartbeat.model(updated);
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(write.mock.calls.at(-1)?.[0].agents[0]).toMatchObject({
+      model: "openai/gpt-5",
+      status: "idle",
+    });
+    await heartbeat.shutdown();
+  });
+
+  it("cancels the old-Pi confirmation loop when an agent starts again", async () => {
+    vi.useFakeTimers();
+    const write = vi.fn<(snapshot: RuntimeAgentSnapshot) => void>();
+    const heartbeat = createPiRuntimeHeartbeat({
+      write,
+      pid: 42,
+      agentEndSettleDelayMs: 50,
+    });
+    let idle = false;
+    let probes = 0;
+    const ctx = context({
+      isIdle: () => {
+        probes += 1;
+        return idle;
+      },
+    });
+
+    await heartbeat.start(ctx);
+    await heartbeat.agentStart(ctx);
+    await heartbeat.agentEnd(ctx);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(probes).toBe(1);
+    // One periodic heartbeat plus one pending confirmation retry.
+    expect(vi.getTimerCount()).toBe(2);
+
+    await heartbeat.agentStart(ctx);
+    expect(vi.getTimerCount()).toBe(1);
+    idle = true;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(probes).toBe(1);
+    expect(write).toHaveBeenCalledTimes(2);
+    await heartbeat.shutdown();
+  });
+
+  it("cancels the old-Pi confirmation loop on shutdown", async () => {
+    vi.useFakeTimers();
+    const write = vi.fn<(snapshot: RuntimeAgentSnapshot) => void>();
+    const heartbeat = createPiRuntimeHeartbeat({
+      write,
+      pid: 42,
+      agentEndSettleDelayMs: 50,
+    });
+    let idle = false;
+    let probes = 0;
+    const ctx = context({
+      isIdle: () => {
+        probes += 1;
+        return idle;
+      },
+    });
+
+    await heartbeat.start(ctx);
+    await heartbeat.agentStart(ctx);
+    await heartbeat.agentEnd(ctx);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(probes).toBe(1);
+    expect(vi.getTimerCount()).toBe(2);
+
+    await heartbeat.shutdown();
+    expect(vi.getTimerCount()).toBe(0);
+    idle = true;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(probes).toBe(1);
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(write.mock.calls[2]?.[0].agents).toEqual([]);
+  });
+
   it.each([
-    ["an old Pi with no isIdle", context()],
+    ["a Pi before 0.31 with no isIdle", context()],
     [
       "a Pi 1.7 context whose isIdle returns true",
       context({ isIdle: () => true }),
