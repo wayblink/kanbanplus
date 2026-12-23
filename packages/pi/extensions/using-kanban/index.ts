@@ -7,7 +7,6 @@ import { Text, type KeyId } from "@earendil-works/pi-tui";
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
-  ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { loadConfig, resolveTransport } from "./config.js";
 import { checkoutCliPath, resolveCliBin } from "./cli-path.js";
@@ -38,8 +37,11 @@ import { buildBoardDigest, isDigestDisabled } from "./board-digest.js";
 import { parseBoardJson, type OverlayView } from "./overlay-render.js";
 import {
   PI_RUNTIME_SOURCE,
-  createPiRuntimeHeartbeat,
+  createPiRuntimeCliFallbackWriter,
+  createPiRuntimeSnapshotWriter,
+  registerPiRuntimeHeartbeat,
   type PiRuntimeContext,
+  type PiRuntimeEventContext,
 } from "./runtime-heartbeat.js";
 import {
   WEB_VERB,
@@ -469,56 +471,42 @@ export default function usingKanbanExtension(pi: ExtensionAPI): void {
 
   /* ------------------------------ runtime ------------------------------- */
 
-  let heartbeatFailed = false;
-  const heartbeat = createPiRuntimeHeartbeat({
-    write: async (snapshot) => {
-      const { writeRuntimeAgentSnapshot } =
-        await import("@wayblink/kanbanplus-telemetry");
-      const dir = process.env.UKB_DIR?.trim() || homedir();
-      writeRuntimeAgentSnapshot(dir, snapshot);
-    },
-    onError: (error) => {
-      if (heartbeatFailed) return;
-      heartbeatFailed = true;
-      try {
-        process.stderr.write(
-          `[using-kanban] ${PI_RUNTIME_SOURCE} heartbeat failed — ${error instanceof Error ? error.message : String(error)}\n`,
-        );
-      } catch {
-        // stderr is best-effort too.
-      }
-    },
-  });
-
-  const runtimeContext = (ctx: ExtensionContext): PiRuntimeContext => ({
+  const runtimeContext = (ctx: PiRuntimeEventContext): PiRuntimeContext => ({
     sessionId: ctx.sessionManager.getSessionId(),
     cwd: ctx.cwd,
     model: ctx.model ?? null,
   });
 
-  pi.on("session_start", async (_event, ctx) => {
-    await heartbeat.start(runtimeContext(ctx));
+  // The shared telemetry package is the preferred snapshot sink, but a Pi
+  // install can be older than it or fail to resolve it. The CLI `heartbeat`
+  // verb writes the same protocol, so that is the fallback instead of losing
+  // runtime presence entirely.
+  const runtimeDir = (): string => process.env.UKB_DIR?.trim() || homedir();
+  const writeRuntimeSnapshot = createPiRuntimeSnapshotWriter({
+    dir: runtimeDir,
+    importTelemetry: () => import("@wayblink/kanbanplus-telemetry"),
+    fallback: createPiRuntimeCliFallbackWriter({
+      bin: () => (ready() ? bin() : null),
+      dir: runtimeDir,
+    }),
   });
-  pi.on("model_select", async (_event, ctx) => {
-    await heartbeat.model(runtimeContext(ctx));
-  });
-  pi.on("turn_start", async (_event, ctx) => {
-    await heartbeat.turnStart(runtimeContext(ctx));
-  });
-  pi.on("turn_end", async (_event, ctx) => {
-    await heartbeat.turnEnd(runtimeContext(ctx));
-  });
-  try {
-    pi.on("agent_settled", async (_event, ctx) => {
-      await heartbeat.settled(runtimeContext(ctx));
-    });
-  } catch {
-    // Older Pi hosts do not expose the final-settled event. Their snapshots
-    // still refresh on turns and expire by TTL when the process exits.
-  }
-  pi.on("session_shutdown", async () => {
-    await heartbeat.shutdown();
-  });
+
+  registerPiRuntimeHeartbeat(
+    (event, handler) => pi.on(event as never, handler as never),
+    {
+      write: writeRuntimeSnapshot,
+      context: runtimeContext,
+      onError: (error) => {
+        try {
+          process.stderr.write(
+            `[using-kanban] ${PI_RUNTIME_SOURCE} heartbeat failed — ${error instanceof Error ? error.message : String(error)}\n`,
+          );
+        } catch {
+          // stderr is best-effort too.
+        }
+      },
+    },
+  );
 
   /* -------------------------------- web ---------------------------------- */
 
