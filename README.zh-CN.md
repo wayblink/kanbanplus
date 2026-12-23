@@ -186,28 +186,30 @@ kb init --for dsh
 
 ### 文档索引
 
-| 文档                                                           | 内容                                                         |
-| :------------------------------------------------------------- | :----------------------------------------------------------- |
-| [docs/kb-loop.md](docs/kb-loop.md)                             | 多模型 `/kb-loop` 配置、滑动并发窗口、启动交互选择与安全底线 |
-| [docs/dsh-integration.md](docs/dsh-integration.md)             | DeepSeek Harness 插件架构、Node 解析、侧边栏与 chip          |
-| [docs/deployment.md](docs/deployment.md)                       | Docker Compose、Caddy HTTPS、Postgres、备份与迁移部署手册    |
-| [docs/shared-board-accounts.md](docs/shared-board-accounts.md) | 账号体系、scrypt 哈希、HTTP Basic、机器令牌与访问控制        |
-| [docs/parent-child.md](docs/parent-child.md)                   | 嵌套伞卡与两端联动流转规则                                   |
-| [docs/insights.md](docs/insights.md)                           | 吞吐量、累计流、周期时间与滞留卡片指标说明                   |
+| 文档                                                           | 内容                                                                             |
+| :------------------------------------------------------------- | :------------------------------------------------------------------------------- |
+| [docs/kb-loop.md](docs/kb-loop.md)                             | 多模型 `/kb-loop` 配置、滑动并发窗口、启动交互选择与安全底线                     |
+| [docs/dsh-integration.md](docs/dsh-integration.md)             | DeepSeek Harness 插件架构、Node 解析、侧边栏与 chip                              |
+| [docs/deployment.md](docs/deployment.md)                       | Docker Compose、Caddy HTTPS、Postgres、备份与迁移部署手册                        |
+| [docs/shared-board-accounts.md](docs/shared-board-accounts.md) | 账号体系、scrypt 哈希、HTTP Basic、机器令牌与访问控制                            |
+| [docs/parent-child.md](docs/parent-child.md)                   | 嵌套伞卡与两端联动流转规则                                                       |
+| [docs/insights.md](docs/insights.md)                           | 吞吐量、累计流、周期时间与滞留卡片指标说明                                       |
+| [docs/local-ci.md](docs/local-ci.md)                           | 本地同款 CI（`pnpm verify`）、Node 26 预检、Playwright Chromium 与 pre-push 钩子 |
 
 ---
 
 ## 本地开发
 
 ```bash
-pnpm build
-pnpm typecheck
-pnpm lint
-pnpm test
-node --test packages/dsh/test/*.test.js
-pnpm --filter @wayblink/kanbanplus-web browser-check
-pnpm --filter @wayblink/kanbanplus-web drag-check
+pnpm verify        # 全量本地 CI：按顺序跑完 CI 的全部检查
+pnpm verify:fast   # 相同步骤，仅跳过最后两项浏览器检查
 ```
+
+需要 Node 26（固定在 `.nvmrc`）。新检出的仓库首次跑全量前，先执行
+`pnpm install --frozen-lockfile` 与 `pnpm exec playwright install chromium`。
+执行 `pnpm hooks:install` 后，每次 `git push` 都会先跑 `pnpm verify`。首次准备、
+逐步骤的 CI 对应关系和 `--no-verify` 的例外汇总在
+[docs/local-ci.md](docs/local-ci.md)。
 
 ## License
 

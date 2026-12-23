@@ -13,7 +13,10 @@
     "typecheck:pi": "pnpm --filter @wayblink/kanbanplus-pi typecheck",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "verify": "node scripts/verify.mjs",
+    "verify:fast": "node scripts/verify.mjs --fast",
+    "hooks:install": "node scripts/install-hooks.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.18.0",

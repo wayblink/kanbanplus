@@ -194,20 +194,22 @@ Run the installer from the repository you want your agent to work on (`--dry-run
 | [docs/shared-board-accounts.md](docs/shared-board-accounts.md) | Accounts, scrypt hashing, HTTP Basic, machine tokens & access control                |
 | [docs/parent-child.md](docs/parent-child.md)                   | Nested umbrella hierarchies & two-ends transition rules                              |
 | [docs/insights.md](docs/insights.md)                           | Throughput, cumulative flow, cycle time & stuck-card metrics                         |
+| [docs/local-ci.md](docs/local-ci.md)                           | Local CI (`pnpm verify`), Node 26 preflight, Playwright Chromium & pre-push hook     |
 
 ---
 
 ## Development
 
 ```bash
-pnpm build
-pnpm typecheck
-pnpm lint
-pnpm test
-node --test packages/dsh/test/*.test.js
-pnpm --filter @wayblink/kanbanplus-web browser-check
-pnpm --filter @wayblink/kanbanplus-web drag-check
+pnpm verify        # full local CI: every check CI runs, one after another
+pnpm verify:fast   # same steps, skipping only the two browser checks
 ```
+
+Use Node 26 (pinned in `.nvmrc`). On a fresh checkout, run
+`pnpm install --frozen-lockfile` and `pnpm exec playwright install chromium`
+before the first full verify. `pnpm hooks:install` makes every `git push` run
+`pnpm verify` first. See [docs/local-ci.md](docs/local-ci.md) for the setup,
+the step-by-step CI mapping, and the `--no-verify` exception.
 
 ## License
 
