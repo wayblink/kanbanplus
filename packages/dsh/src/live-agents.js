@@ -4,24 +4,35 @@
  *
  * Pure and host-free so it can be unit-tested without a DSH runtime. The Host
  * half (`../index.js`) polls `ctx.agents.list()` every couple of seconds and
- * writes the running subset to `<board>/.ukb/live-agents.json`; the CLI reads
- * that snapshot when it builds the `live` block of `kb board --pulse`.
+ * atomically replaces this Host instance's own writer snapshot under
+ * `<board>/.ukb/runtime-agents/<writer>.json`. The shared telemetry reader
+ * merges every fresh writer and owns the 60-second TTL, so multiple DSH Hosts
+ * and other harnesses never overwrite one another.
  *
  * Every live DSH agent is reported — main sessions and subagents, running or
  * idle, no matter who started them. The dashboard counts running agents in the
- * hero number and idle agents in the caption. The snapshot is a DSH-only
- * capability: outside DSH there is no agent runtime to read, so the cockpit
- * falls back to board-derived counts.
+ * hero number and idle agents in the caption. DSH can see its agent runtime
+ * directly; its snapshot uses the same neutral protocol as Pi, Claude Code and
+ * Codex.
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
 
 import { ACTIONS } from "./args.js";
+import {
+  RUNTIME_SNAPSHOT_SCHEMA_VERSION,
+  writeRuntimeAgentSnapshot,
+} from "./runtime-snapshot.js";
 
-/** How often the Host refreshes the snapshot while a DSH session is loaded. */
+/**
+ * How often the Host refreshes its writer while a DSH session is loaded. This
+ * must stay well under the shared reader's 60-second TTL so an active Host
+ * never ages out between refreshes.
+ */
 export const LIVE_AGENTS_INTERVAL_MS = 2_000;
+/** Neutral harness identifier in every runtime snapshot this package writes. */
+export const DSH_RUNTIME_SOURCE = "dsh";
 
 /**
  * Verbs that never change the board. A write is every tool action outside this
@@ -155,41 +166,200 @@ export function collectLiveAgents(agents) {
 }
 
 /**
- * Atomically replace `<dir>/.ukb/live-agents.json` with the live agents.
+ * One DSH sample → the harness-neutral `RuntimeAgentSample` the telemetry
+ * reader consumes. `cwd` is required to be a string there, and `parentId`
+ * keeps the orchestrating relationship for subagents; `updatedAt` is the
+ * snapshot's heartbeat time.
  *
- * A reader never sees a half-written file: the JSON lands in a sibling temp
- * file and is renamed over the target. Returns the snapshot's path.
+ * @param {LiveAgentSample} sample
+ * @param {string} updatedAt
+ * @returns {object}
+ */
+export function toRuntimeAgentSample(sample, updatedAt) {
+  return {
+    agentId: sample.id,
+    model: sample.model,
+    cwd: typeof sample.cwd === "string" ? sample.cwd : "",
+    kind: sample.kind,
+    status: sample.status,
+    updatedAt,
+    parentId: sample.parentId,
+  };
+}
+
+/**
+ * All identifiable live agents in neutral form, sorted deterministically by
+ * agentId. Agents with no id yet (a partially initialised Host record) are
+ * skipped: the shared writer rejects an empty `agentId` and one unidentified
+ * record must not poison the whole snapshot.
  *
- * @param {string} dir Board directory (the CLI's `--dir` / `UKB_DIR` / home).
- * @param {readonly LiveAgentSample[]} agents
+ * @param {Iterable<any> | null | undefined} agents
+ * @param {string} updatedAt
+ * @returns {Array<object>}
+ */
+export function collectRuntimeAgentSamples(agents, updatedAt) {
+  return collectLiveAgents(agents)
+    .filter((sample) => sample.id !== "")
+    .map((sample) => toRuntimeAgentSample(sample, updatedAt));
+}
+
+/**
+ * Build the versioned document owned by exactly one DSH writer.
+ *
+ * @param {string} writerId
+ * @param {Iterable<any> | null | undefined} agents
  * @param {Date} [now]
+ * @returns {object}
+ */
+export function runtimeAgentsSnapshot(writerId, agents, now = new Date()) {
+  const updatedAt = now.toISOString();
+  return {
+    schemaVersion: RUNTIME_SNAPSHOT_SCHEMA_VERSION,
+    source: DSH_RUNTIME_SOURCE,
+    writerId,
+    updatedAt,
+    agents: collectRuntimeAgentSamples(agents, updatedAt),
+  };
+}
+
+/**
+ * A unique, stable-per-instance writer id. The pid makes it easier to correlate
+ * a snapshot with a process; the random instance id keeps two DSH Hosts in the
+ * same process (or re-created after an HMR reload) from sharing a file.
+ *
+ * @param {number} [pid]
  * @returns {string}
  */
-export function writeLiveAgentsSnapshot(dir, agents, now = new Date()) {
-  const ukbDir = join(dir, ".ukb");
-  const target = join(ukbDir, "live-agents.json");
-  const temp = join(
-    ukbDir,
-    `.live-agents.json.tmp-${process.pid}-${randomUUID().slice(0, 8)}`,
-  );
-  mkdirSync(ukbDir, { recursive: true });
-  const body = `${JSON.stringify(
-    { updatedAt: now.toISOString(), agents },
-    null,
-    2,
-  )}\n`;
-  try {
-    writeFileSync(temp, body, "utf8");
-    renameSync(temp, target);
-  } catch (error) {
+export function createRuntimeWriterId(pid = process.pid) {
+  return `dsh:${pid}:${randomUUID()}`;
+}
+
+/**
+ * Create the per-Host runtime snapshot reporter.
+ *
+ * The reporter never throws to its caller: a missing Host API, a failing
+ * `list()`, or an unwritable snapshot directory is contained and reported once
+ * per failure streak. A successful heartbeat resets that latch. On dispose it
+ * stops its timer and writes an empty snapshot for its OWN writer — the same
+ * clear semantics as Pi's heartbeat and the CLI's `ukb heartbeat --clear` —
+ * leaving every other writer file untouched.
+ *
+ * @param {{
+ *   dir?: string | (() => string),
+ *   agents?: { list?: () => Iterable<any> } | null,
+ *   now?: () => Date,
+ *   pid?: number,
+ *   writerId?: string,
+ *   intervalMs?: number,
+ *   logger?: { warn?: (message: string) => void } | null,
+ *   write?: (dir: string, snapshot: object) => unknown,
+ *   setInterval?: typeof setInterval,
+ *   clearInterval?: typeof clearInterval,
+ * }} [options]
+ */
+export function createDshRuntimeReporter(options = {}) {
+  const configuredDir = options.dir;
+  const dirOf =
+    typeof configuredDir === "function"
+      ? configuredDir
+      : () => configuredDir || process.env.UKB_DIR?.trim() || homedir();
+  const now = options.now ?? (() => new Date());
+  const intervalMs = options.intervalMs ?? LIVE_AGENTS_INTERVAL_MS;
+  const write = options.write ?? writeRuntimeAgentSnapshot;
+  const schedule = options.setInterval ?? setInterval;
+  const unschedule = options.clearInterval ?? clearInterval;
+  const logger = options.logger;
+  const writerId = options.writerId ?? createRuntimeWriterId(options.pid);
+  /** @type {ReturnType<typeof setInterval> | null} */
+  let timer = null;
+  let hasPublished = false;
+  let disposed = false;
+  let warned = false;
+
+  /** @param {unknown} error */
+  const warn = (error) => {
+    if (warned) return;
+    warned = true;
     try {
-      unlinkSync(temp);
+      logger?.warn?.(
+        `[ukb] runtime agent snapshot reporter failed (${
+          error instanceof Error ? error.message : String(error)
+        }); the board will fall back to board-derived counts.`,
+      );
     } catch {
-      // The temp file may never have been created; the original error wins.
+      // Diagnostics are best-effort; telemetry must never break the plugin.
     }
-    throw error;
-  }
-  return target;
+  };
+
+  const hasListApi = () => {
+    try {
+      const service = options.agents;
+      return (
+        service !== null &&
+        service !== undefined &&
+        typeof service.list === "function"
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  /**
+   * Poll once and replace this writer's snapshot. Returns whether a snapshot
+   * was written. Missing Host API is silently skipped (there is nothing to
+   * report); real list/write failures are contained and warned once.
+   */
+  const report = () => {
+    if (disposed) return false;
+    try {
+      const service = options.agents;
+      if (
+        service === null ||
+        service === undefined ||
+        typeof service.list !== "function"
+      ) {
+        return false;
+      }
+      const snapshot = runtimeAgentsSnapshot(writerId, service.list(), now());
+      write(dirOf(), snapshot);
+      hasPublished = true;
+      warned = false;
+      return true;
+    } catch (error) {
+      warn(error);
+      return false;
+    }
+  };
+
+  const start = () => {
+    if (disposed || timer !== null) return;
+    // An older / partial Host without list(): stay absent instead of claiming
+    // an empty runtime, so readers can still fall back to board-derived counts.
+    if (!hasListApi()) return;
+    report();
+    if (disposed || timer !== null) return;
+    timer = schedule(report, intervalMs);
+    timer?.unref?.();
+  };
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    if (timer !== null) {
+      unschedule(timer);
+      timer = null;
+    }
+    if (!hasPublished) return;
+    try {
+      // Empty agents is the shared "writer cleared" protocol; never delete or
+      // rewrite another harness's or another DSH instance's writer.
+      write(dirOf(), runtimeAgentsSnapshot(writerId, [], now()));
+    } catch (error) {
+      warn(error);
+    }
+  };
+
+  return { writerId, start, report, dispose };
 }
 
 /**

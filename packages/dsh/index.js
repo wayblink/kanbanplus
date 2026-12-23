@@ -27,12 +27,7 @@ import {
 } from "./src/args.js";
 import { readUkbConfig } from "./src/config.js";
 import { renderGuidance, resolveGuidance } from "./src/guidance.js";
-import {
-  LIVE_AGENTS_INTERVAL_MS,
-  collectLiveAgents,
-  modelArgsFor,
-  writeLiveAgentsSnapshot,
-} from "./src/live-agents.js";
+import { createDshRuntimeReporter, modelArgsFor } from "./src/live-agents.js";
 import { resolveUkb } from "./src/resolve.js";
 import {
   WEB_ARGS,
@@ -208,42 +203,28 @@ export function apply(ctx, rowConfig = {}) {
     ctx.logger?.info?.(`[ukb] using ${cli.source}`);
   }
 
-  /* ----------------------- live agents (2s heartbeat) ---------------------- */
+  /* ---------------- live agents (runtime writer heartbeat) ----------------- */
 
-  // `kb board --pulse` learns who is actually working from a small snapshot,
-  // not from the board's own columns. The Host is the only one that can see its
-  // agents, so while this plugin is loaded it refreshes
-  // `<board>/.ukb/live-agents.json` every couple of seconds. Every live DSH
-  // agent is reported — running and idle, main sessions and subagents — so the
-  // cockpit can show both the running total and the idle background.
+  // `kb board --pulse` learns who is actually working from the merged
+  // `<board>/.ukb/runtime-agents/*.json` snapshots, not from the board's own
+  // columns. While loaded, this Host instance refreshes its own writer every
+  // two seconds with every live DSH agent — running and idle, main sessions
+  // and subagents. A unique writerId per instance keeps concurrent DSH Hosts
+  // and other harnesses from overwriting each other; the shared reader owns
+  // the 60-second TTL.
   //
-  // A failed write (read-only home, full disk, host API change) must never take
-  // the Host down: warn once, keep polling quietly.
-  const agentsService = ctx.agents;
-  if (agentsService !== undefined && agentsService !== null) {
-    const dir = process.env.UKB_DIR?.trim() || homedir();
-    let warned = false;
-    const reportLiveAgents = () => {
-      try {
-        const agents = agentsService.list?.() ?? [];
-        writeLiveAgentsSnapshot(dir, collectLiveAgents(agents));
-      } catch (error) {
-        if (warned) return;
-        warned = true;
-        ctx.logger?.warn?.(
-          `[ukb] live agent reporter failed (${
-            error instanceof Error ? error.message : String(error)
-          }); the board will fall back to board-derived counts.`,
-        );
-      }
-    };
-    reportLiveAgents();
-    const timer = setInterval(reportLiveAgents, LIVE_AGENTS_INTERVAL_MS);
-    // The interval alone must not keep a process alive; the Host clears it on
-    // dispose anyway, this is only a safety net for a missed effect cleanup.
-    timer.unref?.();
-    ctx.effect(() => () => clearInterval(timer));
-  }
+  // Missing host APIs and failed writes (read-only home, full disk, host API
+  // change) must never take the Host or the board tools down: the reporter
+  // warns once per failure streak and the rest of the plugin keeps working.
+  const runtimeReporter = createDshRuntimeReporter({
+    dir: process.env.UKB_DIR?.trim() || homedir(),
+    agents: ctx.agents,
+    logger: ctx.logger,
+  });
+  runtimeReporter.start();
+  // The reporter unrefs its own interval so it cannot keep the process alive;
+  // this effect cleans up the timer and clears only this Host's own writer.
+  ctx.effect(() => () => runtimeReporter.dispose());
 
   /** @param {readonly string[]} argv @param {AbortSignal | undefined} signal */
   const invoke = async (argv, signal) => {
