@@ -13,31 +13,42 @@
  *   B2. The server's 30s sampler has written today's UTC shard; the pulse
  *      exposes the sampled running count with gaps preserved.
  *   C1. Real Claude Code SubagentStop + SessionEnd clear its two writers:
- *      Claude's agents, counts and model contribution vanish immediately while
- *      the other three harnesses keep reporting. The fresh empty writers stay
- *      in `sources` until their TTL expires (the protocol invariant).
+ *      Claude's agents, counts and model contribution are excluded on the next
+ *      successful read while the other three harnesses keep reporting. The
+ *      fresh empty writers stay in `sources` until their TTL expires (the
+ *      protocol invariant).
  *   C2. Those cleared snapshots are aged past 60s: the reader prunes them and
  *      the closed harness leaves `sources`; the other harnesses stay intact.
  *   D. Read-only presence check of the host's installed harnesses. No
- *      interactive client or external account is started.
+ *      host binary is executed and no interactive client or external account
+ *      is started.
  *
- * Everything runs inside a throwaway directory with an isolated HOME. The
- * real ~/.ukb, ~/.config/ukb and harness config are never used. The directory
- * is removed in finally.
+ * This joins the host ADAPTER entry points (the DSH reporter, the Pi heartbeat
+ * module and the installed Claude Code / Codex hook commands), not four
+ * interactive clients. It needs Node 26, a built workspace and Playwright
+ * Chromium; run `pnpm -r build` first.
  *
- * Run after `pnpm -r build`:
- *   node scripts/smoke-multi-harness.mjs
+ * Everything runs inside a throwaway directory with an isolated HOME and
+ * USERPROFILE. The real ~/.ukb, ~/.config/ukb and harness config are never
+ * used. Temporary `kb web` runs from an empty temp cwd behind random-token
+ * auth. Cleanup is awaited before `[PASS]`; a cleanup (or interrupt) failure
+ * makes the process exit non-zero.
+ *
+ * Run: node scripts/smoke-multi-harness.mjs
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   accessSync,
+  appendFileSync,
   constants,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
 } from "node:fs";
@@ -56,7 +67,6 @@ const PI_HEARTBEAT = join(
   "packages/pi/extensions/using-kanban/runtime-heartbeat.ts",
 );
 const HOST_PATH = process.env.PATH ?? "";
-const TOKEN = "smoke-runtime-token";
 const PROJECT = "demo";
 const TTL_MS = 60_000;
 
@@ -68,6 +78,10 @@ let browser = null;
 let dshReporter = null;
 let piHeartbeat = null;
 let exitCode = 0;
+let interruptedBy = null;
+let cleanupPromise = null;
+/** Children whose process is known to be gone (including failed spawns). */
+const goneChildren = new WeakSet();
 
 function log(message = "") {
   console.log(message);
@@ -104,38 +118,237 @@ function findOnPath(name) {
   return null;
 }
 
-function removeQuietly(path) {
-  rmSync(path, { recursive: true, force: true });
+function formatLocalClock(timestamp) {
+  const date = new Date(timestamp);
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-function stopServer(child) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) {
-    return Promise.resolve();
-  }
-  return new Promise((resolveStop) => {
-    const timer = setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // already gone
+function isChildGone(child) {
+  return (
+    child.exitCode !== null ||
+    child.signalCode !== null ||
+    goneChildren.has(child)
+  );
+}
+
+/** Version from a package.json next to (or one level above) an executable. */
+function readPackageVersion(executable) {
+  try {
+    const real = realpathSync(executable);
+    for (const candidate of [
+      join(dirname(real), "package.json"),
+      join(dirname(real), "..", "package.json"),
+    ]) {
+      if (!existsSync(candidate)) continue;
+      const parsed = JSON.parse(readFileSync(candidate, "utf8"));
+      if (typeof parsed.version === "string" && parsed.version !== "") {
+        return typeof parsed.name === "string" && parsed.name !== ""
+          ? `${parsed.name}@${parsed.version}`
+          : parsed.version;
       }
-      resolveStop();
-    }, 5_000);
-    const done = () => {
-      clearTimeout(timer);
-      child.off("exit", done);
-      resolveStop();
+    }
+  } catch {
+    // A missing/unreadable package.json just means "version unknown".
+  }
+  return null;
+}
+
+/** Read the XML plist as text; do not launch plutil or any other host tool. */
+function readAppVersion(plistPath) {
+  try {
+    const text = readFileSync(plistPath, "utf8");
+    const match = text.match(
+      /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/u,
+    );
+    return match ? match[1].trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Stop a spawned child and wait for its real `exit`/`close` event. SIGKILL is
+ * a fallback, not a promise: we still wait for the process to be gone, and
+ * reject cleanup if it does not exit — the caller then refuses to report PASS.
+ */
+function stopServer(child) {
+  if (!child || isChildGone(child)) return Promise.resolve();
+  return new Promise((resolveStop, rejectStop) => {
+    let settled = false;
+    let graceTimer = null;
+    let killTimer = null;
+    const onGone = () => {
+      goneChildren.add(child);
+      finish();
     };
-    child.once("exit", done);
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      if (graceTimer !== null) clearTimeout(graceTimer);
+      if (killTimer !== null) clearTimeout(killTimer);
+      child.off("exit", onGone);
+      child.off("close", onGone);
+      child.off("error", onGone);
+      if (error) rejectStop(error);
+      else resolveStop();
+    };
+    child.once("exit", onGone);
+    child.once("close", onGone);
+    child.once("error", onGone);
     try {
       child.kill("SIGTERM");
-    } catch {
-      done();
+    } catch (error) {
+      finish(error instanceof Error ? error : new Error(String(error)));
+      return;
     }
+    graceTimer = setTimeout(() => {
+      if (settled) return;
+      if (isChildGone(child)) {
+        onGone();
+        return;
+      }
+      try {
+        child.kill("SIGKILL");
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
+      killTimer = setTimeout(() => {
+        finish(
+          new Error(
+            `kb web (pid ${child.pid ?? "unknown"}) did not exit after SIGKILL`,
+          ),
+        );
+      }, 5_000);
+    }, 5_000);
+    if (isChildGone(child)) onGone();
   });
 }
 
+/**
+ * One ordered, idempotent cleanup pass shared by normal completion, failure
+ * and signal handlers. Each step is awaited; errors are collected and force a
+ * non-zero exit instead of being logged as an afterthought.
+ */
+function runCleanup() {
+  if (cleanupPromise !== null) return cleanupPromise;
+  cleanupPromise = (async () => {
+    const errors = [];
+    const step = async (name, action, successMessage) => {
+      try {
+        await action();
+        log(`[cleanup] ${successMessage}`);
+      } catch (error) {
+        exitCode = 1;
+        const detail =
+          error instanceof Error
+            ? (error.stack ?? error.message)
+            : String(error);
+        errors.push(`${name}: ${detail}`);
+        log(`[cleanup] ${name} FAILED: ${detail}`);
+      }
+    };
+    await step(
+      "Pi heartbeat shutdown",
+      async () => {
+        const heartbeat = piHeartbeat;
+        piHeartbeat = null;
+        if (heartbeat) await heartbeat.shutdown();
+      },
+      "Pi heartbeat stopped",
+    );
+    await step(
+      "DSH reporter dispose",
+      () => {
+        const reporter = dshReporter;
+        dshReporter = null;
+        if (reporter) reporter.dispose();
+      },
+      "DSH reporter disposed",
+    );
+    await step(
+      "browser close",
+      async () => {
+        const current = browser;
+        browser = null;
+        if (current) await current.close();
+      },
+      "browser closed",
+    );
+    await step(
+      "kb web stop",
+      async () => {
+        const child = server;
+        server = null;
+        if (!child) return;
+        await stopServer(child);
+        assert.ok(
+          isChildGone(child),
+          `kb web (pid ${child.pid ?? "unknown"}) is still running after stop`,
+        );
+      },
+      "kb web exited and was awaited",
+    );
+    if (workDir) {
+      const dir = workDir;
+      await step(
+        "remove throwaway workdir",
+        () => {
+          rmSync(dir, {
+            recursive: true,
+            force: true,
+            maxRetries: 5,
+            retryDelay: 100,
+          });
+          assert.equal(
+            existsSync(dir),
+            false,
+            `${dir} still exists after removal`,
+          );
+          workDir = null;
+        },
+        `removed throwaway workdir ${dir}`,
+      );
+    }
+    if (errors.length > 0) {
+      exitCode = 1;
+      log(`[cleanup] finished with ${errors.length} error(s)`);
+    } else {
+      log("[cleanup] all resources stopped; throwaway workdir is gone");
+    }
+    return errors;
+  })();
+  return cleanupPromise;
+}
+
+function handleSignal(signal) {
+  if (interruptedBy !== null) {
+    // A second interrupt means the operator wants out immediately.
+    process.exit(1);
+  }
+  interruptedBy = signal;
+  exitCode = 1;
+  log(`\n[interrupt] ${signal} received; cleaning up in order`);
+  void runCleanup().then(() => {
+    console.error(`\n[FAIL] interrupted by ${signal}`);
+    process.exit(exitCode === 0 ? 1 : exitCode);
+  });
+}
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => handleSignal(signal));
+}
+
 async function main() {
+  if (process.platform === "win32") {
+    // HOME/XDG do not isolate Windows; USERPROFILE/HOMEDRIVE/HOMEPATH and
+    // APPDATA/LOCALAPPDATA would each need proof. Refuse before writing
+    // anything rather than risk touching the operator's real harness config.
+    throw new Error(
+      "smoke-multi-harness requires a POSIX host: Windows HOME/USERPROFILE isolation is not verified; refusing before creating any temporary files",
+    );
+  }
   for (const required of [
     CLI,
     CLI_HOOK,
@@ -157,26 +370,36 @@ async function main() {
   const boardDir = join(workDir, "board");
   const projectDir = join(workDir, "project");
   const homeDir = join(workDir, "home");
+  const webCwd = join(workDir, "web");
   for (const dir of [
     boardDir,
     projectDir,
     homeDir,
+    webCwd,
     join(projectDir, PROJECT),
   ]) {
     mkdirSync(dir, { recursive: true });
   }
 
   // Never let the smoke inherit the operator's server, credentials, storage
-  // or harness config location. HOME + XDG_CONFIG_HOME isolate ~/.config/ukb
-  // and ~/.codex; UKB_DIR points every child at the temporary board.
+  // or harness config location. Node's os.homedir() prefers USERPROFILE on
+  // Windows, while HOME + XDG_* cover POSIX; set both and clear the Windows
+  // drive/path pair so no child can fall back to the real user's profile.
+  // UKB_DIR points every child at the temporary board.
   const childEnv = { ...process.env };
   for (const key of Object.keys(childEnv)) {
     if (key.startsWith("UKB_") || key === "DATABASE_URL") delete childEnv[key];
   }
   delete childEnv.CODEX_HOME;
+  delete childEnv.HOMEDRIVE;
+  delete childEnv.HOMEPATH;
   Object.assign(childEnv, {
     HOME: homeDir,
+    USERPROFILE: homeDir,
     XDG_CONFIG_HOME: join(homeDir, ".config"),
+    XDG_DATA_HOME: join(homeDir, ".local", "share"),
+    XDG_STATE_HOME: join(homeDir, ".local", "state"),
+    XDG_CACHE_HOME: join(homeDir, ".cache"),
     UKB_DIR: boardDir,
     UKB_AGENT: "smoke-3907",
     UKB_AGENT_TYPE: "agent",
@@ -275,6 +498,11 @@ async function main() {
       assert.ok(hook, `${label} ${event} has no runtime-heartbeat command`);
       assert.equal(hook.type, "command", `${label} ${event} hook type`);
       assert.equal(hook.timeout, 2, `${label} ${event} hook timeout`);
+      assert.notEqual(
+        hook.async,
+        true,
+        `${label} ${event} must stay synchronous so a late hook cannot overwrite a cleared writer`,
+      );
     }
   }
   ok(
@@ -348,6 +576,48 @@ async function main() {
       ).toISOString(),
     };
   };
+  const historyDir = join(boardDir, ".ukb", "runtime-history");
+  const shardNameForTimestamp = (ts) =>
+    `${new Date(ts).toISOString().slice(0, 10)}.jsonl`;
+  /**
+   * Read every shard in the temporary board and pin each record to the shard
+   * named after its own UTC timestamp. Any mix-up is a hard failure, not a
+   * silent pass through whatever files happen to exist.
+   */
+  const readHistoryRecords = () => {
+    if (!existsSync(historyDir)) return [];
+    const records = [];
+    const names = readdirSync(historyDir)
+      .filter((name) => /^\d{4}-\d{2}-\d{2}\.jsonl$/u.test(name))
+      .sort();
+    for (const name of names) {
+      const text = readFileSync(join(historyDir, name), "utf8");
+      for (const line of text.split("\n")) {
+        if (line.trim() === "") continue;
+        const record = JSON.parse(line);
+        assert.equal(record.schemaVersion, 1, `${name} schemaVersion`);
+        assert.ok(
+          Number.isFinite(Date.parse(record.ts)),
+          `${name} has an invalid ts ${JSON.stringify(record.ts)}`,
+        );
+        assert.equal(
+          new Date(record.ts).toISOString().slice(0, 10),
+          name.slice(0, 10),
+          `sample ts ${record.ts} must live in the shard named after its UTC day`,
+        );
+        records.push({ ...record, file: name });
+      }
+    }
+    return records;
+  };
+  const appendHistoryRecord = (record) => {
+    mkdirSync(historyDir, { recursive: true });
+    appendFileSync(
+      join(historyDir, shardNameForTimestamp(record.ts)),
+      `${JSON.stringify(record)}\n`,
+      "utf8",
+    );
+  };
 
   const hookCwd = join(projectDir, PROJECT);
   const claudeMain = "claude-smoke-session";
@@ -372,10 +642,31 @@ async function main() {
     "deepseek/deepseek-v4.1-flash-working",
   ]);
 
-  // Start the real built `kb web` process on an OS-assigned loopback port.
+  // Accounts make reads token-gated even on loopback, so `--auth on` really
+  // protects `/api/insights` instead of leaving the loopback read exemption
+  // open. The token and password are fresh for every run and never logged.
+  const token = randomBytes(16).toString("hex");
+  const password = randomBytes(16).toString("hex");
+  runCli(["user", "add", "smoke", "--password-stdin"], {
+    input: `${password}\n`,
+  });
+
+  // Start the real built `kb web` process on an OS-assigned loopback port,
+  // from an empty temporary cwd so its default doc roots never include the
+  // real repository. Capture the real token-bearing banner URL.
   let serverStdout = "";
   let serverStderr = "";
+  let serverRuntimeError = null;
   const serverUrl = await new Promise((resolveUrl, rejectUrl) => {
+    let settled = false;
+    let timer = null;
+    const finish = (error, url) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      if (error) rejectUrl(error);
+      else resolveUrl(url);
+    };
     server = spawn(
       process.execPath,
       [
@@ -387,47 +678,90 @@ async function main() {
         "0",
         "--no-open",
         "--auth",
-        "off",
+        "on",
         "--token",
-        TOKEN,
+        token,
       ],
-      { cwd: ROOT, env: childEnv, stdio: ["ignore", "pipe", "pipe"] },
+      { cwd: webCwd, env: childEnv, stdio: ["ignore", "pipe", "pipe"] },
     );
-    const timer = setTimeout(() => {
-      rejectUrl(
+    const child = server;
+    child.once("exit", () => goneChildren.add(child));
+    child.once("close", () => goneChildren.add(child));
+    child.on("error", (error) => {
+      goneChildren.add(child);
+      serverRuntimeError = error;
+      finish(
         new Error(
-          `kb web did not print its URL within 20s\nstdout: ${serverStdout}\nstderr: ${serverStderr}`,
+          `kb web failed to spawn or reported an error: ${error.message}\nstdout: ${serverStdout}\nstderr: ${serverStderr}`,
         ),
       );
-    }, 20_000);
-    const finish = (url) => {
-      clearTimeout(timer);
-      resolveUrl(url);
-    };
-    server.stdout.setEncoding("utf8");
-    server.stdout.on("data", (chunk) => {
-      serverStdout += chunk;
-      const match = serverStdout.match(/KanbanPlus\s+—\s+(https?:\/\/\S+)/u);
-      if (match && server) finish(match[1]);
     });
-    server.stderr.setEncoding("utf8");
-    server.stderr.on("data", (chunk) => {
-      serverStderr += chunk;
-    });
-    server.once("exit", (code, signal) => {
-      clearTimeout(timer);
-      rejectUrl(
+    child.once("exit", (code, signal) => {
+      finish(
         new Error(
           `kb web exited before reporting a URL (code ${code}, signal ${signal})\nstdout: ${serverStdout}\nstderr: ${serverStderr}`,
         ),
       );
     });
+    child.once("close", (code, signal) => {
+      finish(
+        new Error(
+          `kb web closed before reporting a URL (code ${code}, signal ${signal})\nstdout: ${serverStdout}\nstderr: ${serverStderr}`,
+        ),
+      );
+    });
+    timer = setTimeout(() => {
+      finish(
+        new Error(
+          `kb web did not print its URL within 20s\nstdout: ${serverStdout}\nstderr: ${serverStderr}`,
+        ),
+      );
+    }, 20_000);
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      serverStdout += chunk;
+      const match = serverStdout.match(/KanbanPlus\s+—\s+(https?:\/\/\S+)/u);
+      if (match) finish(null, match[1]);
+    });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      serverStderr += chunk;
+    });
   });
+  assert.equal(
+    new URL(serverUrl).searchParams.get("token"),
+    token,
+    "the captured kb web banner URL must carry the generated random token",
+  );
   const serverOrigin = new URL(serverUrl).origin;
-  ok(`real kb web is listening at ${serverOrigin} (token-gated URL captured)`);
+  {
+    const denied = await fetch(
+      `${serverOrigin}/api/insights?days=30&tz=Asia%2FShanghai`,
+    );
+    await denied.body?.cancel();
+    assert.equal(
+      denied.status,
+      401,
+      "GET /api/insights without a token must be rejected (no anonymous read)",
+    );
+  }
+  ok(
+    `real kb web is listening at ${serverOrigin} from a temp cwd; random-token URL captured, tokenless GET /api/insights → 401`,
+  );
+  assert.equal(serverRuntimeError, null, "kb web emitted an early error");
 
-  browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ locale: "en-US" });
+  browser = await chromium.launch({
+    headless: true,
+    // Playwright installs its own SIGINT handler that exits(130) before our
+    // cleanup can finish. Keep signal ownership in this script only.
+    handleSIGINT: false,
+    handleSIGTERM: false,
+    handleSIGHUP: false,
+  });
+  const context = await browser.newContext({
+    locale: "en-US",
+    timezoneId: Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC",
+  });
   const page = await context.newPage();
   const pageErrors = [];
   page.on("pageerror", (error) => pageErrors.push(String(error)));
@@ -436,6 +770,7 @@ async function main() {
   const fetchInsights = async () => {
     const response = await fetch(
       `${serverOrigin}/api/insights?days=30&tz=Asia%2FShanghai`,
+      { headers: { authorization: `Bearer ${token}` } },
     );
     assert.equal(
       response.status,
@@ -561,6 +896,39 @@ async function main() {
       `Playwright: "Board estimated", "Doing owners (estimated)", "${cockpit.updated}" (fetched, not snapshot time), no "Runtime live", no harness chips`,
     );
   }
+  // The sampler ticks once at server start, while stage A has no snapshot at
+  // all. That tick must be an explicit gap marker, not a fabricated zero.
+  let stageAMissing = null;
+  const stageAHistoryDeadline = Date.now() + 5_000;
+  while (Date.now() < stageAHistoryDeadline) {
+    stageAMissing = readHistoryRecords().find(
+      (record) => record.missing === true,
+    );
+    if (stageAMissing) break;
+    await delay(100);
+  }
+  assert.ok(
+    stageAMissing,
+    "stage A: the sampler wrote no missing:true gap marker while no snapshot existed",
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(stageAMissing, "running"),
+    false,
+    "a stage A gap marker must not carry running:0",
+  );
+  const stageBStartedAt = Date.now();
+  assert.ok(
+    Date.parse(stageAMissing.ts) <= stageBStartedAt,
+    `stage A gap marker ts ${stageAMissing.ts} must precede stage B reporting`,
+  );
+  assert.equal(
+    stageAMissing.file,
+    shardNameForTimestamp(stageAMissing.ts),
+    "stage A gap marker must live in the UTC-day shard named by its own ts",
+  );
+  ok(
+    `stage A gap: sampler wrote missing:true (no running field) at ${stageAMissing.ts} into ${stageAMissing.file}`,
+  );
 
   // ------------------------------------------------------------------ B
   stage(
@@ -799,7 +1167,7 @@ async function main() {
   );
 
   await page.reload({ waitUntil: "domcontentloaded" });
-  const cockpitB = await waitCockpit({
+  let cockpitB = await waitCockpit({
     state: "runtime",
     active: 6,
     harness: "Harness sources: claude-code, codex, dsh, pi",
@@ -814,64 +1182,404 @@ async function main() {
   assert.deepEqual(cockpitB.models, { Claude: 3, DeepSeek: 2, GPT: 1 });
   assert.match(cockpitB.updated ?? "", /^Updated \d{2}:\d{2}:\d{2}$/u);
   assert.equal(cockpitB.runtimeLiveShown, true);
+  // The label must be the snapshot's own UTC instant rendered in local time,
+  // not the moment the page received the response. A live 2s writer may tick
+  // between the page fetch and our API read, so retry until both agree; also
+  // require the snapshot to be at least a full second old at read time.
+  let clockProof = null;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (attempt > 0) {
+      await delay(61 + (attempt % 7) * 43);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      cockpitB = await waitCockpit({
+        state: "runtime",
+        active: 6,
+        harness: "Harness sources: claude-code, codex, dsh, pi",
+      });
+    }
+    const insightsClock = await fetchInsights();
+    if (
+      insightsClock.live.source !== "runtime" ||
+      typeof insightsClock.live.updatedAt !== "string"
+    ) {
+      continue;
+    }
+    const shown = cockpitB.updated ?? "";
+    const expected = `Updated ${formatLocalClock(insightsClock.live.updatedAt)}`;
+    const ageMs = Date.now() - Date.parse(insightsClock.live.updatedAt);
+    if (shown === expected && ageMs >= 1_000) {
+      clockProof = {
+        shown,
+        updatedAt: insightsClock.live.updatedAt,
+        ageMs,
+      };
+      break;
+    }
+  }
+  assert.ok(
+    clockProof,
+    "Playwright Updated label never matched the API live.updatedAt formatted in local time with a >1s-old snapshot",
+  );
+  assert.equal(
+    clockProof.shown,
+    `Updated ${formatLocalClock(clockProof.updatedAt)}`,
+    "the cockpit clock must be the snapshot instant",
+  );
+  assert.ok(
+    clockProof.ageMs >= 1_000,
+    "the cockpit clock proof needs a snapshot older than the page response",
+  );
+  assert.notEqual(
+    clockProof.shown,
+    `Updated ${formatLocalClock(Date.now())}`,
+    "the cockpit clock must not be the local receipt time",
+  );
+  assert.equal(cockpitB.badge, "Runtime live");
+  assert.equal(cockpitB.active, "6");
+  assert.deepEqual(cockpitB.models, { Claude: 3, DeepSeek: 2, GPT: 1 });
   assertNoPageErrors();
   ok(
     `Playwright: "Runtime live", "${cockpitB.harness}", active=${cockpitB.active}, "${cockpitB.note}", "${cockpitB.updated}", models=${JSON.stringify(
       cockpitB.models,
     )}`,
   );
+  ok(
+    `Playwright clock: "${clockProof.shown}" equals live.updatedAt ${clockProof.updatedAt} in local time; snapshot was ${clockProof.ageMs}ms old when read (not the response clock)`,
+  );
+
+  // expiresAt drives Stale, not updatedAt + ttlMs. Age ONLY the event-driven
+  // Codex writer (other writers keep refreshing), then load the page once.
+  // Its earliest deadline is ~9s away while the newest writer's ttlMs is a
+  // minute away; the page must switch to Stale on its own expiry timer.
+  {
+    const codexFile = snapshotFiles().find(
+      (file) => file.snapshot.writerId === codexWriter,
+    );
+    assert.ok(codexFile, "missing Codex snapshot before the expiry probe");
+    assert.equal(codexFile.snapshot.agents.length, 1);
+    const agedAtMs = Date.now() - 51_000;
+    const agedAt = new Date(agedAtMs).toISOString();
+    writeRuntimeAgentSnapshot(boardDir, {
+      ...codexFile.snapshot,
+      updatedAt: agedAt,
+      agents: codexFile.snapshot.agents.map((agent) => ({
+        ...agent,
+        updatedAt: agedAt,
+      })),
+    });
+    const expectedExpiry = new Date(agedAtMs + TTL_MS).toISOString();
+    let agedFrame = null;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      await page.reload({ waitUntil: "domcontentloaded" });
+      const cockpitAged = await waitCockpit({
+        state: "runtime",
+        active: 6,
+        harness: "Harness sources: claude-code, codex, dsh, pi",
+      });
+      const insightsAged = await fetchInsights();
+      if (
+        insightsAged.live.expiresAt === expectedExpiry &&
+        typeof insightsAged.live.updatedAt === "string" &&
+        Date.parse(insightsAged.live.updatedAt) - agedAtMs >= 20_000 &&
+        cockpitAged.updated ===
+          `Updated ${formatLocalClock(insightsAged.live.updatedAt)}`
+      ) {
+        agedFrame = { cockpitAged, insightsAged };
+        break;
+      }
+      await delay(80);
+    }
+    assert.ok(
+      agedFrame,
+      `the page never loaded a multi-writer frame whose expiresAt was ${expectedExpiry} while its updatedAt was still fresh`,
+    );
+    const { cockpitAged, insightsAged } = agedFrame;
+    assert.equal(cockpitAged.badge, "Runtime live");
+    const newestMs = Date.parse(insightsAged.live.updatedAt);
+    const expiresMs = Date.parse(insightsAged.live.expiresAt);
+    assert.equal(
+      insightsAged.live.expiresAt,
+      expectedExpiry,
+      "expiresAt must be the earliest writer's updatedAt + 60s",
+    );
+    assert.ok(
+      expiresMs < newestMs + TTL_MS - 10_000,
+      "expiresAt must be strictly earlier than the newest updatedAt + ttlMs",
+    );
+    const remainingMs = expiresMs - Date.now();
+    assert.ok(
+      remainingMs > 1_000,
+      `the expiry probe left only ${remainingMs}ms of live window`,
+    );
+    await page.waitForFunction(
+      () => document.querySelector(".cockpit")?.dataset.liveState === "stale",
+      null,
+      { timeout: Math.max(1_000, remainingMs + 5_000) },
+    );
+    const staleAt = Date.now();
+    assert.ok(
+      staleAt >= expiresMs,
+      `the page went Stale ${expiresMs - staleAt}ms before expiresAt`,
+    );
+    assert.ok(
+      staleAt - expiresMs <= 4_000,
+      `the page went Stale ${staleAt - expiresMs}ms after expiresAt; expected its own timer, not a later poll`,
+    );
+    assert.ok(
+      staleAt < newestMs + TTL_MS - 10_000,
+      "the page went Stale before the newest updatedAt + ttlMs, proving it used expiresAt",
+    );
+    const cockpitStale = await readCockpit();
+    assert.equal(cockpitStale.state, "stale");
+    assert.equal(cockpitStale.badge, "Stale");
+    assert.equal(cockpitStale.rowTag, "Stale · last known");
+    assert.equal(cockpitStale.active, "6");
+    // The SSE stream replays events on load, so the page may legitimately
+    // refresh its snapshot once (~1.2s) before the expiry. Compare Stale
+    // against the page's own displayed updatedAt instead of assuming the first
+    // frame is the final one; the page must still prefer expiresAt.
+    const staleClock = /^Updated (\d{2}):(\d{2}):(\d{2})$/u.exec(
+      cockpitStale.updated ?? "",
+    );
+    assert.ok(
+      staleClock,
+      `the Stale cockpit lost its snapshot clock: ${JSON.stringify(cockpitStale.updated)}`,
+    );
+    const nowDate = new Date();
+    let displayedUpdatedMs = new Date(
+      nowDate.getFullYear(),
+      nowDate.getMonth(),
+      nowDate.getDate(),
+      Number(staleClock[1]),
+      Number(staleClock[2]),
+      Number(staleClock[3]),
+    ).getTime();
+    if (displayedUpdatedMs > staleAt + 60_000) {
+      displayedUpdatedMs -= 24 * 60 * 60 * 1_000;
+    }
+    assert.ok(
+      displayedUpdatedMs <= staleAt,
+      `the Stale page displays a future snapshot clock ${cockpitStale.updated}`,
+    );
+    assert.ok(
+      staleAt < displayedUpdatedMs + TTL_MS - 10_000,
+      `Stale happened ${displayedUpdatedMs + TTL_MS - staleAt}ms before the page's displayed updatedAt + ttlMs; it must be using expiresAt`,
+    );
+    assertNoPageErrors();
+    ok(
+      `Playwright expiry: Stale ${staleAt - expiresMs}ms after the earliest expiresAt (${insightsAged.live.expiresAt}); the page's final "${cockpitStale.updated}" + ttlMs was still ${displayedUpdatedMs + TTL_MS - staleAt}ms away, so it used expiresAt`,
+    );
+    // Put Codex back before B2/C1 so the remaining stages still see six agents.
+    runHook(codexSettingsPath, "PreToolUse", {
+      session_id: codexMain,
+      hook_event_name: "PreToolUse",
+      cwd: hookCwd,
+      model: "openai/gpt-5.3-codex",
+    });
+    ok("Codex writer refreshed after the expiry probe");
+  }
 
   // ------------------------------------------------------------------ B2
-  stage(
-    "B2",
-    "the server sampler writes the day shard and the pulse exposes the running curve",
-  );
+  stage("B2", "sampler gaps, UTC shards, and the API/CLI runtimeSeries agree");
   {
     const deadline = Date.now() + 45_000;
     let series = null;
+    let point = null;
     while (Date.now() < deadline) {
       const insights = await fetchInsights();
       series = insights.runtimeSeries;
-      const points = (series?.segments ?? []).flat();
-      if (points.some((point) => point.running === 6)) break;
+      point =
+        (series?.segments ?? [])
+          .flat()
+          .find((candidate) => candidate.running === 6) ?? null;
+      if (point) break;
       await delay(500);
     }
-    const points = (series?.segments ?? []).flat();
     assert.equal(series?.intervalMs, 30_000);
     assert.ok(
-      points.some((point) => point.running === 6),
+      point,
       `runtimeSeries never recorded running=6 within 45s; last=${JSON.stringify(
         series,
       )}`,
     );
-    const day = new Date().toISOString().slice(0, 10);
-    const shard = join(boardDir, ".ukb", "runtime-history", `${day}.jsonl`);
-    assert.ok(existsSync(shard), `expected today's UTC shard ${shard}`);
-    const lines = readFileSync(shard, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
-    assert.ok(
-      lines.some(
-        (line) =>
-          line.running &&
-          Object.values(line.running).reduce((sum, value) => sum + value, 0) ===
-            6,
-      ),
-      "today's UTC shard has no running=6 sample",
+    const sampledBeforeInjection = readHistoryRecords();
+    const stageBSample = sampledBeforeInjection.find(
+      (record) =>
+        !record.missing &&
+        record.ts === point.ts &&
+        record.running &&
+        Object.values(record.running).reduce((sum, value) => sum + value, 0) ===
+          6,
     );
-    const pulseAfterSample = pulse();
-    assert.equal(pulseAfterSample.runtimeSeries?.intervalMs, 30_000);
     assert.ok(
-      (pulseAfterSample.runtimeSeries?.segments ?? [])
-        .flat()
-        .some((point) => point.running === 6),
-      "kb board --pulse did not carry the sampled running=6 point",
+      stageBSample,
+      `no history record running=6 at the API sample ts ${point.ts}`,
+    );
+    assert.equal(
+      stageBSample.file,
+      shardNameForTimestamp(stageBSample.ts),
+      "the stage B running=6 sample must sit in the shard named by its own UTC ts",
+    );
+    assert.ok(
+      Date.parse(stageBSample.ts) >= stageBStartedAt,
+      "the running=6 sample must belong to stage B, after reporting began",
+    );
+
+    // Inject one old good sample, a gap marker, and a second good sample only
+    // 30s later. 30s is inside the 45s jitter tolerance, so the ONLY reason
+    // the two good samples may not share a segment is the explicit gap marker.
+    const nowMs = Date.now();
+    const earlyGoodTs = new Date(nowMs - 100_000).toISOString();
+    const earlyGapTs = new Date(nowMs - 92_000).toISOString();
+    const earlySecondTs = new Date(nowMs - 70_000).toISOString();
+    appendHistoryRecord({
+      schemaVersion: 1,
+      ts: earlyGoodTs,
+      running: { [PROJECT]: 1 },
+    });
+    appendHistoryRecord({
+      schemaVersion: 1,
+      ts: earlyGapTs,
+      missing: true,
+    });
+    appendHistoryRecord({
+      schemaVersion: 1,
+      ts: earlySecondTs,
+      running: { [PROJECT]: 2 },
+    });
+    assert.ok(
+      Date.parse(earlySecondTs) - Date.parse(earlyGoodTs) < 45_000,
+      "the injected good samples must be inside the 45s jitter tolerance",
+    );
+
+    let apiSeries = null;
+    let pulseSeries = null;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      apiSeries = (await fetchInsights()).runtimeSeries;
+      pulseSeries = pulse().runtimeSeries;
+      if (
+        JSON.stringify(apiSeries?.segments) ===
+        JSON.stringify(pulseSeries?.segments)
+      ) {
+        break;
+      }
+      await delay(100);
+    }
+    assert.equal(apiSeries?.intervalMs, 30_000);
+    assert.equal(pulseSeries?.intervalMs, 30_000);
+    assert.deepEqual(
+      pulseSeries?.segments,
+      apiSeries?.segments,
+      "kb board --json --brief --pulse runtimeSeries.segments must be identical to GET /api/insights",
+    );
+
+    const historyAfter = readHistoryRecords();
+    const missingRecords = historyAfter.filter(
+      (record) => record.missing === true,
+    );
+    assert.ok(
+      missingRecords.some((record) => record.ts === stageAMissing.ts),
+      "stage A missing:true record disappeared from the shards",
+    );
+    assert.ok(
+      missingRecords.some((record) => record.ts === earlyGapTs),
+      "injected explicit gap marker is missing",
+    );
+    for (const record of missingRecords) {
+      assert.equal(
+        Object.prototype.hasOwnProperty.call(record, "running"),
+        false,
+        `missing record ${record.ts} must never be stored as running:0`,
+      );
+    }
+    assert.ok(
+      historyAfter.some(
+        (record) =>
+          record.ts === stageBSample.ts &&
+          !record.missing &&
+          Object.values(record.running ?? {}).reduce(
+            (sum, value) => sum + value,
+            0,
+          ) === 6,
+      ),
+      "the stage B running=6 record is no longer in its UTC shard",
+    );
+
+    const points = (apiSeries.segments ?? []).flat();
+    assert.ok(
+      points.some(
+        (candidate) =>
+          candidate.ts === stageBSample.ts && candidate.running === 6,
+      ),
+      "API runtimeSeries lost the sampled running=6 point",
+    );
+    assert.ok(
+      points.some(
+        (candidate) => candidate.ts === earlyGoodTs && candidate.running === 1,
+      ) &&
+        points.some(
+          (candidate) =>
+            candidate.ts === earlySecondTs && candidate.running === 2,
+        ),
+      "the injected good samples must appear in runtimeSeries",
+    );
+    const missingMs = new Set(
+      missingRecords.map((record) => Date.parse(record.ts)),
+    );
+    assert.ok(
+      points.every((candidate) => !missingMs.has(Date.parse(candidate.ts))),
+      "a missing sample must never be plotted as running:0",
+    );
+    const gapMs = Date.parse(earlyGapTs);
+    assert.ok(
+      (apiSeries.segments ?? []).every(
+        (segment) =>
+          !(
+            segment.some((candidate) => Date.parse(candidate.ts) < gapMs) &&
+            segment.some((candidate) => Date.parse(candidate.ts) > gapMs)
+          ),
+      ),
+      "an explicit missing marker must split segments even within the 45s jitter tolerance",
+    );
+    const segmentIndexFor = (ts) =>
+      apiSeries.segments.findIndex((segment) =>
+        segment.some((candidate) => candidate.ts === ts),
+      );
+    const earlyGoodSegment = segmentIndexFor(earlyGoodTs);
+    const earlySecondSegment = segmentIndexFor(earlySecondTs);
+    assert.ok(
+      earlyGoodSegment >= 0 &&
+        earlySecondSegment >= 0 &&
+        earlyGoodSegment !== earlySecondSegment,
+      "the two good samples around the explicit gap must be in different segments",
+    );
+    assert.ok(
+      apiSeries.segments.length >= 2,
+      "gap plus later samples must yield at least two segments",
+    );
+    assert.ok(
+      apiSeries.segments.every(
+        (segment) =>
+          Array.isArray(segment) &&
+          segment.length > 0 &&
+          segment.every(
+            (candidate) =>
+              typeof candidate.ts === "string" &&
+              typeof candidate.running === "number" &&
+              candidate.missing === undefined,
+          ),
+      ),
+      "runtimeSeries.segments must be a 2D array of {ts, running} points",
     );
     ok(
-      `runtimeSeries: intervalMs=30000, segments=${series.segments.length}, points include running=6; UTC shard ${day}.jsonl contains the sample`,
+      `runtimeSeries: intervalMs=30000, segments=${apiSeries.segments.length}; stage A missing @${stageAMissing.ts} (${stageAMissing.file}); stage B running=6 @${stageBSample.ts} (${stageBSample.file})`,
     );
-    ok("kb board --json --brief --pulse carries the same runtimeSeries");
+    ok(
+      `gap semantics: good @${earlyGoodTs} + missing @${earlyGapTs} + good @${earlySecondTs} only 30s apart stay in separate segments; missing records never carry running:0`,
+    );
+    ok(
+      "kb board --json --brief --pulse carries the exact same runtimeSeries.segments as GET /api/insights",
+    );
   }
 
   // ------------------------------------------------------------------ C1
@@ -932,7 +1640,7 @@ async function main() {
       ],
     );
     ok(
-      "merged reader: Claude Code agents immediately gone; the other four agents intact; the fresh empty writer still counts as a source until TTL",
+      "merged reader: Claude Code agents excluded by this successful read; the other four agents intact; the fresh empty writer still counts as a source until TTL",
     );
 
     const insightsC1 = await fetchInsights();
@@ -1046,32 +1754,17 @@ async function main() {
   // ------------------------------------------------------------------ D
   stage(
     "D",
-    "host-installed harnesses (read-only presence, no interactive clients started)",
+    "host-installed harnesses (strictly read-only presence; no host command executed)",
   );
   const installed = {};
   for (const name of HOST_HARNESSES) installed[name] = findOnPath(name);
   const dshApp = "/Applications/DeepSeek Harness.app";
   const dshPlist = join(dshApp, "Contents", "Info.plist");
-  let dshVersion = null;
-  if (existsSync(dshApp)) {
-    const probe = spawnSync(
-      "plutil",
-      ["-extract", "CFBundleShortVersionString", "raw", dshPlist],
-      { encoding: "utf8", timeout: 5_000 },
-    );
-    dshVersion = probe.status === 0 ? probe.stdout.trim() : null;
-  }
-  // `pi --version` is a plain read-only version print. The claude/codex
-  // binaries on this host are wrappers whose --version probe was killed by the
-  // environment (exit 137), so the smoke records their resolved paths only.
-  let piVersion = null;
-  if (installed.pi) {
-    const probe = spawnSync(installed.pi, ["--version"], {
-      encoding: "utf8",
-      timeout: 8_000,
-    });
-    piVersion = probe.status === 0 ? probe.stdout.trim().split("\n")[0] : null;
-  }
+  const dshVersion = existsSync(dshApp) ? readAppVersion(dshPlist) : null;
+  // Never execute a host binary, not even for a version: an installed wrapper
+  // may run arbitrary code or touch the operator's real integration state.
+  // Versions are read from files only; absent metadata stays "unknown".
+  const piVersion = installed.pi ? readPackageVersion(installed.pi) : null;
   log(
     `  host binaries: ${HOST_HARNESSES.map(
       (name) => `${name}=${installed[name] ?? "not found"}`,
@@ -1081,66 +1774,48 @@ async function main() {
     `  DSH app: ${existsSync(dshApp) ? `${dshApp} (version ${dshVersion ?? "unknown"})` : "not found"}`,
   );
   log(
-    `  Pi CLI version: ${piVersion ?? "unavailable"}; isolated smoke HOME was ${homeDir}`,
+    `  Pi CLI version: ${
+      installed.pi
+        ? (piVersion ??
+          "unavailable (no package.json next to the binary; binary not executed)")
+        : "not found"
+    }; isolated HOME/USERPROFILE was ${homeDir}`,
   );
   log(
     "  boundary: stages B/C execute the resolved harness entry points directly (DSH reporter, Pi heartbeat module, installed Claude Code/Codex hook commands). No interactive GUI/CLI session, external account, provider login or /hooks trust step was started; model hooks are faithful stdin payloads, not a claim that the whole harness UI was exercised.",
   );
   ok(
-    "host environment recorded; interactive harness boundaries stated explicitly",
+    "host environment recorded from file metadata only; no host binary was executed; interactive harness boundaries stated explicitly",
   );
 }
 
+let mainError = null;
 try {
   await main();
-  log("\n[PASS] all multi-harness smoke stages passed");
 } catch (error) {
+  mainError = error;
   exitCode = 1;
-  console.error(
-    `\n[FAIL] ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
-  );
-} finally {
-  for (const [name, action] of [
-    [
-      "Pi heartbeat shutdown",
-      async () => {
-        if (piHeartbeat) await piHeartbeat.shutdown();
-      },
-    ],
-    [
-      "DSH reporter dispose",
-      () => {
-        if (dshReporter) dshReporter.dispose();
-      },
-    ],
-    [
-      "browser close",
-      async () => {
-        if (browser) await browser.close();
-      },
-    ],
-    [
-      "kb web stop",
-      async () => {
-        if (server) await stopServer(server);
-      },
-    ],
-  ]) {
-    try {
-      await action();
-    } catch (error) {
-      log(`[cleanup] ${name} failed: ${String(error)}`);
-    }
-  }
-  if (workDir) {
-    try {
-      removeQuietly(workDir);
-      log(`[cleanup] removed throwaway workdir ${workDir}`);
-    } catch (error) {
-      log(`[cleanup] could not remove ${workDir}: ${String(error)}`);
-      exitCode = 1;
-    }
-  }
 }
-
+const cleanupErrors = await runCleanup();
+if (mainError) {
+  console.error(
+    `\n[FAIL] ${mainError instanceof Error ? (mainError.stack ?? mainError.message) : String(mainError)}`,
+  );
+}
+if (cleanupErrors.length > 0) {
+  console.error(
+    `\n[FAIL] cleanup failed with ${cleanupErrors.length} error(s); no PASS is reported`,
+  );
+}
+if (interruptedBy !== null) exitCode = 1;
+if (
+  mainError === null &&
+  cleanupErrors.length === 0 &&
+  exitCode === 0 &&
+  interruptedBy === null
+) {
+  log("\n[PASS] all multi-harness smoke stages passed");
+} else {
+  exitCode = 1;
+}
 process.exitCode = exitCode;
