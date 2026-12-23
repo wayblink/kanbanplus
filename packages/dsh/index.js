@@ -124,8 +124,8 @@ export function apply(ctx, rowConfig = {}) {
   // not from the board's own columns. The Host is the only one that can see its
   // agents, so while this plugin is loaded it refreshes
   // `<board>/.ukb/live-agents.json` every couple of seconds. Every live DSH
-  // agent is reported — main sessions and subagents, idle or running, whoever
-  // started them — because the board can only see its own Doing cards.
+  // agent is reported — running and idle, main sessions and subagents — so the
+  // cockpit can show both the running total and the idle background.
   //
   // A failed write (read-only home, full disk, host API change) must never take
   // the Host down: warn once, keep polling quietly.

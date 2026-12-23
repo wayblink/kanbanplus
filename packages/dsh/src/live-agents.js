@@ -7,10 +7,11 @@
  * writes the running subset to `<board>/.ukb/live-agents.json`; the CLI reads
  * that snapshot when it builds the `live` block of `kb board --pulse`.
  *
- * Every live DSH agent is reported — main sessions and subagents, idle or
- * running, no matter who started them. The snapshot is a DSH-only capability:
- * outside DSH there is no agent runtime to read, so the cockpit falls back to
- * board-derived counts.
+ * Every live DSH agent is reported — main sessions and subagents, running or
+ * idle, no matter who started them. The dashboard counts running agents in the
+ * hero number and idle agents in the caption. The snapshot is a DSH-only
+ * capability: outside DSH there is no agent runtime to read, so the cockpit
+ * falls back to board-derived counts.
  */
 
 import { randomUUID } from "node:crypto";
@@ -132,8 +133,8 @@ export function agentSample(agent) {
 }
 
 /**
- * All live agents (main sessions and subagents alike, idle or running), sorted
- * by id so the snapshot is deterministic between polls.
+ * All live agents (main sessions and subagents alike), sorted by id so the
+ * snapshot is deterministic between polls.
  *
  * @param {Iterable<any> | null | undefined} agents
  * @returns {LiveAgentSample[]}

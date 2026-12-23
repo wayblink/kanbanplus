@@ -101,7 +101,8 @@ export interface RecentWin {
   readonly doneAt: string;
 }
 
-export type ModelFamily = "gemini" | "deepseek" | "gpt" | "claude" | "other";
+export type ModelFamily =
+  "gemini" | "deepseek" | "step" | "gpt" | "claude" | "other";
 
 export interface LiveModelCount {
   readonly family: ModelFamily;
@@ -116,6 +117,7 @@ export interface LiveAgentSample {
   readonly cwd?: string | null;
   readonly project?: string | null;
   readonly kind?: "main" | "subagent";
+  readonly status?: "running" | "idle";
 }
 
 export interface InsightsLive {
@@ -125,6 +127,7 @@ export interface InsightsLive {
   readonly activeAgents: number;
   readonly mainAgents: number;
   readonly subagents: number;
+  readonly idleAgents: number;
   readonly source: "dsh" | "board";
   readonly models: readonly LiveModelCount[];
 }
@@ -263,6 +266,7 @@ export function readLiveAgentsSnapshot(
         cwd: typeof rec.cwd === "string" ? rec.cwd : null,
         project: typeof rec.project === "string" ? rec.project : null,
         kind: rec.kind === "subagent" ? "subagent" : "main",
+        status: rec.status === "running" ? "running" : "idle",
       });
     }
     return out;
@@ -512,6 +516,7 @@ export function buildInsights(options: BuildInsightsOptions): Insights {
 const MODEL_LABELS: Record<ModelFamily, string> = {
   gemini: "Gemini",
   deepseek: "DeepSeek",
+  step: "Step",
   gpt: "GPT",
   claude: "Claude",
   other: "Other",
@@ -520,6 +525,7 @@ const MODEL_LABELS: Record<ModelFamily, string> = {
 const MODEL_ORDER: readonly ModelFamily[] = [
   "gemini",
   "deepseek",
+  "step",
   "gpt",
   "claude",
   "other",
@@ -531,6 +537,7 @@ export function classifyModelFamily(
 ): ModelFamily {
   const probe = `${model ?? ""} ${actorName ?? ""}`.toLowerCase();
   if (probe.includes("gemini")) return "gemini";
+  if (/(?:^|[/\s_-])step[-_ ]?\d/u.test(probe)) return "step";
   if (probe.includes("deepseek")) return "deepseek";
   if (
     probe.includes("gpt") ||
@@ -616,11 +623,16 @@ function buildLiveStatus(
     const byFamily = new Map<ModelFamily, number>();
     let mainAgents = 0;
     let subagents = 0;
+    let idleAgents = 0;
     for (const agent of liveAgents) {
       const agentProject =
         agent.project?.trim().toLowerCase() ||
         projectFromPath(agent.cwd, knownProjects);
       if (!matchesProject(agentProject, projectFilter)) continue;
+      if (agent.status === "idle") {
+        idleAgents += 1;
+        continue;
+      }
       if (agent.kind === "subagent") subagents += 1;
       else mainAgents += 1;
       const family = classifyModelFamily(agent.model, agent.id);
@@ -645,6 +657,7 @@ function buildLiveStatus(
       activeAgents: mainAgents + subagents,
       mainAgents,
       subagents,
+      idleAgents,
       source: "dsh",
       models,
     };
@@ -702,6 +715,7 @@ function buildLiveStatus(
     activeAgents: activeSet.size,
     mainAgents: 0,
     subagents: activeSet.size,
+    idleAgents: 0,
     source: "board",
     models,
   };

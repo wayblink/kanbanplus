@@ -333,6 +333,7 @@ describe("buildInsights", () => {
       activeAgents: 4,
       mainAgents: 1,
       subagents: 3,
+      idleAgents: 0,
       source: "dsh",
     });
     expect(all.live.models).toEqual([
@@ -357,6 +358,69 @@ describe("buildInsights", () => {
     expect(web.live.models).toEqual([
       { family: "deepseek", label: "DeepSeek", agents: 2, cards: 0 },
       { family: "gemini", label: "Gemini", agents: 1, cards: 0 },
+    ]);
+  });
+
+  it("classifies Step as its own model family instead of Other", () => {
+    const insights = buildInsights({
+      events: [],
+      cards: [],
+      liveAgents: [
+        {
+          id: "main-step",
+          model: "step-sys-anthropic/step-5-working",
+          cwd: "/work/web",
+          kind: "main",
+        },
+      ],
+      now: NOW,
+    });
+    expect(insights.live.models).toEqual([
+      { family: "step", label: "Step", agents: 1, cards: 0 },
+    ]);
+  });
+
+  it("counts running agents in the hero total and idle agents separately", () => {
+    const insights = buildInsights({
+      events: [],
+      cards: [],
+      liveAgents: [
+        {
+          id: "main-run",
+          model: "step-sys-anthropic/step-5-working",
+          kind: "main",
+          status: "running",
+        },
+        {
+          id: "sub-run",
+          model: "step-sys-anthropic/deepseek-v4.1-flash-working",
+          kind: "subagent",
+          status: "running",
+        },
+        {
+          id: "main-idle",
+          model: "step-sys-gemini/gemini-4-neon-working",
+          kind: "main",
+          status: "idle",
+        },
+        {
+          id: "sub-idle",
+          model: "step-sys-responses/gpt-6.2-sol-working",
+          kind: "subagent",
+          status: "idle",
+        },
+      ],
+      now: NOW,
+    });
+    expect(insights.live).toMatchObject({
+      activeAgents: 2,
+      mainAgents: 1,
+      subagents: 1,
+      idleAgents: 2,
+    });
+    expect(insights.live.models).toEqual([
+      { family: "deepseek", label: "DeepSeek", agents: 1, cards: 0 },
+      { family: "step", label: "Step", agents: 1, cards: 0 },
     ]);
   });
 

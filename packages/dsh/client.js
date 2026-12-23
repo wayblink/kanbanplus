@@ -56,6 +56,7 @@ window.__ModuleLoader__.load({
     const TAB_KIND = "ukb-board";
     const TAB_ID = "@wayblink/kanbanplus-dsh/board";
     const DENSITY_KEY = "ukb.panel.density";
+    const COCKPIT_COLLAPSED_KEY = "ukb.panel.cockpit.collapsed";
 
     // Flow order: work first, history third-from-last, the shelf last — the same
     // order the `ukb web` board uses.
@@ -2019,6 +2020,25 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function readCockpitCollapsed() {
+      try {
+        return globalThis.localStorage?.getItem(COCKPIT_COLLAPSED_KEY) === "1";
+      } catch {
+        return false;
+      }
+    }
+
+    function writeCockpitCollapsed(collapsed) {
+      try {
+        globalThis.localStorage?.setItem(
+          COCKPIT_COLLAPSED_KEY,
+          collapsed ? "1" : "0",
+        );
+      } catch {
+        // Storage may be unavailable; collapse still works for this render.
+      }
+    }
+
     /* ------------------------------- full board ------------------------------- */
 
     /** A blank tab opened inside the click handler, or null when blocked. */
@@ -2147,8 +2167,20 @@ window.__ModuleLoader__.load({
 .kp-cockpit .kp-controls {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 9px;
 }
+.kp-cockpit .kp-collapse {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(148, 163, 184, 0.1);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.kp-cockpit .kp-collapse:hover { border-color: rgba(226, 232, 240, 0.5); }
 .kp-cockpit .kp-live-pill {
   padding: 4px 10px;
   border-radius: 999px;
@@ -2257,16 +2289,21 @@ window.__ModuleLoader__.load({
 }
 .kp-cockpit .kp-agents-layout {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   margin-top: 6px;
+  min-width: 0;
 }
-.kp-cockpit .kp-agents-summary { white-space: nowrap; }
+.kp-cockpit .kp-agents-summary { white-space: nowrap; min-width: 0; }
 .kp-cockpit .kp-model-pills {
   display: grid;
-  grid-template-columns: repeat(2, minmax(108px, auto));
+  grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr));
+  flex: 1 1 260px;
   gap: 7px;
+  min-width: 0;
+  max-width: 100%;
 }
 .kp-cockpit .kp-model-pill {
   display: inline-flex;
@@ -2680,6 +2717,24 @@ window.__ModuleLoader__.load({
           }),
         );
       }
+      if (family === "step") {
+        return h(
+          "svg",
+          { ...common, fill: "none", stroke: "#22d3ee", strokeWidth: 2 },
+          h("path", {
+            d: "M4 18h5v-5h5V8h6V4",
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+          }),
+          h("circle", {
+            cx: 4,
+            cy: 18,
+            r: 1.5,
+            fill: "#22d3ee",
+            stroke: "none",
+          }),
+        );
+      }
       return h(
         "svg",
         {
@@ -2708,6 +2763,8 @@ window.__ModuleLoader__.load({
       setHiddenActions,
       tip,
       setTip,
+      collapsed = false,
+      setCollapsed,
       onOpenCard,
     }) {
       const pulse = data?.last24h;
@@ -2789,7 +2846,7 @@ window.__ModuleLoader__.load({
 
       const agentNote =
         source === "dsh"
-          ? `${Number(live.mainAgents) || 0} main · ${Number(live.subagents) || 0} sub-agent online`
+          ? `${Number(live.mainAgents) || 0} main · ${Number(live.subagents) || 0} sub-agent running · ${Number(live.idleAgents) || 0} idle`
           : models.length > 0
             ? `${models.length} model families active`
             : "No active agents";
@@ -3337,15 +3394,24 @@ window.__ModuleLoader__.load({
               "div",
               { className: "kp-controls" },
               h(
+                "button",
+                {
+                  type: "button",
+                  className: "kp-collapse",
+                  "data-action": "toggle-cockpit",
+                  "aria-expanded": !collapsed,
+                  onClick: () => setCollapsed?.(),
+                },
+                collapsed ? "Expand" : "Collapse",
+              ),
+              h(
                 "span",
                 { className: "kp-live-pill" },
                 source === "dsh" ? "LIVE · DSH" : "LIVE · BOARD",
               ),
             ),
           ),
-          liveRow,
-          row24,
-          scatterBox,
+          ...(collapsed ? [] : [liveRow, row24, scatterBox]),
         ),
       );
     }
@@ -3462,6 +3528,15 @@ window.__ModuleLoader__.load({
       // existing hook slots keep their order.
       const [hiddenActions, setHiddenActions] = useState(() => new Set());
       const [tip, setTip] = useState(null);
+      const [cockpitCollapsed, setCockpitCollapsed] =
+        useState(readCockpitCollapsed);
+      const toggleCockpit = useCallback(() => {
+        setCockpitCollapsed((current) => {
+          const next = !current;
+          writeCockpitCollapsed(next);
+          return next;
+        });
+      }, []);
       useCockpitStyle();
       const filters = useMemo(
         () => ({ query, project, scope }),
@@ -3634,6 +3709,8 @@ window.__ModuleLoader__.load({
               setHiddenActions,
               tip,
               setTip,
+              collapsed: Boolean(cockpitCollapsed),
+              setCollapsed: toggleCockpit,
               onOpenCard: openCardFromCockpit,
             })
           : null,

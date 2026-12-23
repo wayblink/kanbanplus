@@ -38,7 +38,7 @@
 - **分日**按调用方传入的 IANA 时区，不是 UTC。事件 `ts` 是 UTC，晚上干的活算到前一天是错的。
 - **完成口径**：按"到达 done 的卡片"计数，同一张卡同一天 done→reopen→done 只算一次；这和"当前 done 卡片数"是两个数。
 - **24 小时口径**：`[now-24h, now]` 的滚动窗口，对比 `[now-48h, now-24h)`；小时桶从窗口起点按整小时切分，标签用调用方时区。同一张卡重复完成只计一次，并归入最后一次完成的小时；reopen 后仍保留历史完成数，但不进「刚交付」清单。删除卡片保留历史动作，不进交付清单。
-- **实时 Agent 口径**：DSH Host 每 2s 把 `ctx.agents.list()` 中所有在线 DSH Agent（主会话 + 子 Agent，无论是否由 kb-loop 派出、idle 还是 running）写入 `<board>/.ukb/live-agents.json`（`{updatedAt, agents:[{id, model, cwd, kind, status}]}`），`buildInsights()` 以 60s 内的快照为准统计 `live.activeAgents/mainAgents/subagents/models`（按 cwd 归属到已知 project）；快照缺失或过期时回退到「Doing 卡片的负责人去重」并在界面标注「看板推断」。DSH Host 还会在写操作（`claim`/`review`/`done` 等）中自动透传调用方 Agent 的真实模型为 `--model <provider>/<model>`，让 transition 与后续 Doing 卡片的模型归属可见。
+- **实时 Agent 口径**：DSH Host 每 2s 把 `ctx.agents.list()` 中所有在线 DSH Agent（主会话 + 子 Agent，无论是否由 kb-loop 派出）写入 `<board>/.ukb/live-agents.json`（`{updatedAt, agents:[{id, model, cwd, kind, status}]}`），`buildInsights()` 以 60s 内的快照为准：主数字与模型分布只统计 `status === "running"`，小字另列运行中的主会话/子 Agent 数与 idle 总数（按 cwd 归属到已知 project）；快照缺失或过期时回退到「Doing 卡片的负责人去重」并在界面标注「看板推断」。DSH Host 还会在写操作（`claim`/`review`/`done` 等）中自动透传调用方 Agent 的真实模型为 `--model <provider>/<model>`，让 transition 与后续 Doing 卡片的模型归属可见。
 - 被删除的卡片仍然参与历史回放（删除前的事件算数），但不进当前状态。
 
 ## 4. 取舍

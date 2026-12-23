@@ -105,10 +105,12 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
     activeAgents: 3,
     mainAgents: 2,
     subagents: 1,
+    idleAgents: 23,
     source: "dsh",
     models: [
       { family: "deepseek", label: "DeepSeek", agents: 2, cards: 0 },
       { family: "gemini", label: "Gemini", agents: 1, cards: 0 },
+      { family: "step", label: "Step", agents: 6, cards: 0 },
     ],
   };
   const now = Date.now();
@@ -141,9 +143,10 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
     "LIVE STATUS · NOW",
     "PAST 24 HOURS · ROLLING 24H",
     "Active Agents",
-    "2 main · 1 sub-agent online",
+    "2 main · 1 sub-agent running · 23 idle",
     "DeepSeek 2",
     "Gemini 1",
+    "Step 6",
     "24h Completed",
     "+16 vs prev 24h",
     "Net Cleared",
@@ -168,7 +171,8 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
 
   const active = statText(tree, "Active Agents");
   assert.ok(active.includes("3"), "active agent count");
-  assert.ok(active.includes("2 main · 1 sub-agent online"));
+  assert.ok(active.includes("2 main · 1 sub-agent running · 23 idle"));
+  assert.equal(controls(tree, "toggle-cockpit").length, 1);
   const completed = statText(tree, "24h Completed");
   assert.ok(completed.includes("28"));
   assert.ok(completed.includes("+16 vs prev 24h"));
@@ -181,6 +185,39 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
   assert.ok(
     textOf(statNode(tree, "In Progress")).includes("Cards currently claimed"),
   );
+});
+
+test("the cockpit collapses to its header and remembers the choice", () => {
+  const state = board();
+  state.live = {
+    doing: 0,
+    review: 0,
+    todo: 0,
+    activeAgents: 0,
+    mainAgents: 0,
+    subagents: 0,
+    source: "dsh",
+    models: [],
+  };
+  state.last24h = pulse24h([]);
+  const panel = interactivePanel({ state });
+  let tree = panel.render();
+  const toggle = controls(tree, "toggle-cockpit")[0];
+  assert.ok(toggle, "collapse control is rendered");
+  assert.equal(toggle.props["aria-expanded"], true);
+  toggle.props.onClick();
+  tree = panel.render();
+  const collapsed = controls(tree, "toggle-cockpit")[0];
+  assert.equal(collapsed.props["aria-expanded"], false);
+  assert.ok(JSON.stringify(tree).includes("Expand"));
+  assert.ok(!JSON.stringify(tree).includes("LIVE STATUS · NOW"));
+  collapsed.props.onClick();
+  tree = panel.render();
+  assert.equal(
+    controls(tree, "toggle-cockpit")[0].props["aria-expanded"],
+    true,
+  );
+  assert.ok(JSON.stringify(tree).includes("LIVE STATUS · NOW"));
 });
 
 test("a selected project gets its own cockpit telemetry, not the global totals", async () => {
@@ -265,7 +302,7 @@ test("a selected project gets its own cockpit telemetry, not the global totals",
     assert.ok(!text.includes("Iceberg card"));
 
     const active = statText(tree, "Active Agents");
-    assert.ok(active.includes("1 main · 0 sub-agent online"));
+    assert.ok(active.includes("1 main · 0 sub-agent running · 0 idle"));
     assert.ok(text.includes("DeepSeek 1"), "scoped model chip");
     assert.ok(!active.includes("Gemini"), "no global model chip");
     assert.ok(!active.includes("9 main"), "no global agent count");
@@ -452,6 +489,7 @@ function panelStateSlots({
   cockpit = { status: "ready", data: state, error: null },
   hiddenActions = new Set(),
   tip = null,
+  cockpitCollapsed = false,
 } = {}) {
   return [
     {
@@ -475,6 +513,7 @@ function panelStateSlots({
     cockpit,
     hiddenActions,
     tip,
+    cockpitCollapsed,
   ];
 }
 

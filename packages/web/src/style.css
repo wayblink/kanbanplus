@@ -2502,6 +2502,7 @@ button.icon-only:hover:not(:disabled) {
 
 .agents-layout {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -2510,11 +2511,15 @@ button.icon-only:hover:not(:disabled) {
 
 .agents-summary {
   white-space: nowrap;
+  min-width: 0;
 }
 
 .model-pills {
   display: grid;
-  grid-template-columns: repeat(2, minmax(108px, auto));
+  grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr));
+  flex: 1 1 260px;
+  min-width: 0;
+  max-width: 100%;
   gap: 7px;
 }
 
