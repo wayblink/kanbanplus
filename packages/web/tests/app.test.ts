@@ -1500,3 +1500,92 @@ describe("filterSelectView", () => {
     });
   });
 });
+
+describe("markdown inline emphasis and URL safety edge cases", () => {
+  const options = {
+    resolveHref: (href) => resolveDocRef(href, "/repo/docs/design.md"),
+    resolveSrc: (src) => resolveDocRef(src, "/repo/docs/design.md"),
+  };
+
+  it("nests emphasis with star and underscore delimiters", () => {
+    expect(markdownToHtml("___foo___", options)).toBe(
+      "<p><em><strong>foo</strong></em></p>",
+    );
+    expect(markdownToHtml("__foo _bar_ baz__", options)).toBe(
+      "<p><strong>foo <em>bar</em> baz</strong></p>",
+    );
+    expect(markdownToHtml("_before **after_ end**", options)).toBe(
+      "<p><em>before **after</em> end**</p>",
+    );
+    expect(markdownToHtml("💡_idea_💡", options)).toBe(
+      "<p>💡<em>idea</em>💡</p>",
+    );
+    expect(markdownToHtml("*foo **bar** baz*", options)).toBe(
+      "<p><em>foo <strong>bar</strong> baz</em></p>",
+    );
+    expect(markdownToHtml("_a *b_ c*", options)).toBe(
+      "<p><em>a *b</em> c*</p>",
+    );
+  });
+
+  it("protects inline code and bare URL underscores", () => {
+    expect(markdownToHtml("_read `name_` now_", options)).toBe(
+      "<p><em>read <code>name_</code> now</em></p>",
+    );
+    const url = "https://example.com/a/_b_/c";
+    const html = markdownToHtml(url, options);
+    expect(html).toContain(`href="${url}"`);
+    expect(html).toContain(`>${url}</a>`);
+    expect(html).not.toContain("<em>");
+  });
+
+  it("rejects control-character and scheme-obfuscated links", () => {
+    for (const href of [
+      "\u0001javascript:alert(1)",
+      "javascript:alert(1)",
+      "JaVaScRiPt:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "vbscript:msgbox(1)",
+    ]) {
+      const html = markdownToHtml(`[x](${href})`);
+      expect(html).not.toContain("<a ");
+      expect(html.toLowerCase()).not.toMatch(/javascript:|data:|vbscript:/);
+      expect(html).toContain("x");
+    }
+    expect(
+      markdownToHtml("[x](\u0001javascript:alert(1))", options),
+    ).not.toContain("<a ");
+    expect(
+      markdownToHtml("[x](data:text/html,<script>alert(1)</script>)", options),
+    ).not.toContain("<a ");
+  });
+
+  it("keeps legitimate external and relative document links", () => {
+    expect(markdownToHtml("[x](https://example.com/a)", options)).toContain(
+      'href="https://example.com/a"',
+    );
+    expect(markdownToHtml("[doc](docs/design.md)", options)).toContain(
+      'href="/api/doc?raw=1&path=%2Frepo%2Fdocs%2Fdocs%2Fdesign.md"',
+    );
+    expect(markdownToHtml("[doc](docs/design.md)")).toContain(
+      'href="docs/design.md"',
+    );
+    expect(markdownToHtml("[mail](mailto:dev@example.com)")).toContain(
+      'href="mailto:dev@example.com"',
+    );
+  });
+
+  it("keeps unclosed emphasis linear and verbatim", () => {
+    for (const body of [
+      "_a ".repeat(2000),
+      "_a ".repeat(6667),
+      "*a ".repeat(6667),
+    ]) {
+      const started = performance.now();
+      const html = markdownToHtml(body, options);
+      const elapsed = performance.now() - started;
+      expect(html).toBe(`<p>${body}</p>`);
+      expect(elapsed).toBeLessThan(100);
+    }
+  });
+});

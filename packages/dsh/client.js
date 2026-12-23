@@ -618,18 +618,11 @@ window.__ModuleLoader__.load({
     /* ------------------------------- markdown ------------------------------- */
 
     /**
-     * Whether an underscore run can open or close emphasis at `start`.
-     *
-     * CommonMark forbids intraword emphasis with `_`: a run with word
-     * characters on both sides (`turn_cache_key`, `foo__bar__baz`) is neither
-     * an opener nor a closer. A run can open at the start of the text or after
-     * whitespace/punctuation, and can close at the end or before
-     * whitespace/punctuation. Asterisks are not routed through this check:
-     * `*` is allowed to emphasize inside a word.
+     * Flanking rules for a `*` or `_` delimiter run. The caller passes Unicode
+     * code points, not UTF-16 halves, so an emoji next to `_em_` counts as a
+     * symbol rather than as half a surrogate.
      */
-    function underscoreFlanking(text, start, length) {
-      const before = start > 0 ? text[start - 1] : "";
-      const after = text[start + length] ?? "";
+    function delimiterFlanking(before, after) {
       const beforeSpace = before === "" || /\s/u.test(before);
       const afterSpace = after === "" || /\s/u.test(after);
       const beforePunct = before !== "" && /[\p{P}\p{S}]/u.test(before);
@@ -638,10 +631,368 @@ window.__ModuleLoader__.load({
         !afterSpace && (!afterPunct || beforeSpace || beforePunct);
       const rightFlanking =
         !beforeSpace && (!beforePunct || afterSpace || afterPunct);
-      return {
-        canOpen: leftFlanking && (!rightFlanking || beforePunct),
-        canClose: rightFlanking && (!leftFlanking || afterPunct),
+      return { leftFlanking, rightFlanking, beforePunct, afterPunct };
+    }
+
+    /**
+     * CommonMark's delimiter-stack pairing for `*` and `_`.
+     *
+     * Runs are split into one entry per delimiter character and paired in
+     * stack order, so tags can only nest and never cross. `openersBottom` and
+     * `jumps` remember failed searches, which keeps unclosed runs
+     * (`"_a ".repeat(n)`) linear instead of quadratic. `_` has already been
+     * given CommonMark's intraword restriction by the tokenizer.
+     */
+    function balanceInlineDelimiters(delimiters) {
+      const max = delimiters.length;
+      if (max === 0) return;
+      const openersBottom = {
+        "*": [-1, -1, -1, -1, -1, -1],
+        _: [-1, -1, -1, -1, -1, -1],
       };
+      const jumps = [];
+      let headerIdx = 0;
+      let lastTokenIdx = -2;
+
+      for (let closerIdx = 0; closerIdx < max; closerIdx += 1) {
+        const closer = delimiters[closerIdx];
+        jumps.push(0);
+
+        if (
+          delimiters[headerIdx].marker !== closer.marker ||
+          lastTokenIdx !== closer.token - 1
+        ) {
+          headerIdx = closerIdx;
+        }
+        lastTokenIdx = closer.token;
+        if (!closer.close) continue;
+
+        const bottoms = openersBottom[closer.marker];
+        const bottomKey = (closer.open ? 3 : 0) + (closer.length % 3);
+        const minOpenerIdx = bottoms[bottomKey];
+        let openerIdx = headerIdx - jumps[headerIdx] - 1;
+        let newMinOpenerIdx = openerIdx;
+
+        for (; openerIdx > minOpenerIdx; openerIdx -= jumps[openerIdx] + 1) {
+          const opener = delimiters[openerIdx];
+          if (opener.marker !== closer.marker) continue;
+          if (!opener.open || opener.end >= 0) continue;
+
+          let isOddMatch = false;
+          if (opener.close || closer.open) {
+            if ((opener.length + closer.length) % 3 === 0) {
+              if (opener.length % 3 !== 0 || closer.length % 3 !== 0) {
+                isOddMatch = true;
+              }
+            }
+          }
+          if (isOddMatch) continue;
+
+          // A run that cannot open lets future searches skip it wholesale.
+          const lastJump =
+            openerIdx > 0 && !delimiters[openerIdx - 1].open
+              ? jumps[openerIdx - 1] + 1
+              : 0;
+          jumps[closerIdx] = closerIdx - openerIdx + lastJump;
+          jumps[openerIdx] = lastJump;
+          closer.open = false;
+          opener.end = closerIdx;
+          opener.close = false;
+          newMinOpenerIdx = -1;
+          lastTokenIdx = -2;
+          break;
+        }
+
+        if (newMinOpenerIdx !== -1) {
+          bottoms[bottomKey] = newMinOpenerIdx;
+        }
+      }
+    }
+
+    /** Turn matched delimiters into `em`/`strong` open and close markers. */
+    function applyInlineEmphasis(tokens, delimiters) {
+      for (let i = delimiters.length - 1; i >= 0; i -= 1) {
+        const startDelimiter = delimiters[i];
+        if (
+          (startDelimiter.marker !== "*" && startDelimiter.marker !== "_") ||
+          startDelimiter.end === -1
+        ) {
+          continue;
+        }
+        const endDelimiter = delimiters[startDelimiter.end];
+        if (!endDelimiter) continue;
+        const isStrong =
+          i > 0 &&
+          delimiters[i - 1].end === startDelimiter.end + 1 &&
+          delimiters[i - 1].marker === startDelimiter.marker &&
+          delimiters[i - 1].token === startDelimiter.token - 1 &&
+          delimiters[startDelimiter.end + 1]?.token === endDelimiter.token + 1;
+        const openToken = tokens[startDelimiter.token];
+        const closeToken = tokens[endDelimiter.token];
+        if (!openToken || !closeToken) continue;
+        openToken.type = isStrong ? "strong_open" : "em_open";
+        openToken.value = "";
+        closeToken.type = isStrong ? "strong_close" : "em_close";
+        closeToken.value = "";
+        if (isStrong) {
+          const first = tokens[delimiters[i - 1].token];
+          const last = tokens[delimiters[startDelimiter.end + 1].token];
+          if (first) {
+            first.type = "text";
+            first.value = "";
+          }
+          if (last) {
+            last.type = "text";
+            last.value = "";
+          }
+          i -= 1;
+        }
+      }
+    }
+
+    /** ASCII C0 controls and DEL, which WHATWG URL parsing would strip. */
+    function hasAsciiControl(value) {
+      const text = String(value ?? "");
+      for (let index = 0; index < text.length; index += 1) {
+        const code = text.charCodeAt(index);
+        if (code <= 0x1f || code === 0x7f) return true;
+      }
+      return false;
+    }
+
+    /** Existing link policy: absolute web/mailto links and in-page anchors. */
+    function isSafeInlineHref(href) {
+      if (hasAsciiControl(href)) return false;
+      return /^(https?:\/\/|mailto:|#)/iu.test(href);
+    }
+
+    /**
+     * Inline Markdown as a small AST.
+     *
+     * Code spans, explicit links and bare URLs are recognized before emphasis
+     * and become atomic tokens, so delimiters inside them are never rewritten.
+     * Only the text between those tokens (and link labels) is balanced with
+     * the linear delimiter stack; React escapes text when it renders.
+     */
+    function inlineMarkdownNodes(text, options = {}) {
+      const source = String(text ?? "");
+      const allowLinks = options.allowLinks !== false;
+      const allowUrls = options.allowUrls !== false;
+      const tokens = [];
+      const delimiters = [];
+
+      const appendText = (value) => {
+        if (value === "") return;
+        const last = tokens[tokens.length - 1];
+        if (last && last.type === "text") last.value += value;
+        else tokens.push({ type: "text", value });
+      };
+      const charBefore = (index) => {
+        if (index <= 0) return "";
+        const code = source.codePointAt(index - 1) ?? 0;
+        if (code >= 0xdc00 && code <= 0xdfff && index >= 2) {
+          return String.fromCodePoint(source.codePointAt(index - 2) ?? 0);
+        }
+        return String.fromCodePoint(code);
+      };
+      const charAfter = (index) => {
+        if (index >= source.length) return "";
+        return String.fromCodePoint(source.codePointAt(index) ?? 0);
+      };
+      const readBracketLink = (open) => {
+        const close = source.indexOf("]", open + 1);
+        if (close === -1 || source[close + 1] !== "(") return null;
+        const closeParen = source.indexOf(")", close + 2);
+        if (closeParen === -1) return null;
+        const destination = source.slice(close + 2, closeParen).trim();
+        if (destination === "") return null;
+        const parts = /^(\S+)(?:\s+"[^"]*")?$/u.exec(destination);
+        if (!parts) return null;
+        return {
+          label: source.slice(open + 1, close),
+          href: parts[1],
+          end: closeParen + 1,
+        };
+      };
+
+      let index = 0;
+      while (index < source.length) {
+        const char = source[index];
+
+        if (char === "`") {
+          const end = source.indexOf("`", index + 1);
+          if (end > index + 1) {
+            tokens.push({ type: "code", value: source.slice(index + 1, end) });
+            index = end + 1;
+            continue;
+          }
+        }
+
+        if (char === "[" && allowLinks) {
+          const link = readBracketLink(index);
+          if (link) {
+            const children = inlineMarkdownNodes(link.label, {
+              ...options,
+              allowLinks: false,
+              allowUrls: false,
+            });
+            if (isSafeInlineHref(link.href)) {
+              tokens.push({ type: "link", href: link.href, children });
+            } else {
+              for (const child of children) tokens.push(child);
+            }
+            index = link.end;
+            continue;
+          }
+        }
+
+        if (
+          char === "h" &&
+          allowUrls &&
+          (source.startsWith("http://", index) ||
+            source.startsWith("https://", index)) &&
+          (index === 0 || /[\s(]/u.test(source[index - 1]))
+        ) {
+          let end = index;
+          while (end < source.length && !/[\s<>()]/u.test(source[end]))
+            end += 1;
+          const url = source.slice(index, end);
+          if (isSafeInlineHref(url)) {
+            tokens.push({ type: "url", href: url, value: url });
+          } else {
+            appendText(url);
+          }
+          index = end;
+          continue;
+        }
+
+        if (char === "*" || char === "_") {
+          let run = 1;
+          while (source[index + run] === char) run += 1;
+          const before = charBefore(index);
+          const after = charAfter(index + run);
+          const { leftFlanking, rightFlanking, beforePunct, afterPunct } =
+            delimiterFlanking(before, after);
+          const canOpen =
+            char === "_"
+              ? leftFlanking && (!rightFlanking || beforePunct)
+              : leftFlanking;
+          const canClose =
+            char === "_"
+              ? rightFlanking && (!leftFlanking || afterPunct)
+              : rightFlanking;
+          for (let offset = 0; offset < run; offset += 1) {
+            tokens.push({ type: "delim", value: char });
+            delimiters.push({
+              marker: char,
+              length: run,
+              token: tokens.length - 1,
+              open: canOpen,
+              close: canClose,
+              end: -1,
+            });
+          }
+          index += run;
+          continue;
+        }
+
+        appendText(char);
+        index += 1;
+      }
+
+      balanceInlineDelimiters(delimiters);
+      applyInlineEmphasis(tokens, delimiters);
+
+      const root = [];
+      const stack = [root];
+      const appendTo = (list, value) => {
+        if (value === "") return;
+        const last = list[list.length - 1];
+        if (last && last.type === "text") last.value += value;
+        else list.push({ type: "text", value });
+      };
+      for (const token of tokens) {
+        if (token.type === "em_open" || token.type === "strong_open") {
+          const node = {
+            type: token.type === "em_open" ? "em" : "strong",
+            children: [],
+          };
+          stack[stack.length - 1].push(node);
+          stack.push(node.children);
+        } else if (token.type === "em_close" || token.type === "strong_close") {
+          if (stack.length > 1) stack.pop();
+        } else if (token.type === "delim" || token.type === "text") {
+          appendTo(stack[stack.length - 1], token.value);
+        } else {
+          stack[stack.length - 1].push(token);
+        }
+      }
+      return root;
+    }
+
+    /** Render the inline AST as React elements (text is escaped by React). */
+    function renderInlineNodes(nodes, accent, theme, state) {
+      const out = [];
+      for (const node of nodes) {
+        if (node.type === "text") {
+          out.push(node.value);
+        } else if (node.type === "code") {
+          out.push(
+            h(
+              "code",
+              {
+                key: state.key++,
+                style: {
+                  font: "500 10.5px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace",
+                  background: theme.layer2,
+                  border: `1px solid ${theme.border1}`,
+                  borderRadius: 4,
+                  padding: "0 3px",
+                },
+              },
+              node.value,
+            ),
+          );
+        } else if (node.type === "em") {
+          out.push(
+            h(
+              "em",
+              { key: state.key++ },
+              ...renderInlineNodes(node.children, accent, theme, state),
+            ),
+          );
+        } else if (node.type === "strong") {
+          out.push(
+            h(
+              "strong",
+              { key: state.key++, style: { fontWeight: 650 } },
+              ...renderInlineNodes(node.children, accent, theme, state),
+            ),
+          );
+        } else if (node.type === "link" || node.type === "url") {
+          const children =
+            node.type === "link"
+              ? renderInlineNodes(node.children, accent, theme, state)
+              : [node.value];
+          out.push(
+            h(
+              "a",
+              {
+                key: state.key++,
+                href: node.href,
+                target: "_blank",
+                rel: "noopener noreferrer",
+                style: {
+                  color: theme.business,
+                  textDecoration: "underline",
+                },
+              },
+              ...children,
+            ),
+          );
+        }
+      }
+      return out;
     }
 
     /**
@@ -655,150 +1006,9 @@ window.__ModuleLoader__.load({
      * HTML support.
      */
     function inlineMarkdown(text, accent, theme = T) {
-      const out = [];
-      let index = 0;
-      let key = 0;
-      const push = (value) => {
-        if (value !== "") out.push(value);
-      };
-      while (index < text.length) {
-        const char = text[index];
-        if (char === "`") {
-          const end = text.indexOf("`", index + 1);
-          if (end > index) {
-            out.push(
-              h(
-                "code",
-                {
-                  key: key++,
-                  style: {
-                    font: "500 10.5px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace",
-                    background: theme.layer2,
-                    border: `1px solid ${theme.border1}`,
-                    borderRadius: 4,
-                    padding: "0 3px",
-                  },
-                },
-                text.slice(index + 1, end),
-              ),
-            );
-            index = end + 1;
-            continue;
-          }
-        }
-        if (char === "_") {
-          let run = 1;
-          while (text[index + run] === "_") run += 1;
-          const opener = underscoreFlanking(text, index, run);
-          let match = -1;
-          let width = 1;
-          if (opener.canOpen) {
-            let search = index + run;
-            while (search < text.length) {
-              const at = text.indexOf("_", search);
-              if (at === -1) break;
-              let closeRun = 1;
-              while (text[at + closeRun] === "_") closeRun += 1;
-              if (underscoreFlanking(text, at, closeRun).canClose) {
-                match = at;
-                width = run >= 2 && closeRun >= 2 ? 2 : 1;
-                break;
-              }
-              search = at + closeRun;
-            }
-          }
-          if (match > index) {
-            out.push(
-              h(
-                width === 2 ? "strong" : "em",
-                width === 2
-                  ? { key: key++, style: { fontWeight: 650 } }
-                  : { key: key++ },
-                ...inlineMarkdown(
-                  text.slice(index + width, match),
-                  accent,
-                  theme,
-                ),
-              ),
-            );
-            index = match + width;
-            continue;
-          }
-          out.push(text.slice(index, index + run));
-          index += run;
-          continue;
-        }
-        if (text.startsWith("**", index)) {
-          const mark = "**";
-          const end = text.indexOf(mark, index + 2);
-          if (end > index + 2) {
-            out.push(
-              h(
-                "strong",
-                { key: key++, style: { fontWeight: 650 } },
-                ...inlineMarkdown(text.slice(index + 2, end), accent, theme),
-              ),
-            );
-            index = end + 2;
-            continue;
-          }
-        }
-        if (char === "*") {
-          const end = text.indexOf(char, index + 1);
-          if (end > index + 1) {
-            out.push(
-              h(
-                "em",
-                { key: key++ },
-                ...inlineMarkdown(text.slice(index + 1, end), accent, theme),
-              ),
-            );
-            index = end + 1;
-            continue;
-          }
-        }
-        if (char === "[") {
-          const close = text.indexOf("]", index + 1);
-          const open = close + 1;
-          if (close > index && text[open] === "(") {
-            const closeParen = text.indexOf(")", open + 1);
-            if (closeParen > open) {
-              const label = text.slice(index + 1, close);
-              const href = text.slice(open + 1, closeParen).trim();
-              if (/^(https?:\/\/|mailto:|#)/iu.test(href)) {
-                out.push(
-                  h(
-                    "a",
-                    {
-                      key: key++,
-                      href,
-                      target: "_blank",
-                      rel: "noopener noreferrer",
-                      style: {
-                        color: theme.business,
-                        textDecoration: "underline",
-                      },
-                    },
-                    ...inlineMarkdown(label, accent, theme),
-                  ),
-                );
-                index = closeParen + 1;
-                continue;
-              }
-              // A relative path is a repo document, not a panel URL: keep the
-              // label but do not create a dead link.
-              out.push(...inlineMarkdown(label, accent, theme));
-              index = closeParen + 1;
-              continue;
-            }
-          }
-        }
-        let end = index + 1;
-        while (end < text.length && "`*_[".indexOf(text[end]) === -1) end += 1;
-        push(text.slice(index, end));
-        index = end;
-      }
-      return out;
+      return renderInlineNodes(inlineMarkdownNodes(text), accent, theme, {
+        key: 0,
+      });
     }
 
     const MD_LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/u;

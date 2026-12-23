@@ -3666,3 +3666,87 @@ test("the header quick entry is always there, even with an empty board", () => {
   assert.ok(button, "an empty board must not hide the entry");
   assert.equal(button.props.disabled, undefined);
 });
+
+function markupOf(tree) {
+  if (typeof tree === "string" || typeof tree === "number") return String(tree);
+  if (Array.isArray(tree)) return tree.map(markupOf).join("");
+  if (tree && typeof tree === "object") {
+    if (typeof tree.type === "string") {
+      return `<${tree.type}>${markupOf(tree.children)}</${tree.type}>`;
+    }
+    return markupOf(tree.children);
+  }
+  return "";
+}
+
+function bodyParagraphMarkup(body, needle) {
+  const tree = renderCardBody(body);
+  const paragraph = nodesOfType(tree, "p").find((node) =>
+    treeText(node).includes(needle),
+  );
+  assert.ok(paragraph, `a paragraph containing ${needle}`);
+  return markupOf(paragraph);
+}
+
+test("emphasis nests correctly with star and underscore delimiters", () => {
+  assert.match(
+    bodyParagraphMarkup("___foo___", "foo"),
+    /^<p>(?:<em><strong>foo<\/strong><\/em>|<strong><em>foo<\/em><\/strong>)<\/p>$/,
+  );
+  assert.equal(
+    bodyParagraphMarkup("__foo _bar_ baz__", "foo"),
+    "<p><strong>foo <em>bar</em> baz</strong></p>",
+  );
+  assert.equal(
+    bodyParagraphMarkup("_before **after_ end**", "before"),
+    "<p><em>before **after</em> end**</p>",
+  );
+  assert.equal(
+    bodyParagraphMarkup("💡_idea_💡", "idea"),
+    "<p>💡<em>idea</em>💡</p>",
+  );
+  assert.equal(
+    bodyParagraphMarkup("*foo **bar** baz*", "foo"),
+    "<p><em>foo <strong>bar</strong> baz</em></p>",
+  );
+  assert.equal(
+    bodyParagraphMarkup("_a *b_ c*", "a"),
+    "<p><em>a *b</em> c*</p>",
+  );
+});
+
+test("emphasis does not reach inside inline code or bare URLs", () => {
+  assert.equal(
+    bodyParagraphMarkup("_read `name_` now_", "read"),
+    "<p><em>read <code>name_</code> now</em></p>",
+  );
+  const url = "https://example.com/a/_b_/c";
+  const tree = renderCardBody(url);
+  assert.ok(
+    nodesOfType(tree, "a").some((node) => node.props.href === url),
+    "the whole URL stays one link target",
+  );
+  assert.ok(treeText(tree).includes(url), "the URL text is verbatim");
+  assert.ok(
+    !nodesOfType(tree, "em").some((node) => treeText(node) === "b"),
+    "underscores inside the URL are not emphasis",
+  );
+});
+
+test("unclosed emphasis keeps long inputs linear and verbatim", () => {
+  for (const body of [
+    "_a ".repeat(2000),
+    "_a ".repeat(6667),
+    "*a ".repeat(6667),
+  ]) {
+    const expected = `<p>${body.trim()}</p>`;
+    const started = performance.now();
+    const markup = bodyParagraphMarkup(body, body.trim().slice(0, 8));
+    const elapsed = performance.now() - started;
+    assert.equal(markup, expected, "unclosed delimiters stay literal");
+    assert.ok(
+      elapsed < 100,
+      `${body.length}-char body took ${elapsed.toFixed(1)}ms`,
+    );
+  }
+});

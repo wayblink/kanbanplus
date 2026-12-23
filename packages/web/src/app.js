@@ -684,10 +684,44 @@ export function docKindOf(url) {
   return "text";
 }
 
-/** Schemes that must never end up in an href, whatever the document says. */
+/** ASCII C0 controls and DEL, which WHATWG URL parsing would strip. */
+function hasAsciiControl(value) {
+  const text = String(value ?? "");
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * URL allowed in an href/src.
+ *
+ * Control characters are rejected before trimming: WHATWG URL parsing strips
+ * them, so `\u0001javascript:` would otherwise normalize into a live script
+ * URL. Everything that remains is resolved against a throwaway origin and its
+ * normalized protocol must be http, https or mailto. Relative document paths
+ * (`docs/design.md`, `#anchor`, `/api/doc?...`) resolve to the base origin and
+ * stay allowed; javascript, data, vbscript and unknown schemes do not.
+ */
 function safeUrl(url) {
-  const value = String(url ?? "").trim();
-  return /^(?:javascript|data|vbscript):/i.test(value) ? "" : value;
+  const raw = String(url ?? "");
+  if (hasAsciiControl(raw)) return "";
+  const value = raw.trim();
+  if (value === "") return "";
+  try {
+    const parsed = new URL(value, "https://kanban.local/");
+    if (
+      parsed.protocol !== "http:" &&
+      parsed.protocol !== "https:" &&
+      parsed.protocol !== "mailto:"
+    ) {
+      return "";
+    }
+  } catch {
+    return "";
+  }
+  return value;
 }
 
 /** One markdown list item, or null when the line is not one. */
@@ -912,135 +946,364 @@ function renderListBlock(lines, start, options) {
 }
 
 /**
- * CommonMark-style flanking for `_` delimiter runs. A run with word
- * characters on both sides (`turn_cache_key`, `foo__bar__baz`) can neither
- * open nor close emphasis. Private-use placeholder markers count as
- * punctuation, so a code span or link next to `_em_` behaves like the
- * punctuation it replaced.
+ * Flanking rules for a `*` or `_` delimiter run. The caller passes Unicode
+ * code points, not UTF-16 halves, so an emoji next to `_em_` counts as a
+ * symbol rather than as half a surrogate.
  */
-function underscoreFlanking(text, start, length) {
-  const before = start > 0 ? text[start - 1] : "";
-  const after = text[start + length] ?? "";
+function delimiterFlanking(before, after) {
   const beforeSpace = before === "" || /\s/u.test(before);
   const afterSpace = after === "" || /\s/u.test(after);
-  const beforePunct = before !== "" && /[\p{P}\p{S}\uE000\uE001]/u.test(before);
-  const afterPunct = after !== "" && /[\p{P}\p{S}\uE000\uE001]/u.test(after);
+  const beforePunct = before !== "" && /[\p{P}\p{S}]/u.test(before);
+  const afterPunct = after !== "" && /[\p{P}\p{S}]/u.test(after);
   const leftFlanking =
     !afterSpace && (!afterPunct || beforeSpace || beforePunct);
   const rightFlanking =
     !beforeSpace && (!beforePunct || afterSpace || afterPunct);
-  return {
-    canOpen: leftFlanking && (!rightFlanking || beforePunct),
-    canClose: rightFlanking && (!leftFlanking || afterPunct),
-  };
+  return { leftFlanking, rightFlanking, beforePunct, afterPunct };
 }
 
 /**
- * Renders `_em_` / `__strong__` runs whose underscore delimiters sit on a
- * word boundary; every other underscore stays literal. Runs are handled as a
- * unit so `foo__bar__baz` cannot fall back to emphasizing the inner pair.
+ * CommonMark's delimiter-stack pairing for `*` and `_`.
+ *
+ * Runs are split into one entry per delimiter character and paired in stack
+ * order, so tags can only nest and never cross. `openersBottom` and `jumps`
+ * remember failed searches, which keeps unclosed runs (`"_a ".repeat(n)`)
+ * linear instead of quadratic. `_` has already been given CommonMark's
+ * intraword restriction by the tokenizer.
  */
-function renderUnderscores(html) {
-  let out = "";
-  let index = 0;
-  while (index < html.length) {
-    const next = html.indexOf("_", index);
-    if (next === -1) {
-      out += html.slice(index);
+function balanceInlineDelimiters(delimiters) {
+  const max = delimiters.length;
+  if (max === 0) return;
+  const openersBottom = {
+    "*": [-1, -1, -1, -1, -1, -1],
+    _: [-1, -1, -1, -1, -1, -1],
+  };
+  const jumps = [];
+  let headerIdx = 0;
+  let lastTokenIdx = -2;
+
+  for (let closerIdx = 0; closerIdx < max; closerIdx += 1) {
+    const closer = delimiters[closerIdx];
+    jumps.push(0);
+
+    if (
+      delimiters[headerIdx].marker !== closer.marker ||
+      lastTokenIdx !== closer.token - 1
+    ) {
+      headerIdx = closerIdx;
+    }
+    lastTokenIdx = closer.token;
+    if (!closer.close) continue;
+
+    const bottoms = openersBottom[closer.marker];
+    const bottomKey = (closer.open ? 3 : 0) + (closer.length % 3);
+    const minOpenerIdx = bottoms[bottomKey];
+    let openerIdx = headerIdx - jumps[headerIdx] - 1;
+    let newMinOpenerIdx = openerIdx;
+
+    for (; openerIdx > minOpenerIdx; openerIdx -= jumps[openerIdx] + 1) {
+      const opener = delimiters[openerIdx];
+      if (opener.marker !== closer.marker) continue;
+      if (!opener.open || opener.end >= 0) continue;
+
+      let isOddMatch = false;
+      if (opener.close || closer.open) {
+        if ((opener.length + closer.length) % 3 === 0) {
+          if (opener.length % 3 !== 0 || closer.length % 3 !== 0) {
+            isOddMatch = true;
+          }
+        }
+      }
+      if (isOddMatch) continue;
+
+      // A run that cannot open lets future searches skip it wholesale.
+      const lastJump =
+        openerIdx > 0 && !delimiters[openerIdx - 1].open
+          ? jumps[openerIdx - 1] + 1
+          : 0;
+      jumps[closerIdx] = closerIdx - openerIdx + lastJump;
+      jumps[openerIdx] = lastJump;
+      closer.open = false;
+      opener.end = closerIdx;
+      opener.close = false;
+      newMinOpenerIdx = -1;
+      lastTokenIdx = -2;
       break;
     }
-    out += html.slice(index, next);
-    index = next;
-    let run = 1;
-    while (html[index + run] === "_") run += 1;
-    const opener = underscoreFlanking(html, index, run);
-    let match = -1;
-    let width = 1;
-    if (opener.canOpen) {
-      let search = index + run;
-      while (search < html.length) {
-        const at = html.indexOf("_", search);
-        if (at === -1) break;
-        let closeRun = 1;
-        while (html[at + closeRun] === "_") closeRun += 1;
-        if (underscoreFlanking(html, at, closeRun).canClose) {
-          match = at;
-          width = run >= 2 && closeRun >= 2 ? 2 : 1;
-          break;
-        }
-        search = at + closeRun;
-      }
+
+    if (newMinOpenerIdx !== -1) {
+      bottoms[bottomKey] = newMinOpenerIdx;
     }
-    if (match > index) {
-      const inner = renderUnderscores(html.slice(index + width, match));
-      out += width === 2 ? `<strong>${inner}</strong>` : `<em>${inner}</em>`;
-      index = match + width;
+  }
+}
+
+/** Turn matched delimiters into `em`/`strong` open and close markers. */
+function applyInlineEmphasis(tokens, delimiters) {
+  for (let i = delimiters.length - 1; i >= 0; i -= 1) {
+    const startDelimiter = delimiters[i];
+    if (
+      (startDelimiter.marker !== "*" && startDelimiter.marker !== "_") ||
+      startDelimiter.end === -1
+    ) {
       continue;
     }
-    out += html.slice(index, index + run);
-    index += run;
+    const endDelimiter = delimiters[startDelimiter.end];
+    if (!endDelimiter) continue;
+    const isStrong =
+      i > 0 &&
+      delimiters[i - 1].end === startDelimiter.end + 1 &&
+      delimiters[i - 1].marker === startDelimiter.marker &&
+      delimiters[i - 1].token === startDelimiter.token - 1 &&
+      delimiters[startDelimiter.end + 1]?.token === endDelimiter.token + 1;
+    const openToken = tokens[startDelimiter.token];
+    const closeToken = tokens[endDelimiter.token];
+    if (!openToken || !closeToken) continue;
+    openToken.type = isStrong ? "strong_open" : "em_open";
+    openToken.value = "";
+    closeToken.type = isStrong ? "strong_close" : "em_close";
+    closeToken.value = "";
+    if (isStrong) {
+      const first = tokens[delimiters[i - 1].token];
+      const last = tokens[delimiters[startDelimiter.end + 1].token];
+      if (first) {
+        first.type = "text";
+        first.value = "";
+      }
+      if (last) {
+        last.type = "text";
+        last.value = "";
+      }
+      i -= 1;
+    }
   }
-  return out;
 }
 
 /**
- * Inline markdown. Everything is escaped first; links, images and code spans
- * are swapped for placeholders so later passes cannot corrupt them, then
- * restored at the end.
+ * Inline Markdown as a small AST.
+ *
+ * Code spans, explicit links, images and bare URLs are recognized before
+ * emphasis and become atomic tokens, so delimiters inside them are never
+ * rewritten. Only the text between those tokens (and link labels) is balanced
+ * with the linear delimiter stack; the renderer escapes text on its way out.
  */
-function inlineMarkdown(text, options = {}) {
+function inlineMarkdownNodes(text, options = {}) {
+  const source = String(text ?? "");
+  const allowLinks = options.allowLinks !== false;
+  const allowImages = options.allowImages !== false;
+  const allowUrls = options.allowUrls !== false;
   const resolveHref = options.resolveHref ?? ((href) => href);
   const resolveSrc = options.resolveSrc ?? ((src) => src);
-  const kept = [];
-  // Private-use characters as placeholders: they cannot occur in a document,
-  // and unlike NUL they keep the regexes (and eslint) happy.
-  const keep = (html) => {
-    kept.push(html);
-    return `\uE000${kept.length - 1}\uE001`;
+  const tokens = [];
+  const delimiters = [];
+  // WHATWG URL parsing silently strips these, so reject them on the raw
+  // destination before resolveHref can encode the value into a safe path.
+
+  const appendText = (value) => {
+    if (value === "") return;
+    const last = tokens[tokens.length - 1];
+    if (last && last.type === "text") last.value += value;
+    else tokens.push({ type: "text", value });
+  };
+  const charBefore = (index) => {
+    if (index <= 0) return "";
+    const code = source.codePointAt(index - 1) ?? 0;
+    if (code >= 0xdc00 && code <= 0xdfff && index >= 2) {
+      return String.fromCodePoint(source.codePointAt(index - 2) ?? 0);
+    }
+    return String.fromCodePoint(code);
+  };
+  const charAfter = (index) => {
+    if (index >= source.length) return "";
+    return String.fromCodePoint(source.codePointAt(index) ?? 0);
+  };
+  const readBracketLink = (open) => {
+    const close = source.indexOf("]", open + 1);
+    if (close === -1 || source[close + 1] !== "(") return null;
+    const closeParen = source.indexOf(")", close + 2);
+    if (closeParen === -1) return null;
+    const destination = source.slice(close + 2, closeParen).trim();
+    if (destination === "") return null;
+    const parts = /^(\S+)(?:\s+"[^"]*")?$/u.exec(destination);
+    if (!parts) return null;
+    return {
+      label: source.slice(open + 1, close),
+      href: parts[1],
+      end: closeParen + 1,
+    };
   };
 
-  let out = escapeHtml(text);
+  let index = 0;
+  while (index < source.length) {
+    const char = source[index];
 
-  out = out.replace(/`([^`]+)`/g, (_match, code) =>
-    keep(`<code>${code}</code>`),
-  );
+    if (char === "`") {
+      const end = source.indexOf("`", index + 1);
+      if (end > index + 1) {
+        tokens.push({ type: "code", value: source.slice(index + 1, end) });
+        index = end + 1;
+        continue;
+      }
+    }
 
-  out = out.replace(
-    /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g,
-    (_match, alt, src) => {
-      const resolved = safeUrl(resolveSrc(src));
-      if (!resolved) return keep(alt);
-      return keep(`<img src="${resolved}" alt="${alt}" loading="lazy" />`);
-    },
-  );
+    if (char === "!" && source[index + 1] === "[" && allowImages) {
+      const link = readBracketLink(index + 1);
+      if (link) {
+        const resolved = hasAsciiControl(link.href)
+          ? ""
+          : safeUrl(resolveSrc(link.href));
+        if (resolved) {
+          tokens.push({ type: "image", src: resolved, alt: link.label });
+        } else {
+          appendText(link.label);
+        }
+        index = link.end;
+        continue;
+      }
+    }
 
-  out = out.replace(
-    /\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g,
-    (_match, label, href) => {
-      const resolved = safeUrl(resolveHref(href));
-      if (!resolved) return keep(label);
-      const external = /^https?:\/\//i.test(resolved);
+    if (char === "[" && allowLinks) {
+      const link = readBracketLink(index);
+      if (link) {
+        const children = inlineMarkdownNodes(link.label, {
+          ...options,
+          allowLinks: false,
+          allowImages: false,
+          allowUrls: false,
+        });
+        const resolved = hasAsciiControl(link.href)
+          ? ""
+          : safeUrl(resolveHref(link.href));
+        if (resolved) {
+          tokens.push({ type: "link", href: resolved, children });
+        } else {
+          for (const child of children) tokens.push(child);
+        }
+        index = link.end;
+        continue;
+      }
+    }
+
+    if (
+      char === "h" &&
+      allowUrls &&
+      (source.startsWith("http://", index) ||
+        source.startsWith("https://", index)) &&
+      (index === 0 || /[\s(]/u.test(source[index - 1]))
+    ) {
+      let end = index;
+      while (end < source.length && !/[\s<>()]/u.test(source[end])) end += 1;
+      const url = source.slice(index, end);
+      const href = safeUrl(url);
+      if (href) tokens.push({ type: "url", href, value: url });
+      else appendText(url);
+      index = end;
+      continue;
+    }
+
+    if (char === "*" || char === "_") {
+      let run = 1;
+      while (source[index + run] === char) run += 1;
+      const before = charBefore(index);
+      const after = charAfter(index + run);
+      const { leftFlanking, rightFlanking, beforePunct, afterPunct } =
+        delimiterFlanking(before, after);
+      const canOpen =
+        char === "_"
+          ? leftFlanking && (!rightFlanking || beforePunct)
+          : leftFlanking;
+      const canClose =
+        char === "_"
+          ? rightFlanking && (!leftFlanking || afterPunct)
+          : rightFlanking;
+      for (let offset = 0; offset < run; offset += 1) {
+        tokens.push({ type: "delim", value: char });
+        delimiters.push({
+          marker: char,
+          length: run,
+          token: tokens.length - 1,
+          open: canOpen,
+          close: canClose,
+          end: -1,
+        });
+      }
+      index += run;
+      continue;
+    }
+
+    appendText(char);
+    index += 1;
+  }
+
+  balanceInlineDelimiters(delimiters);
+  applyInlineEmphasis(tokens, delimiters);
+
+  const root = [];
+  const stack = [root];
+  const appendTo = (list, value) => {
+    if (value === "") return;
+    const last = list[list.length - 1];
+    if (last && last.type === "text") last.value += value;
+    else list.push({ type: "text", value });
+  };
+  for (const token of tokens) {
+    if (token.type === "em_open" || token.type === "strong_open") {
+      const node = {
+        type: token.type === "em_open" ? "em" : "strong",
+        children: [],
+      };
+      stack[stack.length - 1].push(node);
+      stack.push(node.children);
+    } else if (token.type === "em_close" || token.type === "strong_close") {
+      if (stack.length > 1) stack.pop();
+    } else if (token.type === "delim" || token.type === "text") {
+      appendTo(stack[stack.length - 1], token.value);
+    } else {
+      stack[stack.length - 1].push(token);
+    }
+  }
+  return root;
+}
+
+/**
+ * Attribute escaping for URLs. `&` stays literal so the existing
+ * `/api/doc?...&path=` links keep their serialized form; inside a quoted
+ * attribute it can never end the value. Quotes and angle brackets cannot
+ * break out or open a tag.
+ */
+function escapeUrlAttribute(value) {
+  return String(value ?? "").replace(/[<>"']/g, (char) => HTML_ESCAPES[char]);
+}
+
+/** Render the inline AST as escaped HTML. */
+function renderInlineNodes(nodes) {
+  let html = "";
+  for (const node of nodes) {
+    if (node.type === "text") {
+      html += escapeHtml(node.value);
+    } else if (node.type === "code") {
+      html += `<code>${escapeHtml(node.value)}</code>`;
+    } else if (node.type === "em") {
+      html += `<em>${renderInlineNodes(node.children)}</em>`;
+    } else if (node.type === "strong") {
+      html += `<strong>${renderInlineNodes(node.children)}</strong>`;
+    } else if (node.type === "link") {
+      const external = /^https?:\/\//i.test(node.href);
       const extra = external
         ? ' target="_blank" rel="noopener noreferrer"'
         : "";
-      return keep(`<a href="${resolved}"${extra}>${label}</a>`);
-    },
-  );
+      html += `<a href="${escapeUrlAttribute(node.href)}"${extra}>${renderInlineNodes(node.children)}</a>`;
+    } else if (node.type === "url") {
+      html += `<a href="${escapeUrlAttribute(node.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(node.value)}</a>`;
+    } else if (node.type === "image") {
+      html += `<img src="${escapeUrlAttribute(node.src)}" alt="${escapeHtml(node.alt)}" loading="lazy" />`;
+    }
+  }
+  return html;
+}
 
-  out = out.replace(
-    /(^|[\s(])(https?:\/\/[^\s<>()]+)/g,
-    (_match, lead, url) =>
-      `${lead}${keep(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`)}`,
-  );
-
-  out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  out = out.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
-  out = renderUnderscores(out);
-
-  return out.replace(
-    /\uE000(\d+)\uE001/g,
-    (_match, id) => kept[Number(id)] ?? "",
-  );
+/** Inline Markdown rendered through the AST above. */
+function inlineMarkdown(text, options = {}) {
+  return renderInlineNodes(inlineMarkdownNodes(text, options));
 }
 
 export function parseActor(stored, fallback) {
