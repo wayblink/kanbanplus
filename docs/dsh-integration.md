@@ -56,6 +56,16 @@ with `NODE_MODULE_VERSION 147` vs `149`. So the bundle runs the checkout's
 
 The chosen source is logged when the bundle loads (`[ukb] using …`).
 
+## Runtime telemetry
+
+While a DSH Host has the bundle loaded, it publishes that Host's view of live DSH agents into the board's shared runtime directory. Every 2 seconds it reads `ctx.agents.list()` and atomically replaces its own writer file under `<board>/.ukb/runtime-agents/`. Every live agent is included — main sessions and subagents, running and idle. The writer id is `dsh:<pid>:<uuid>`, so concurrent DSH Hosts and other harnesses never overwrite one another. On unload, after it has published at least once, the reporter writes an empty snapshot for its own writer only.
+
+The bundle uses the zero-dependency mirror in `src/runtime-snapshot.js` instead of importing the telemetry workspace package, because a standalone bundle install may not resolve it. File naming, schema, validation and atomic replacement match `packages/telemetry`; only the shared reader owns the 60-second TTL. The reporter skips agents without an id, takes `model` from `agent.model.current()` (`provider/model`, falling back to `options.model`) and `cwd` from the session header. If the Host has no `agents.list()` API, nothing is published; if a read or write fails, the error is logged once per failure streak and the plugin, board and board tool keep working.
+
+This is optional presence, not process monitoring. Agent status is whatever the Host reports (`running`, otherwise `idle`), and an idle main session with a running descendant is shown as orchestrating rather than active-running. Separately from runtime presence, DSH passes the initiating agent's model as `--model` on mutating board calls, which is what attributes a claim/review/done event to that model. Old single-file `.ukb/live-agents.json` snapshots remain readable as a legacy `dsh` writer; new writers never rewrite that file, and readers merge it with new snapshots by `(source, agentId)`.
+
+The four-harness support matrix (DSH, Pi, Claude Code, Codex), the missing-versus-empty rule and the fallback to board-derived owners are documented in [insights.md](insights.md).
+
 ## Differences from the Pi extension
 
 | Pi                                               | DSH                                                 | Why                                                                                                              |

@@ -176,6 +176,19 @@ kb init --for dsh
 | **opencode**         | `kb init --for opencode --local`                                   | `opencode.json` + `AGENTS.md`                                                                     |
 | **其他 MCP 客户端**  | `node /path/to/kanbanplus/packages/mcp/dist/bin.js --agent <name>` | `kanban_*` 工具集 + `kanban://board` 资源                                                         |
 
+### 运行时遥测（可选）
+
+Insights 的实时指挥台可以显示目前真正在干活的 Agent。它是叠在看板之上的可选增强：看板、CLI 与 24 小时历史都不依赖它；它反映的是各 Harness 对自己会话的尽力上报，不是操作系统级的进程监控。
+
+| Harness              | 触发 / 刷新                                                                                                                                                                                  | 上报内容                                                                                                                                                 | 限制与清场                                                                                                                                 |
+| :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------- |
+| **DeepSeek Harness** | 随 bundle 加载；每 2s 读一次 `ctx.agents.list()`（加载即首次上报）                                                                                                                           | running/idle 取 Agent 状态；model 取 `provider/model`（可退回 `options.model`）；cwd；主会话与子 Agent，并带父会话关联                                   | 依赖 Host 提供 `agents.list`；缺 id 的 Agent 跳过；卸载时只清自己的 writer；写失败只警告一次，不阻塞看板                                   |
+| **Pi**               | 会话 / 模型 / 轮次生命周期事件 + 每 15s 刷新                                                                                                                                                 | 每个会话一条 `main`；running/idle（`agent_end` 在有 `isIdle()` 时先确认，较新 Pi 的 `agent_settled` 直接转 idle）；model 为 `provider/id`；cwd           | Pi 没有可靠的子 Agent 生命周期，所以不报 subagent；`session_shutdown` 或切换会话时清自己的 writer；共享遥测包加载失败时退回 `kb heartbeat` |
+| **Claude Code**      | 项目 `.claude/settings.json` 的 8 个 hooks（`SessionStart`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`、`SessionEnd`、`SubagentStart`、`SubagentStop`）；同步执行，单项 2s 超时 | running/idle 由事件映射；model 取 hook 输入，缺失时沿用该 writer 的 24h 缓存；cwd 取输入 / 缓存，最后退回 hook 进程 cwd；主会话 + 子 Agent（父会话关联） | `SessionEnd` 清主 writer，`SubagentStop` 清子 writer；hooks 失败静默；漏掉的停止事件最多残留 60s（TTL）；安装后需重新加载 Harness          |
+| **Codex**            | `~/.codex/hooks.json` 中的同一组 8 个事件；需在 `/hooks` 里信任该 hook                                                                                                                       | 与 Claude Code 相同的事件映射；子 Agent hook 带父 `session_id` 与子 `agent_id`                                                                           | 清场与失败规则同 Claude Code                                                                                                               |
+
+每个 writer 在 `<board>/.ukb/runtime-agents/` 下独占一个文件并原子替换，一个 Harness 不会覆盖另一个；读取端合并所有未过期文件，坏文件或过期文件各自忽略（TTL 以 `updatedAt` 起算 60s）。旧的单文件 `.ukb/live-agents.json` 仍可只读兼容，按 `source: "dsh"` 与新多 writer 快照合并，并按 `(source, agentId)` 去重（Agent 的 `updatedAt` 更新者胜出）。Insights 把 running 的 Agent 和「自身 idle 但有 running 后代的主会话（统筹中）」计为活跃，idle 另列。有效 writer 明确上报 0 个 Agent 时仍是 runtime 数据；只有确实 `missing` 才回退到去重后的 Doing 卡片负责人，并标注「Doing owners (estimated) / 执行中卡片负责人（估算）」。完整矩阵与规则见 [docs/insights.md](docs/insights.md)。
+
 ---
 
 ## 配置、团队部署与文档导航
