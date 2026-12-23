@@ -1987,6 +1987,7 @@ window.__ModuleLoader__.load({
   align-items: center;
   justify-content: space-between;
   gap: 10px 16px;
+  padding-right: 32px;
   padding-bottom: 14px;
   margin-bottom: 14px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.14);
@@ -2029,8 +2030,14 @@ window.__ModuleLoader__.load({
   align-items: center;
   flex-wrap: wrap;
   gap: 9px;
+  margin-left: auto;
+  margin-right: 30px;
 }
 .kp-cockpit .kp-collapse {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3235,6 +3242,19 @@ window.__ModuleLoader__.load({
           "section",
           { className: "kp-panel" },
           h(
+            "button",
+            {
+              type: "button",
+              className: "kp-collapse",
+              "data-action": "toggle-cockpit",
+              "aria-expanded": !collapsed,
+              "aria-label": `${collapsed ? "Expand" : "Collapse"} Live Command Center`,
+              title: `${collapsed ? "Expand" : "Collapse"} Live Command Center`,
+              onClick: () => setCollapsed?.(),
+            },
+            collapsed ? "▸" : "▾",
+          ),
+          h(
             "div",
             { className: "kp-head" },
             h(
@@ -3255,19 +3275,6 @@ window.__ModuleLoader__.load({
             h(
               "div",
               { className: "kp-controls" },
-              h(
-                "button",
-                {
-                  type: "button",
-                  className: "kp-collapse",
-                  "data-action": "toggle-cockpit",
-                  "aria-expanded": !collapsed,
-                  "aria-label": `${collapsed ? "Expand" : "Collapse"} Live Command Center`,
-                  title: `${collapsed ? "Expand" : "Collapse"} Live Command Center`,
-                  onClick: () => setCollapsed?.(),
-                },
-                collapsed ? "▸" : "▾",
-              ),
               h(
                 "span",
                 { className: "kp-live-pill" },

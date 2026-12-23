@@ -223,6 +223,13 @@ test("the cockpit collapses to its header and remembers the choice", () => {
   let tree = panel.render();
   const toggle = controls(tree, "toggle-cockpit")[0];
   assert.ok(toggle, "collapse control is rendered");
+  const cockpitPanel = elementNodes(tree).find(
+    (node) => node.props?.className === "kp-panel",
+  );
+  assert.ok(
+    cockpitPanel?.children?.includes(toggle),
+    "the chevron belongs to the panel corner, not the wrapping controls row",
+  );
   assert.equal(toggle.props["aria-expanded"], true);
   assert.equal(textOf(toggle), "▾", "expanded cockpit uses a down chevron");
   assert.equal(toggle.props.title, "Collapse Live Command Center");
