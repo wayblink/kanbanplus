@@ -1,5 +1,9 @@
 name: CI
 
+# Three parallel jobs instead of one serial `test` job: static analysis, unit
+# tests and browser checks each report independently, so one failure no longer
+# hides the results of the steps after it. Every job checks out and installs
+# on its own; only the pnpm store and the Pi host types are shared caches.
 on:
   push:
     branches: [main]
@@ -13,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  static:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -26,7 +30,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: pnpm
 
       - name: Install
@@ -54,10 +58,51 @@ jobs:
       - name: Format check
         run: pnpm format:check
 
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # No `version:` on purpose. pnpm/action-setup fails hard when both it and
+      # package.json's `packageManager` pin a version, and package.json is the
+      # one that also pins the local dev environment — so let it win.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
       - name: Unit tests
         run: |
           pnpm test
           node --test packages/dsh/test/*.test.js
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # No `version:` on purpose. pnpm/action-setup fails hard when both it and
+      # package.json's `packageManager` pin a version, and package.json is the
+      # one that also pins the local dev environment — so let it win.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm -r build
 
       # Playwright's chromium, for the drag-and-drop check.
       - name: Install browser
