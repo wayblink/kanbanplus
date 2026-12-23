@@ -895,6 +895,130 @@ test("the cockpit requests and renders an adjustable historical range", async ()
   }
 });
 
+test("a returned cockpit with no telemetry says unavailable instead of loading forever", async () => {
+  const state = board();
+  const degraded = {
+    project: null,
+    generatedAt: new Date().toISOString(),
+    live: null,
+    last24h: null,
+    runtimeSeries: null,
+  };
+  let attempts = 0;
+  const fetchMock = async (url) => {
+    if (String(url).includes("/api/ukb/cockpit")) {
+      attempts += 1;
+      return { ok: true, text: async () => JSON.stringify(degraded) };
+    }
+    return { ok: true, text: async () => JSON.stringify(state) };
+  };
+  const panel = interactivePanel({
+    state,
+    cockpit: { status: "loading", data: null, error: null },
+    fetch: fetchMock,
+  });
+  let tree = panel.render();
+  let dispose = panel.flushEffects();
+  try {
+    await flushPromises();
+    tree = panel.render();
+    let text = textOf(tree);
+    assert.ok(
+      !text.includes("Loading the selected period"),
+      "a completed request with no telemetry is not still loading",
+    );
+    assert.ok(text.includes("Telemetry unavailable"));
+    assert.ok(
+      text.includes("Historical telemetry is unavailable for this board."),
+    );
+    assert.equal(controls(tree, "apply-pulse-range").length, 1);
+    assert.equal(controls(tree, "reset-pulse-range").length, 1);
+    assert.equal(
+      elementNodes(tree).filter(
+        (node) => node.type === "input" && node.props.type === "datetime-local",
+      ).length,
+      2,
+      "the range controls stay visible",
+    );
+    assert.equal(cardRows(tree).length, 2, "the card list stays visible");
+
+    const before = attempts;
+    controls(tree, "reset-pulse-range")[0].props.onClick();
+    tree = panel.render();
+    dispose();
+    dispose = panel.flushEffects();
+    await flushPromises();
+    tree = panel.render();
+    assert.ok(attempts > before, "Reset 24h retries the telemetry request");
+    text = textOf(tree);
+    assert.ok(!text.includes("Loading the selected period"));
+    assert.ok(text.includes("Telemetry unavailable"));
+  } finally {
+    dispose();
+  }
+});
+
+test("a custom range keeps its controls when the returned telemetry is unavailable", async () => {
+  const state = board();
+  const degraded = {
+    project: null,
+    generatedAt: new Date().toISOString(),
+    live: null,
+    last24h: null,
+    runtimeSeries: null,
+  };
+  const fetchMock = async (url) => {
+    if (String(url).includes("/api/ukb/cockpit")) {
+      return { ok: true, text: async () => JSON.stringify(degraded) };
+    }
+    return { ok: true, text: async () => JSON.stringify(state) };
+  };
+  const panel = interactivePanel({
+    state,
+    pulseRange: {
+      from: "2026-10-01T00:00:00.000Z",
+      to: "2026-10-02T00:00:00.000Z",
+    },
+    pulseDraft: {
+      from: "2026-10-01T00:00",
+      to: "2026-10-02T00:00",
+    },
+    cockpit: { status: "loading", data: null, error: null },
+    fetch: fetchMock,
+  });
+  let tree = panel.render();
+  let dispose = panel.flushEffects();
+  try {
+    await flushPromises();
+    tree = panel.render();
+    assert.ok(
+      panel.fetched.some(
+        (url) =>
+          url.includes("pulseFrom=2026-10-01T00%3A00%3A00.000Z") &&
+          url.includes("pulseTo=2026-10-02T00%3A00%3A00.000Z"),
+      ),
+      "the custom range was requested",
+    );
+    const text = textOf(tree);
+    assert.ok(!text.includes("Loading the selected period"));
+    assert.ok(text.includes("Telemetry unavailable"));
+    assert.ok(
+      text.includes("Historical telemetry is unavailable for this board."),
+    );
+    assert.equal(controls(tree, "apply-pulse-range").length, 1);
+    assert.equal(controls(tree, "reset-pulse-range").length, 1);
+    const customInputs = elementNodes(tree).filter(
+      (node) => node.type === "input" && node.props.type === "datetime-local",
+    );
+    assert.equal(customInputs.length, 2);
+    assert.equal(customInputs[0].props.value, "2026-10-01T00:00");
+    assert.equal(customInputs[1].props.value, "2026-10-02T00:00");
+    assert.equal(cardRows(tree).length, 2, "the card list stays visible");
+  } finally {
+    dispose();
+  }
+});
+
 test("applying a project range keeps the live row while the new history loads", async () => {
   const state = board();
   state.live = {
@@ -3652,6 +3776,9 @@ function renderCardBody(body) {
   return renderPanel({
     state,
     expandedId: 1,
+    // The panel now shows an unavailable-telemetry paragraph when no pulse is
+    // present; collapse the cockpit so Markdown assertions only see card text.
+    cockpitCollapsed: true,
     details: {
       1: { status: "ready", fields: {}, body, history: "" },
     },

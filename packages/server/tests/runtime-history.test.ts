@@ -1,4 +1,4 @@
-import {
+import fs, {
   appendFileSync,
   existsSync,
   mkdirSync,
@@ -11,10 +11,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { spawn } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { writeRuntimeAgentSnapshot } from "@wayblink/kanbanplus-telemetry";
 import {
   createKanbanServer,
@@ -269,6 +270,71 @@ describe("runtime history file", () => {
       { ts: second, running: { web: 2 } },
       { ts: third, running: { web: 3 } },
     ]);
+  });
+
+  it("starts every record on a new line even when another writer truncates concurrently", () => {
+    const dir = freshDir();
+    const base = Date.parse("2026-06-01T10:00:00.000Z");
+    const first = new Date(base).toISOString();
+    const second = new Date(base + 30_000).toISOString();
+    const third = new Date(base + 60_000).toISOString();
+    appendRuntimeHistorySample(dir, { ts: first, running: { web: 1 } });
+    const path = runtimeHistoryShardPath(dir, first);
+    expect(readFileSync(path, "utf8").startsWith("\n")).toBe(true);
+
+    // Another writer's partial append lands after ours checked the tail but
+    // before our write. A leading newline in every append keeps it isolated.
+    const originalAppend = fs.appendFileSync;
+    let injected = false;
+    fs.appendFileSync = ((target, data, options) => {
+      if (
+        !injected &&
+        target === path &&
+        typeof data === "string" &&
+        data.includes(second)
+      ) {
+        injected = true;
+        originalAppend(target, '{"schemaVersion":1,"ts":"broken', "utf8");
+      }
+      return originalAppend(target, data, options);
+    }) as typeof fs.appendFileSync;
+    syncBuiltinESMExports();
+    try {
+      appendRuntimeHistorySample(dir, { ts: second, running: { web: 2 } });
+      appendRuntimeHistorySample(dir, { ts: third, running: { web: 3 } });
+    } finally {
+      fs.appendFileSync = originalAppend;
+      syncBuiltinESMExports();
+    }
+    expect(injected).toBe(true);
+    expect(readRuntimeHistory(dir, new Date(base + 120_000))).toEqual([
+      { ts: first, running: { web: 1 } },
+      { ts: second, running: { web: 2 } },
+      { ts: third, running: { web: 3 } },
+    ]);
+  });
+
+  it("evicts cached shards once another process removed them from the directory", () => {
+    const dir = freshDir();
+    const other = freshDir();
+    const day = "2026-05-01T00:00:00.000Z";
+    appendRuntimeHistorySample(dir, { ts: day, running: { web: 1 } });
+    appendRuntimeHistorySample(other, { ts: day, running: { web: 2 } });
+    const gone = runtimeHistoryShardPath(dir, day);
+    const kept = runtimeHistoryShardPath(other, day);
+    const now = new Date("2026-05-15T00:00:00.000Z");
+    expect(readRuntimeHistory(dir, now)).toHaveLength(1);
+    expect(readRuntimeHistory(other, now)).toHaveLength(1);
+    unlinkSync(gone);
+
+    const deleteSpy = vi.spyOn(Map.prototype, "delete");
+    try {
+      expect(readRuntimeHistory(dir, now)).toEqual([]);
+      expect(deleteSpy.mock.calls.some(([key]) => key === gone)).toBe(true);
+      expect(deleteSpy.mock.calls.some(([key]) => key === kept)).toBe(false);
+    } finally {
+      deleteSpy.mockRestore();
+    }
   });
 
   it("ignores a legacy lock file left by an older single-file writer", () => {

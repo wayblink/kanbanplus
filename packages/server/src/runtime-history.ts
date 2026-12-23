@@ -1,11 +1,7 @@
 import {
   appendFileSync,
-  closeSync,
-  fstatSync,
   mkdirSync,
-  openSync,
   readFileSync,
-  readSync,
   readdirSync,
   statSync,
   unlinkSync,
@@ -189,7 +185,18 @@ function readAllRuntimeHistory(
   const byTime = new Map<number, RuntimeAgentCountSample>();
   // The legacy file first, then shards oldest to newest: when two files carry
   // the same timestamp the newer shard wins, just as the later line did.
-  const files = [runtimeHistoryPath(dir), ...listHistoryShardPaths(dir)];
+  const shardPaths = listHistoryShardPaths(dir);
+  // A different process may prune a whole day shard. Drop cache entries for
+  // shards this enumeration no longer sees so a long-lived server does not
+  // retain parsed samples for files that are gone.
+  const shardDir = runtimeHistoryDir(dir);
+  const present = new Set(shardPaths);
+  for (const path of historyCache.keys()) {
+    if (dirname(path) === shardDir && !present.has(path)) {
+      historyCache.delete(path);
+    }
+  }
+  const files = [runtimeHistoryPath(dir), ...shardPaths];
   for (const path of files) {
     for (const sample of readParsedHistoryFile(path)) {
       byTime.set(parseStrictIsoTimestamp(sample.ts)!, sample);
@@ -227,32 +234,13 @@ function historyLine(sample: RuntimeAgentCountSample): string {
       });
 }
 
-/** True when the file is missing, empty, or already ends with a newline. */
-function endsWithNewline(path: string): boolean {
-  let fd: number;
-  try {
-    fd = openSync(path, "r");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
-    throw error;
-  }
-  try {
-    const { size } = fstatSync(fd);
-    if (size === 0) return true;
-    const last = Buffer.alloc(1);
-    return readSync(fd, last, 0, 1, size - 1) === 1 && last[0] === 0x0a;
-  } finally {
-    closeSync(fd);
-  }
-}
-
 /**
  * Append one record to its UTC-day shard. The schema version is explicit so a
  * future format can be rejected rather than misread by an older reader.
  *
- * A crash may leave a partial last line without its newline. Starting a new
- * line in the same append prevents the next valid record from being glued to
- * the fragment and skipped by the line-based reader.
+ * Every append starts with a newline in the same write. Even if a concurrent
+ * writer leaves a partial record without its trailing newline, the next valid
+ * record can never be glued to that fragment and skipped by the line reader.
  */
 function appendRuntimeHistoryRecord(
   dir: string,
@@ -260,8 +248,7 @@ function appendRuntimeHistoryRecord(
 ): void {
   const path = runtimeHistoryShardPath(dir, record.ts);
   mkdirSync(dirname(path), { recursive: true });
-  const prefix = endsWithNewline(path) ? "" : "\n";
-  appendFileSync(path, `${prefix}${historyLine(record)}\n`, "utf8");
+  appendFileSync(path, `\n${historyLine(record)}\n`, "utf8");
   historyCache.delete(path);
 }
 

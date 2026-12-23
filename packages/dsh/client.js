@@ -4497,6 +4497,7 @@ window.__ModuleLoader__.load({
       pulse: pulseInput,
       runtimeSeries = null,
       historyLoading = false,
+      historyUnavailable = false,
       historyError = null,
       refreshing = false,
       receivedAt = null,
@@ -5486,7 +5487,13 @@ window.__ModuleLoader__.load({
             "div",
             {
               className: "kp-row-block kp-history-state",
-              "data-history-state": historyError ? "error" : "loading",
+              "data-history-state": historyError
+                ? "error"
+                : historyLoading
+                  ? "loading"
+                  : historyUnavailable
+                    ? "unavailable"
+                    : "empty",
             },
             h(
               "div",
@@ -5504,7 +5511,9 @@ window.__ModuleLoader__.load({
                 ? `Could not load the selected period: ${historyError}`
                 : historyLoading
                   ? "Loading the selected period…"
-                  : "No history for the selected period yet.",
+                  : historyUnavailable
+                    ? "Telemetry unavailable. Historical telemetry is unavailable for this board."
+                    : "No history for the selected period yet.",
             ),
           );
       const scatterView = hasPulse ? scatterBox : null;
@@ -5938,13 +5947,31 @@ window.__ModuleLoader__.load({
       const pulse = historyPulse ?? fallbackHistory?.last24h ?? null;
       const historyError =
         cockpit?.status === "error" ? errorText(cockpit.error) : null;
-      const historyLoading = pulse === null && historyError === null;
+      const cockpitPending =
+        cockpit?.status === "loading" || cockpit?.rangeLoading === true;
+      // A ready answer only counts for the range it was requested for. The
+      // frame before the new request's effect runs still belongs to the old
+      // key and must keep saying "Loading…" until that request starts.
+      const cockpitSettled =
+        !cockpitPending &&
+        cockpit?.status === "ready" &&
+        (cockpit?.key === undefined
+          ? pulseRange === null
+          : cockpit.key === currentCockpitKey);
+      const historyLoading =
+        pulse === null && historyError === null && !cockpitSettled;
+      const historyUnavailable =
+        pulse === null &&
+        live === null &&
+        historyError === null &&
+        cockpitSettled;
       const showCockpit =
         pulse !== null ||
         live !== null ||
         pulseRange !== null ||
         historyError !== null ||
-        cockpit?.status === "loading";
+        historyLoading ||
+        historyUnavailable;
       const inputPulse =
         pulse ??
         (pulseDraft
@@ -6160,6 +6187,7 @@ window.__ModuleLoader__.load({
                 runtimeSeries:
                   runtimeSeries ?? fallbackHistory?.runtimeSeries ?? null,
                 historyLoading,
+                historyUnavailable,
                 historyError,
                 refreshing:
                   cockpit?.status === "loading" ||
