@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -68,13 +74,76 @@ describe("detectProject", () => {
     ).toBeNull();
   });
 
+  it("ignores manifests in the home directory and above it", () => {
+    const root = tempDir();
+    const home = join(root, "home");
+    write(join(home, "AGENTS.md"), "# Notes\n\n## Kanban — using-kanban\n");
+    write(
+      join(home, "package.json"),
+      JSON.stringify({ name: "home-pkg", project: "using-kanban" }),
+    );
+    const scratch = join(home, "scratch");
+    const yard = join(home, "yard");
+    mkdirSync(scratch, { recursive: true });
+    mkdirSync(yard, { recursive: true });
+    const options = { home, boardDir: join(root, "board") };
+
+    for (const cwd of [home, scratch, yard]) {
+      expect(detectProject(cwd, options)).toBeNull();
+    }
+
+    // A sibling of home walks through home's parent; a manifest there is not
+    // this project's context either.
+    const sibling = join(root, "sibling");
+    write(join(root, "AGENTS.md"), "## Kanban — root-name\n");
+    mkdirSync(sibling, { recursive: true });
+    expect(detectProject(sibling, options)).toBeNull();
+  });
+
+  it("ignores manifests in the shared board directory", () => {
+    const root = tempDir();
+    const board = join(root, "board");
+    write(join(board, "AGENTS.md"), "## Kanban — board-name\n");
+    write(
+      join(board, "package.json"),
+      JSON.stringify({ project: "board-name" }),
+    );
+    const underBoard = join(board, "src");
+    mkdirSync(underBoard, { recursive: true });
+    const options = { home: join(root, "home"), boardDir: board };
+
+    expect(detectProject(board, options)).toBeNull();
+    expect(detectProject(underBoard, options)).toBeNull();
+  });
+
+  it("recognises home and the board dir through symlinks", () => {
+    const root = tempDir();
+    const home = join(root, "home");
+    write(join(home, "AGENTS.md"), "## Kanban — using-kanban\n");
+    write(
+      join(home, "package.json"),
+      JSON.stringify({ project: "using-kanban" }),
+    );
+    const scratch = join(home, "scratch");
+    mkdirSync(scratch, { recursive: true });
+    const homeLink = join(root, "home-link");
+    symlinkSync(home, homeLink);
+    const options = { home, boardDir: join(root, "board") };
+
+    expect(detectProject(homeLink, options)).toBeNull();
+    expect(detectProject(join(homeLink, "scratch"), options)).toBeNull();
+  });
+
   it("prefers .ukb over git and manifests", () => {
     const root = tempDir();
     const repo = join(root, "git-name");
     initGit(repo);
     const area = join(repo, "area");
     mkdirSync(join(area, ".ukb"), { recursive: true });
-    write(join(area, "package.json"), JSON.stringify({ name: "package-name" }));
+    write(
+      join(area, "package.json"),
+      JSON.stringify({ project: "package-name" }),
+    );
 
     expect(detectProject(area)).toEqual({ name: "area", source: "ukb" });
   });
@@ -120,7 +189,10 @@ describe("detectProject", () => {
     const repo = join(root, "git-name");
     initGit(repo);
     write(join(repo, "AGENTS.md"), "# Notes\n\n## Kanban — agents-name\n");
-    write(join(repo, "package.json"), JSON.stringify({ name: "package-name" }));
+    write(
+      join(repo, "package.json"),
+      JSON.stringify({ project: "package-name" }),
+    );
 
     expect(detectProject(repo)).toEqual({ name: "git-name", source: "git" });
   });
@@ -139,7 +211,7 @@ describe("detectProject", () => {
     });
   });
 
-  it("reads ukb.project, then kanban.project, then name from package.json", () => {
+  it("reads ukb.project, then kanban.project, then a top-level project from package.json", () => {
     const root = tempDir();
     const project = join(root, "package-dir");
     const packageJson = join(project, "package.json");
@@ -149,6 +221,7 @@ describe("detectProject", () => {
         name: "package-name",
         ukb: { project: "ukb-name" },
         kanban: { project: "kanban-name" },
+        project: "top-level-name",
       }),
     );
     expect(detectProject(project)).toEqual({
@@ -161,6 +234,7 @@ describe("detectProject", () => {
       JSON.stringify({
         name: "package-name",
         kanban: { project: "kanban-name" },
+        project: "top-level-name",
       }),
     );
     expect(detectProject(project)).toEqual({
@@ -168,11 +242,25 @@ describe("detectProject", () => {
       source: "package",
     });
 
-    write(packageJson, JSON.stringify({ name: "package-name" }));
+    write(
+      packageJson,
+      JSON.stringify({ name: "package-name", project: "top-level-name" }),
+    );
     expect(detectProject(project)).toEqual({
-      name: "package-name",
+      name: "top-level-name",
       source: "package",
     });
+  });
+
+  it("does not treat package.json's npm name as a project", () => {
+    const root = tempDir();
+    const project = join(root, "package-dir");
+    const packageJson = join(project, "package.json");
+    write(packageJson, JSON.stringify({ name: "some-pkg" }));
+    expect(detectProject(project)).toBeNull();
+
+    write(packageJson, JSON.stringify({ name: "@scope/foo", project: "   " }));
+    expect(detectProject(project)).toBeNull();
   });
 
   it("skips malformed or irrelevant manifests", () => {
@@ -199,7 +287,7 @@ describe("detectProject", () => {
     const packageNested = join(packageProject, "sub");
     write(
       join(packageProject, "package.json"),
-      JSON.stringify({ name: "ancestor-from-package" }),
+      JSON.stringify({ project: "ancestor-from-package" }),
     );
     mkdirSync(packageNested, { recursive: true });
     expect(detectProject(packageNested)).toEqual({
@@ -225,5 +313,24 @@ describe("matchBoardProject", () => {
     expect(matchBoardProject("  brand-new  ", ["iceberg-tools", null])).toBe(
       "brand-new",
     );
+  });
+
+  it("maps the previous using-kanban name to a renamed kanbanplus project", () => {
+    expect(matchBoardProject("using-kanban", ["iceberg", "kanbanplus"])).toBe(
+      "kanbanplus",
+    );
+    expect(matchBoardProject("Using-Kanban", ["kanbanplus"])).toBe(
+      "kanbanplus",
+    );
+    expect(matchBoardProject("using-kanban", ["iceberg"])).toBe("using-kanban");
+  });
+
+  it("never lets an alias shadow a project that still has the old name", () => {
+    expect(
+      matchBoardProject("using-kanban", ["kanbanplus", "using-kanban"]),
+    ).toBe("using-kanban");
+    expect(
+      matchBoardProject("USING-KANBAN", ["KanbanPlus", "Using-Kanban"]),
+    ).toBe("Using-Kanban");
   });
 });

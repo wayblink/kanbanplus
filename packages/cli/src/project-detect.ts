@@ -1,6 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 
 /**
  * Where a cwd's project name came from, in the order we trust the sources.
@@ -46,6 +53,68 @@ function isDirectory(path: string): boolean {
   }
 }
 
+/**
+ * A path with symlinks resolved as far as it exists. A store directory may not
+ * have been created yet, so resolve its deepest existing ancestor and append
+ * the missing segments; otherwise a symlinked home or board dir would compare
+ * as two different strings.
+ */
+function canonicalPath(path: string): string {
+  const absolute = resolve(path);
+  const missing: string[] = [];
+  let current = absolute;
+  for (;;) {
+    try {
+      const real = realpathSync(current);
+      return missing.length === 0 ? real : join(real, ...missing.reverse());
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return absolute;
+      missing.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
+/** Whether `child` is `parent` itself or lives somewhere beneath it. */
+function isWithin(parent: string, child: string): boolean {
+  if (parent === child) return true;
+  const relativePath = relative(parent, child);
+  return (
+    relativePath !== "" &&
+    relativePath !== ".." &&
+    !relativePath.startsWith("../") &&
+    !relativePath.startsWith("..\\") &&
+    !isAbsolute(relativePath)
+  );
+}
+
+/**
+ * The directories a project marker may be read from, nearest first.
+ *
+ * The home directory is a boundary, not a candidate: `~/AGENTS.md` and
+ * `~/package.json` describe the household, not a checkout underneath it, and
+ * every directory above home (`/Users`, `/`) is just as unrelated. The shared
+ * board store is skipped too. Comparisons resolve symlinks so `~` reached
+ * through a link is still home.
+ */
+function projectAncestors(
+  start: string,
+  home: string | undefined,
+  boardDir: string | undefined,
+): string[] {
+  const homePath = home === undefined ? null : canonicalPath(home);
+  const boardPath = boardDir === undefined ? null : canonicalPath(boardDir);
+  const dirs: string[] = [];
+  for (const dir of ancestors(start)) {
+    const canonical = canonicalPath(dir);
+    if (homePath !== null && isWithin(canonical, homePath)) break;
+    if (boardPath !== null && canonical === boardPath) continue;
+    dirs.push(dir);
+  }
+  return dirs;
+}
+
 function nonEmpty(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
 }
@@ -85,7 +154,7 @@ function readPackageProject(path: string): string | null {
   return (
     nestedProject(parsed.ukb) ??
     nestedProject(parsed.kanban) ??
-    nonEmpty(parsed.name)
+    nonEmpty(parsed.project)
   );
 }
 
@@ -119,12 +188,13 @@ function gitRepoName(cwd: string): string | null {
 /**
  * Infer the project a cwd belongs to. Sources are tried in a fixed order:
  * `.ukb/` (cwd first, then ancestors), git checkout name, AGENTS.md heading,
- * package.json fields (`ukb.project` → `kanban.project` → `name`).
+ * package.json fields (`ukb.project` → `kanban.project` → `project`).
  *
- * The shared board's own `.ukb/` directories are deliberately skipped: every
- * checkout sees `~/.ukb/` as an ancestor when it lives under the home
- * directory, and treating that as a name would invent the home folder's name
- * as a project. `null` means "this cwd has no project context", which is the
+ * Markers in the home directory, above it, and in the shared board store are
+ * deliberately skipped: every checkout sees `~/.ukb/` as an ancestor when it
+ * lives under the home directory, and `~/AGENTS.md` or `~/package.json` would
+ * otherwise turn every scratch folder into whatever project the home happens
+ * to declare. `null` means "this cwd has no project context", which is the
  * caller's signal to fall back to project counts rather than the whole board.
  */
 export function detectProject(
@@ -132,14 +202,10 @@ export function detectProject(
   options: ProjectDetectionOptions = {},
 ): DetectedProject | null {
   const start = resolve(cwd);
-  const excluded = new Set<string>();
-  if (options.home !== undefined) excluded.add(resolve(options.home));
-  if (options.boardDir !== undefined) excluded.add(resolve(options.boardDir));
-  const dirs = ancestors(start);
+  const dirs = projectAncestors(start, options.home, options.boardDir);
 
   for (const dir of dirs) {
     if (!isDirectory(join(dir, ".ukb"))) continue;
-    if (excluded.has(dir)) continue;
     const name = nonEmpty(basename(dir));
     if (name !== null) return { name, source: "ukb" };
   }
@@ -163,12 +229,19 @@ export function detectProject(
   return null;
 }
 
+/** Previous project names that a checkout folder may still carry after a rename. */
+export const PROJECT_ALIASES: Readonly<Record<string, string>> = {
+  "using-kanban": "kanbanplus",
+};
+
 /**
  * Match a freshly inferred name to the board's spelling. Project slugs are
  * user-assigned strings, so a checkout folder that differs only by case should
  * still select the existing project (and its hint commands must name the slug
- * the board actually uses). Unknown names stay as-is: a brand-new project is
- * still a valid context with zero cards.
+ * the board actually uses). A folder left with a renamed project's old name
+ * maps to the new name, but only when no project still uses the old name: an
+ * exact hit always wins, and unknown names stay as-is because a brand-new
+ * project is still a valid context with zero cards.
  */
 export function matchBoardProject(
   candidate: string,
@@ -178,6 +251,15 @@ export function matchBoardProject(
   const folded = wanted.toLowerCase();
   for (const name of known) {
     if (typeof name === "string" && name.toLowerCase() === folded) return name;
+  }
+  const alias = PROJECT_ALIASES[folded];
+  if (alias !== undefined) {
+    const aliasFolded = alias.toLowerCase();
+    for (const name of known) {
+      if (typeof name === "string" && name.toLowerCase() === aliasFolded) {
+        return name;
+      }
+    }
   }
   return wanted;
 }

@@ -9,6 +9,7 @@ import {
   buildInsights,
   KanbanError,
   describeMutation,
+  onRadar,
   openBoard,
   sanitizeTerminalText,
   type Actor,
@@ -531,11 +532,9 @@ export async function runCommand(
         }
         const projectFlag = flagString(parsed.flags, "project");
         const subprojectFlag = flagString(parsed.flags, "subproject");
-        const cards = await kanban.mine(
-          actor.name,
-          projectFlag,
-          subprojectFlag,
-        );
+        // One read of the board feeds both the claim list and the hidden
+        // breakdown. Reading twice would cost a second remote round-trip and
+        // let a concurrent write make the two halves of one output disagree.
         const allCards = await kanban.cards();
         const hintProject =
           projectFlag !== undefined
@@ -544,6 +543,15 @@ export async function runCommand(
                 allCards.map((card) => card.project),
               )
             : inferredProject(io, dir, allCards);
+        const projectFilter = projectFlag === undefined ? null : hintProject;
+        const subprojectFilter = subprojectFlag ?? null;
+        const cards = allCards.filter(
+          (card) =>
+            card.assignee === actor.name &&
+            onRadar(card.state) &&
+            (projectFilter === null || card.project === projectFilter) &&
+            (subprojectFilter === null || card.subproject === subprojectFilter),
+        );
         io.stdout(
           formatMine(
             cards,

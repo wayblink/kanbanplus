@@ -190,6 +190,16 @@ function countCards(count: number, adjective = ""): string {
   return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }
 
+/**
+ * Quote a value for the copy-pasteable `next:` commands. Bare slugs stay bare;
+ * spaces, quotes, `$`, backticks and other shell syntax go inside single
+ * quotes, with an embedded quote closed, escaped, and reopened.
+ */
+function shellQuote(value: string): string {
+  if (/^[A-Za-z0-9_./:@%+=,-]+$/u.test(value)) return value;
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 /** What the claim view knows about the rest of the board, for its hint line. */
 interface MineHiddenContext {
   readonly allCards: readonly Card[];
@@ -270,7 +280,7 @@ function mineHiddenLine(
   if (label === null) {
     commands.push("ukb board — every card", "ukb list — project counts");
   } else {
-    commands.push(`ukb board --project ${label} — every state`);
+    commands.push(`ukb board --project ${shellQuote(label)} — every state`);
     if (outside > 0) commands.push("ukb board — every card");
   }
   const detail = parts.length === 0 ? "" : ` (${parts.join(", ")})`;
@@ -333,7 +343,7 @@ export function formatProjectOpen(view: ProjectOpenView): string {
   const commands: string[] = [];
   if (otherProjectsOpen > 0) commands.push("ukb list — project counts");
   commands.push(
-    `ukb board --project ${label} — every state, including someday`,
+    `ukb board --project ${shellQuote(label)} — every state, including someday`,
   );
   const detail = parts.length === 0 ? "" : ` (${parts.join(", ")})`;
   const hiddenLine = `hidden: ${countCards(total)} not shown${detail} — next: ${commands.join("; ")}`;
@@ -344,7 +354,7 @@ export function formatProjectOpen(view: ProjectOpenView): string {
       "",
       hiddenLine,
       "",
-      `next: ukb add "<title>" --project ${label} — or ukb list to pick another project`,
+      `next: ukb add "<title>" --project ${shellQuote(label)} — or ukb list to pick another project`,
     ].join("\n");
   }
 
