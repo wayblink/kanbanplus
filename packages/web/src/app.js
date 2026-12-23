@@ -184,6 +184,19 @@ export function boardFilterHash(filter = {}) {
 }
 
 /**
+ * Where a successful card delete should land.
+ *
+ * A reloaded card page restores its board origin from history, but a cold
+ * start leaves the live board filter empty. Keep a recorded board route
+ * intact; other origins still land on the board's current filters.
+ */
+export function cardDeleteReturnHash(recordedHash, filter = {}) {
+  return typeof recordedHash === "string" && recordedHash.startsWith("#/board")
+    ? recordedHash
+    : boardFilterHash(filter);
+}
+
+/**
  * Directions available under the selected project.
  *
  * A subproject is scoped to its repository, so choosing none offers no
@@ -5008,8 +5021,12 @@ function startApp() {
       try {
         await api(`/api/cards/${id}`, { method: "DELETE" });
         toast(`deleted #${id}`);
+        const returnHash = cardDeleteReturnHash(
+          state.cardReturnHash,
+          state.filter,
+        );
         state.cardReturnHash = "";
-        window.location.hash = boardFilterHash(state.filter);
+        window.location.hash = returnHash;
       } catch (error) {
         toast(error.message, "error");
       }

@@ -15,6 +15,7 @@ import {
   actorOptions,
   axisTicks,
   boardFilterHash,
+  cardDeleteReturnHash,
   cardHistoryState,
   cardIdFromHash,
   cardPath,
@@ -1609,6 +1610,33 @@ describe("card return origins in history", () => {
         fallback,
       ),
     ).toBe("#/board?project=api");
+  });
+});
+
+describe("card delete return landing", () => {
+  it("keeps the recorded board filters after a reload emptied live state", () => {
+    const recorded =
+      "#/board?q=auth&project=web&subproject=checkout&assignee=alice";
+
+    expect(cardDeleteReturnHash(recorded, {})).toBe(recorded);
+  });
+
+  it("returns non-board origins to the live filtered board", () => {
+    const filter = { q: "auth", project: "web", subproject: "checkout" };
+
+    expect(cardDeleteReturnHash("#/insights", filter)).toBe(
+      boardFilterHash(filter),
+    );
+  });
+
+  it("falls back to the live board when no usable origin was recorded", () => {
+    const filter = { project: "web" };
+    const fallback = boardFilterHash(filter);
+
+    expect(cardDeleteReturnHash("", filter)).toBe(fallback);
+    expect(cardDeleteReturnHash(null, filter)).toBe(fallback);
+    expect(cardDeleteReturnHash(42, filter)).toBe(fallback);
+    expect(cardDeleteReturnHash(undefined, filter)).toBe(fallback);
   });
 });
 

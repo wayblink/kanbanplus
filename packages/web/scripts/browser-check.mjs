@@ -1156,100 +1156,124 @@ async function main() {
 
     /* ------------------------- deep-linked filters ------------------------ */
 
-    // A dedicated card carries all four dropdown values plus a search term, so
-    // the reload below can assert every filter at once. The delete regression
-    // removes it again, leaving the rest of the fixture unchanged.
-    const filterTargetTitle = "reload: filter target";
-    const filterTarget = await fetch(apiUrl("/api/cards"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: filterTargetTitle,
-        project: "web",
-        subproject: "checkout",
-        assignee: "alice",
-        reviewer: "bob",
-      }),
-    }).then((response) => response.json());
-    const createdCardId = filterTarget?.card?.id;
-    if (!Number.isInteger(createdCardId)) {
-      throw new Error(
-        `could not seed the deep-link filter card: ${JSON.stringify(filterTarget)}`,
-      );
-    }
-    const filterHash =
-      "#/board?q=reload&project=web&subproject=checkout&assignee=alice&reviewer=bob";
+    // The reload/delete regression below depends on a dedicated card seeded on
+    // this run's own temporary board. --url targets a board the script did not
+    // create, so never POST a fixture card to it.
+    if (!explicitUrl) {
+      // A dedicated card carries all four dropdown values plus a search term, so
+      // the reload below can assert every filter at once. The delete regression
+      // removes it again, leaving the rest of the fixture unchanged.
+      const filterTargetTitle = "reload: filter target";
+      const filterTarget = await fetch(apiUrl("/api/cards"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: filterTargetTitle,
+          project: "web",
+          subproject: "checkout",
+          assignee: "alice",
+          reviewer: "bob",
+        }),
+      }).then((response) => response.json());
+      const createdCardId = filterTarget?.card?.id;
+      if (!Number.isInteger(createdCardId)) {
+        throw new Error(
+          `could not seed the deep-link filter card: ${JSON.stringify(filterTarget)}`,
+        );
+      }
+      const filterHash =
+        "#/board?q=reload&project=web&subproject=checkout&assignee=alice&reviewer=bob";
 
-    await cdp.send("Page.navigate", { url: `${url}${filterHash}` });
-    await pause(300);
-    // A real reload starts with empty cards and projects: this is the cold-load
-    // path that used to drop four filters before the first board request.
-    await cdp.send("Page.reload");
-    await pause(500);
-    let reloadedFilters = await readFilterUi();
-    for (let attempt = 0; attempt < 60; attempt += 1) {
-      if (!reloadedFilters.loading && reloadedFilters.cards.length > 0) break;
-      await pause(100);
-      reloadedFilters = await readFilterUi();
-    }
-    report.push([
-      "a cold reload keeps every filter, its selected option and the result",
-      reloadedFilters.q === "reload" &&
-        reloadedFilters.project === "web" &&
-        reloadedFilters.subproject === "checkout" &&
-        reloadedFilters.assignee === "alice" &&
-        reloadedFilters.reviewer === "bob" &&
-        reloadedFilters.projectOptions.includes("web") &&
-        reloadedFilters.subprojectOptions.includes("checkout") &&
-        reloadedFilters.assigneeOptions.includes("alice") &&
-        reloadedFilters.reviewerOptions.includes("bob") &&
-        reloadedFilters.cards.length === 1 &&
-        reloadedFilters.cards[0] === filterTargetTitle &&
-        reloadedFilters.hash === filterHash &&
-        reloadedFilters.boardVisible,
-      `q=${reloadedFilters.q} · project=${reloadedFilters.project} · subproject=${reloadedFilters.subproject} · assignee=${reloadedFilters.assignee} · reviewer=${reloadedFilters.reviewer} · cards=${reloadedFilters.cards.join("/")} · hash=${reloadedFilters.hash}`,
-    ]);
+      await cdp.send("Page.navigate", { url: `${url}${filterHash}` });
+      await pause(300);
+      // A real reload starts with empty cards and projects: this is the cold-load
+      // path that used to drop four filters before the first board request.
+      await cdp.send("Page.reload");
+      await pause(500);
+      let reloadedFilters = await readFilterUi();
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        if (!reloadedFilters.loading && reloadedFilters.cards.length > 0) break;
+        await pause(100);
+        reloadedFilters = await readFilterUi();
+      }
+      report.push([
+        "a cold reload keeps every filter, its selected option and the result",
+        reloadedFilters.q === "reload" &&
+          reloadedFilters.project === "web" &&
+          reloadedFilters.subproject === "checkout" &&
+          reloadedFilters.assignee === "alice" &&
+          reloadedFilters.reviewer === "bob" &&
+          reloadedFilters.projectOptions.includes("web") &&
+          reloadedFilters.subprojectOptions.includes("checkout") &&
+          reloadedFilters.assigneeOptions.includes("alice") &&
+          reloadedFilters.reviewerOptions.includes("bob") &&
+          reloadedFilters.cards.length === 1 &&
+          reloadedFilters.cards[0] === filterTargetTitle &&
+          reloadedFilters.hash === filterHash &&
+          reloadedFilters.boardVisible,
+        `q=${reloadedFilters.q} · project=${reloadedFilters.project} · subproject=${reloadedFilters.subproject} · assignee=${reloadedFilters.assignee} · reviewer=${reloadedFilters.reviewer} · cards=${reloadedFilters.cards.join("/")} · hash=${reloadedFilters.hash}`,
+      ]);
 
-    // Delete that only match through the card page. Its filters must survive
-    // the empty result, with the four selects still showing the chosen values.
-    // Open the card by its exact id, never by position in the column.
-    await cdp.clickCenter(`.card[data-card-id="${createdCardId}"]`);
-    const expectedCardHeading = `#${createdCardId} ${filterTargetTitle}`;
-    const expectedCardHash = `#/card/${createdCardId}`;
-    const filterCardReady = await waitUntil(() =>
-      cdp.evaluate(
-        `window.location.hash === ${JSON.stringify(expectedCardHash)} &&
+      // Delete that only match through the card page. Its filters must survive
+      // the empty result, with the four selects still showing the chosen values.
+      // Open the card by its exact id, never by position in the column.
+      await cdp.clickCenter(`.card[data-card-id="${createdCardId}"]`);
+      const expectedCardHeading = `#${createdCardId} ${filterTargetTitle}`;
+      const expectedCardHash = `#/card/${createdCardId}`;
+      const filterCardReady = await waitUntil(() =>
+        cdp.evaluate(
+          `window.location.hash === ${JSON.stringify(expectedCardHash)} &&
           document.querySelector('#card-page .dialog-head h2')?.textContent === ${JSON.stringify(expectedCardHeading)}`,
-      ),
-    );
-    // HARD GUARD: before overriding confirm or clicking Delete, prove this is
-    // the card the script just created — exact route, exact id, exact title.
-    // On any mismatch abort; never fall back to deleting whatever is open.
-    const deleteTarget = JSON.parse(
-      await cdp.evaluate(`JSON.stringify({
+        ),
+      );
+      // Reload the detail page before deleting: its live board filter starts
+      // empty, while the filtered origin survives on the history entry.
+      await cdp.send("Page.reload");
+      await pause(500);
+      const reloadedCardReady = await waitUntil(() =>
+        cdp.evaluate(
+          `window.location.hash === ${JSON.stringify(expectedCardHash)} &&
+          document.querySelector('#card-page .dialog-head h2')?.textContent === ${JSON.stringify(expectedCardHeading)}`,
+        ),
+      );
+      const reloadedReturnHash = await cdp.evaluate(
+        "window.history.state?.cardReturnHash ?? ''",
+      );
+      report.push([
+        "reloading a card page restores its filtered board origin",
+        filterCardReady &&
+          reloadedCardReady &&
+          reloadedReturnHash === filterHash,
+        `cardOpen=${filterCardReady} · reloaded=${reloadedCardReady} · origin=${reloadedReturnHash}`,
+      ]);
+      // HARD GUARD: after the reload and before overriding confirm or clicking
+      // Delete, prove this is the card the script just created — exact route,
+      // exact id, exact title. On any mismatch abort; never fall back to
+      // deleting whatever is open.
+      const deleteTarget = JSON.parse(
+        await cdp.evaluate(`JSON.stringify({
         hash: window.location.hash,
         heading: document.querySelector('#card-page .dialog-head h2')?.textContent ?? '',
       })`),
-    );
-    if (
-      deleteTarget.hash !== expectedCardHash ||
-      deleteTarget.heading !== expectedCardHeading
-    ) {
-      throw new Error(
-        `refusing to delete: expected ${expectedCardHash} "${expectedCardHeading}" but got ${deleteTarget.hash} "${deleteTarget.heading}"`,
       );
-    }
-    if (!explicitUrl) {
+      if (
+        deleteTarget.hash !== expectedCardHash ||
+        deleteTarget.heading !== expectedCardHeading
+      ) {
+        throw new Error(
+          `refusing to delete: expected ${expectedCardHash} "${expectedCardHeading}" but got ${deleteTarget.hash} "${deleteTarget.heading}"`,
+        );
+      }
       await cdp.evaluate(`(() => {
-        window.__browserCheckConfirm = window.confirm;
-        window.confirm = () => true;
-      })()`);
+      window.__browserCheckConfirm = window.confirm;
+      window.confirm = () => true;
+    })()`);
       await cdp.clickCenter("#card-page .actions button.danger");
       await pause(400);
       await cdp.evaluate(`(() => {
-        if (window.__browserCheckConfirm) window.confirm = window.__browserCheckConfirm;
-        delete window.__browserCheckConfirm;
-      })()`);
+      if (window.__browserCheckConfirm) window.confirm = window.__browserCheckConfirm;
+      delete window.__browserCheckConfirm;
+    })()`);
       let emptiedFilters = await readFilterUi();
       for (let attempt = 0; attempt < 60; attempt += 1) {
         if (
@@ -1266,6 +1290,8 @@ async function main() {
       report.push([
         "deleting the only match keeps every filter and shows an empty result",
         filterCardReady &&
+          reloadedCardReady &&
+          reloadedReturnHash === filterHash &&
           emptiedFilters.q === "reload" &&
           emptiedFilters.project === "web" &&
           emptiedFilters.subproject === "checkout" &&
@@ -1278,26 +1304,14 @@ async function main() {
           emptiedFilters.cards.length === 0 &&
           emptiedFilters.hash === filterHash &&
           emptiedFilters.boardVisible,
-        `cardOpen=${filterCardReady} · q=${emptiedFilters.q} · project=${emptiedFilters.project} · subproject=${emptiedFilters.subproject} · assignee=${emptiedFilters.assignee} · reviewer=${emptiedFilters.reviewer} · cards=${emptiedFilters.cards.join("/")} · hash=${emptiedFilters.hash}`,
+        `cardOpen=${filterCardReady} · reloaded=${reloadedCardReady} · origin=${reloadedReturnHash} · q=${emptiedFilters.q} · project=${emptiedFilters.project} · subproject=${emptiedFilters.subproject} · assignee=${emptiedFilters.assignee} · reviewer=${emptiedFilters.reviewer} · cards=${emptiedFilters.cards.join("/")} · hash=${emptiedFilters.hash}`,
       ]);
     } else {
-      // --url points at a board this script did not create: leave its cards
-      // alone. Return to the filtered board without any confirm override.
       report.push([
-        "destructive delete is skipped when --url targets an existing board",
+        "the deep-link filter fixture is not created when --url targets an existing board",
         true,
-        `--url given · test card #${createdCardId} left intact`,
+        "--url given · no fixture card POSTed",
       ]);
-      await cdp.evaluate(
-        `window.location.hash = ${JSON.stringify(filterHash)}`,
-      );
-      await waitUntil(() =>
-        cdp.evaluate(
-          `window.location.hash === ${JSON.stringify(filterHash)} &&
-            document.querySelector('#board').hidden === false &&
-            !document.querySelector('#board .board-status')`,
-        ),
-      );
     }
 
     // Clearing by hand brings the whole board back.
