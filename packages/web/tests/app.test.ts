@@ -742,6 +742,45 @@ describe("markdownToHtml", () => {
     expect(html).toContain('href="https://example.com/x"');
     expect(html).toContain("<code>a_b_c</code>");
   });
+
+  it("keeps underscores inside identifiers literal", () => {
+    const html = markdownToHtml(
+      "turn_cache_key snake_case_name foo__bar__baz 中文_变量_名",
+      options,
+    );
+    expect(html).toBe(
+      "<p>turn_cache_key snake_case_name foo__bar__baz 中文_变量_名</p>",
+    );
+  });
+
+  it("renders standalone underscore emphasis and leaves code spans alone", () => {
+    const html = markdownToHtml(
+      "an _em_, a __strong__, (_paren_) and `turn_cache_key`",
+      options,
+    );
+    expect(html).toContain("<em>em</em>");
+    expect(html).toContain("<strong>strong</strong>");
+    expect(html).toContain("<em>paren</em>");
+    expect(html).toContain("<code>turn_cache_key</code>");
+  });
+
+  it("keeps an intraword underscore literal inside outer emphasis", () => {
+    const html = markdownToHtml("_foo_bar_", options);
+    expect(html).toContain("<em>foo_bar</em>");
+  });
+
+  it("opens external links safely and keeps relative resolution", () => {
+    const html = markdownToHtml(
+      "[ext](https://example.com/x) [doc](./page.md)",
+      options,
+    );
+    expect(html).toContain(
+      '<a href="https://example.com/x" target="_blank" rel="noopener noreferrer">ext</a>',
+    );
+    expect(html).toContain(
+      'href="/api/doc?raw=1&path=%2Frepo%2Fdocs%2Fpage.md"',
+    );
+  });
 });
 describe("documentation content", () => {
   it("has unique section ids and non-empty content", () => {

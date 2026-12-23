@@ -618,6 +618,33 @@ window.__ModuleLoader__.load({
     /* ------------------------------- markdown ------------------------------- */
 
     /**
+     * Whether an underscore run can open or close emphasis at `start`.
+     *
+     * CommonMark forbids intraword emphasis with `_`: a run with word
+     * characters on both sides (`turn_cache_key`, `foo__bar__baz`) is neither
+     * an opener nor a closer. A run can open at the start of the text or after
+     * whitespace/punctuation, and can close at the end or before
+     * whitespace/punctuation. Asterisks are not routed through this check:
+     * `*` is allowed to emphasize inside a word.
+     */
+    function underscoreFlanking(text, start, length) {
+      const before = start > 0 ? text[start - 1] : "";
+      const after = text[start + length] ?? "";
+      const beforeSpace = before === "" || /\s/u.test(before);
+      const afterSpace = after === "" || /\s/u.test(after);
+      const beforePunct = before !== "" && /[\p{P}\p{S}]/u.test(before);
+      const afterPunct = after !== "" && /[\p{P}\p{S}]/u.test(after);
+      const leftFlanking =
+        !afterSpace && (!afterPunct || beforeSpace || beforePunct);
+      const rightFlanking =
+        !beforeSpace && (!beforePunct || afterSpace || afterPunct);
+      return {
+        canOpen: leftFlanking && (!rightFlanking || beforePunct),
+        canClose: rightFlanking && (!leftFlanking || afterPunct),
+      };
+    }
+
+    /**
      * A deliberately small Markdown renderer for card bodies.
      *
      * Card bodies are Markdown written for terminals and the Web UI; the panel
@@ -659,8 +686,50 @@ window.__ModuleLoader__.load({
             continue;
           }
         }
-        if (text.startsWith("**", index) || text.startsWith("__", index)) {
-          const mark = text.slice(index, index + 2);
+        if (char === "_") {
+          let run = 1;
+          while (text[index + run] === "_") run += 1;
+          const opener = underscoreFlanking(text, index, run);
+          let match = -1;
+          let width = 1;
+          if (opener.canOpen) {
+            let search = index + run;
+            while (search < text.length) {
+              const at = text.indexOf("_", search);
+              if (at === -1) break;
+              let closeRun = 1;
+              while (text[at + closeRun] === "_") closeRun += 1;
+              if (underscoreFlanking(text, at, closeRun).canClose) {
+                match = at;
+                width = run >= 2 && closeRun >= 2 ? 2 : 1;
+                break;
+              }
+              search = at + closeRun;
+            }
+          }
+          if (match > index) {
+            out.push(
+              h(
+                width === 2 ? "strong" : "em",
+                width === 2
+                  ? { key: key++, style: { fontWeight: 650 } }
+                  : { key: key++ },
+                ...inlineMarkdown(
+                  text.slice(index + width, match),
+                  accent,
+                  theme,
+                ),
+              ),
+            );
+            index = match + width;
+            continue;
+          }
+          out.push(text.slice(index, index + run));
+          index += run;
+          continue;
+        }
+        if (text.startsWith("**", index)) {
+          const mark = "**";
           const end = text.indexOf(mark, index + 2);
           if (end > index + 2) {
             out.push(
@@ -674,7 +743,7 @@ window.__ModuleLoader__.load({
             continue;
           }
         }
-        if (char === "*" || char === "_") {
+        if (char === "*") {
           const end = text.indexOf(char, index + 1);
           if (end > index + 1) {
             out.push(
@@ -704,7 +773,7 @@ window.__ModuleLoader__.load({
                       key: key++,
                       href,
                       target: "_blank",
-                      rel: "noreferrer",
+                      rel: "noopener noreferrer",
                       style: {
                         color: theme.business,
                         textDecoration: "underline",

@@ -879,6 +879,78 @@ function renderListBlock(lines, start, options) {
 }
 
 /**
+ * CommonMark-style flanking for `_` delimiter runs. A run with word
+ * characters on both sides (`turn_cache_key`, `foo__bar__baz`) can neither
+ * open nor close emphasis. Private-use placeholder markers count as
+ * punctuation, so a code span or link next to `_em_` behaves like the
+ * punctuation it replaced.
+ */
+function underscoreFlanking(text, start, length) {
+  const before = start > 0 ? text[start - 1] : "";
+  const after = text[start + length] ?? "";
+  const beforeSpace = before === "" || /\s/u.test(before);
+  const afterSpace = after === "" || /\s/u.test(after);
+  const beforePunct = before !== "" && /[\p{P}\p{S}\uE000\uE001]/u.test(before);
+  const afterPunct = after !== "" && /[\p{P}\p{S}\uE000\uE001]/u.test(after);
+  const leftFlanking =
+    !afterSpace && (!afterPunct || beforeSpace || beforePunct);
+  const rightFlanking =
+    !beforeSpace && (!beforePunct || afterSpace || afterPunct);
+  return {
+    canOpen: leftFlanking && (!rightFlanking || beforePunct),
+    canClose: rightFlanking && (!leftFlanking || afterPunct),
+  };
+}
+
+/**
+ * Renders `_em_` / `__strong__` runs whose underscore delimiters sit on a
+ * word boundary; every other underscore stays literal. Runs are handled as a
+ * unit so `foo__bar__baz` cannot fall back to emphasizing the inner pair.
+ */
+function renderUnderscores(html) {
+  let out = "";
+  let index = 0;
+  while (index < html.length) {
+    const next = html.indexOf("_", index);
+    if (next === -1) {
+      out += html.slice(index);
+      break;
+    }
+    out += html.slice(index, next);
+    index = next;
+    let run = 1;
+    while (html[index + run] === "_") run += 1;
+    const opener = underscoreFlanking(html, index, run);
+    let match = -1;
+    let width = 1;
+    if (opener.canOpen) {
+      let search = index + run;
+      while (search < html.length) {
+        const at = html.indexOf("_", search);
+        if (at === -1) break;
+        let closeRun = 1;
+        while (html[at + closeRun] === "_") closeRun += 1;
+        if (underscoreFlanking(html, at, closeRun).canClose) {
+          match = at;
+          width = run >= 2 && closeRun >= 2 ? 2 : 1;
+          break;
+        }
+        search = at + closeRun;
+      }
+    }
+    if (match > index) {
+      const inner = renderUnderscores(html.slice(index + width, match));
+      out += width === 2 ? `<strong>${inner}</strong>` : `<em>${inner}</em>`;
+      index = match + width;
+      continue;
+    }
+    out += html.slice(index, index + run);
+    index += run;
+  }
+  return out;
+}
+
+/**
  * Inline markdown. Everything is escaped first; links, images and code spans
  * are swapped for placeholders so later passes cannot corrupt them, then
  * restored at the end.
@@ -915,7 +987,9 @@ function inlineMarkdown(text, options = {}) {
       const resolved = safeUrl(resolveHref(href));
       if (!resolved) return keep(label);
       const external = /^https?:\/\//i.test(resolved);
-      const extra = external ? ' target="_blank" rel="noreferrer"' : "";
+      const extra = external
+        ? ' target="_blank" rel="noopener noreferrer"'
+        : "";
       return keep(`<a href="${resolved}"${extra}>${label}</a>`);
     },
   );
@@ -923,13 +997,12 @@ function inlineMarkdown(text, options = {}) {
   out = out.replace(
     /(^|[\s(])(https?:\/\/[^\s<>()]+)/g,
     (_match, lead, url) =>
-      `${lead}${keep(`<a href="${url}" target="_blank" rel="noreferrer">${url}</a>`)}`,
+      `${lead}${keep(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`)}`,
   );
 
   out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  out = out.replace(/__([^_]+)__/g, "<strong>$1</strong>");
   out = out.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
-  out = out.replace(/(^|[^_])_([^_]+)_/g, "$1<em>$2</em>");
+  out = renderUnderscores(out);
 
   return out.replace(
     /\uE000(\d+)\uE001/g,

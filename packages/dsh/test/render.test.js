@@ -2763,6 +2763,41 @@ test("a host without the session hook still renders", () => {
   assert.ok(text.includes("Iceberg card"));
 });
 
+function nodesOfType(tree, type) {
+  const found = [];
+  const walk = (node) => {
+    if (Array.isArray(node)) {
+      for (const child of node) walk(child);
+      return;
+    }
+    if (!node || typeof node !== "object") return;
+    if (node.type === type) found.push(node);
+    walk(node.children);
+  };
+  walk(tree);
+  return found;
+}
+
+function treeText(tree) {
+  if (typeof tree === "string" || typeof tree === "number") return String(tree);
+  if (Array.isArray(tree)) return tree.map(treeText).join("");
+  if (tree && typeof tree === "object") return treeText(tree.children ?? []);
+  return "";
+}
+
+function renderCardBody(body) {
+  const state = boardOf({
+    todo: [card(1, "Markdown card", "using-kanban")],
+  });
+  return renderPanel({
+    state,
+    expandedId: 1,
+    details: {
+      1: { status: "ready", fields: {}, body, history: "" },
+    },
+  });
+}
+
 test("a card body renders Markdown instead of its source", () => {
   const state = boardOf({
     todo: [card(1, "Markdown card", "using-kanban")],
@@ -2794,6 +2829,103 @@ test("a card body renders Markdown instead of its source", () => {
   assert.ok(text.includes('"type":"code"'), "code elements");
   assert.ok(text.includes('"type":"table"'), "table element");
   assert.ok(!text.includes("## 标题"), "the source marker is gone");
+});
+
+test("underscores inside words stay literal in a card body", () => {
+  const tree = renderCardBody(
+    "Keep turn_cache_key, snake_case_name, foo__bar__baz and 中文_变量_名 intact.",
+  );
+  const text = treeText(tree);
+  for (const literal of [
+    "turn_cache_key",
+    "snake_case_name",
+    "foo__bar__baz",
+    "中文_变量_名",
+  ]) {
+    assert.ok(text.includes(literal), `${literal} stays literal`);
+  }
+  for (const mangled of ["turncachekey", "snakecasename"]) {
+    assert.ok(!text.includes(mangled), `${mangled} is not produced`);
+  }
+  const emphasized = [
+    ...nodesOfType(tree, "em"),
+    ...nodesOfType(tree, "strong"),
+  ].map(treeText);
+  for (const eaten of ["cache", "case", "bar"]) {
+    assert.ok(!emphasized.includes(eaten), `${eaten} is not emphasized`);
+  }
+});
+
+test("standalone underscores and asterisks still mark emphasis", () => {
+  const tree = renderCardBody(
+    "An _em_ and a __strong__ beside *star* and **stars**, plus (_paren_).",
+  );
+  const em = nodesOfType(tree, "em").map(treeText);
+  const strong = nodesOfType(tree, "strong").map(treeText);
+  assert.ok(em.includes("em"), "underscore italic");
+  assert.ok(strong.includes("strong"), "underscore bold");
+  assert.ok(em.includes("star"), "asterisk italic");
+  assert.ok(strong.includes("stars"), "asterisk bold");
+  assert.ok(em.includes("paren"), "punctuation-bounded italic");
+});
+
+test("underscore emphasis may wrap an intraword underscore", () => {
+  const tree = renderCardBody("An _foo_bar_ token.");
+  assert.ok(
+    nodesOfType(tree, "em").map(treeText).includes("foo_bar"),
+    "the inner underscore stays literal while the outer pair emphasizes",
+  );
+});
+
+test("inline code keeps identifiers with underscores verbatim", () => {
+  const tree = renderCardBody("`turn_cache_key` and `__init__`");
+  const code = nodesOfType(tree, "code").map(treeText);
+  assert.ok(code.includes("turn_cache_key"));
+  assert.ok(code.includes("__init__"));
+});
+
+test("external links open in a new window with safe rel", () => {
+  const tree = renderCardBody(
+    "[https](https://example.com/a) and [http](http://example.com/b)",
+  );
+  const anchors = nodesOfType(tree, "a").filter((node) =>
+    ["https://example.com/a", "http://example.com/b"].includes(node.props.href),
+  );
+  assert.equal(anchors.length, 2, "both external links are anchors");
+  for (const anchor of anchors) {
+    assert.equal(anchor.props.target, "_blank");
+    const rel = String(anchor.props.rel ?? "").split(/\s+/);
+    assert.ok(rel.includes("noopener"), "rel includes noopener");
+    assert.ok(rel.includes("noreferrer"), "rel includes noreferrer");
+  }
+});
+
+test("relative document links keep their label without a dead link", () => {
+  const tree = renderCardBody("see [design](docs/design.md) for details");
+  const text = treeText(tree);
+  assert.ok(text.includes("see design for details"));
+  assert.ok(!text.includes("docs/design.md"), "the dead path is not shown");
+  assert.ok(
+    !nodesOfType(tree, "a").some((node) =>
+      String(node.props.href ?? "").includes("design"),
+    ),
+    "no anchor is created for the relative path",
+  );
+});
+
+test("javascript links never become executable anchors", () => {
+  const tree = renderCardBody("[x](javascript:alert(1))");
+  assert.ok(treeText(tree).includes("x"), "the label is kept");
+  assert.ok(
+    !JSON.stringify(tree).includes("javascript:"),
+    "no href carries the dangerous scheme",
+  );
+  assert.ok(
+    !nodesOfType(tree, "a").some((node) =>
+      /^javascript:/i.test(String(node.props.href ?? "")),
+    ),
+    "no anchor uses javascript:",
+  );
 });
 
 test("each row shows the card priority", () => {
