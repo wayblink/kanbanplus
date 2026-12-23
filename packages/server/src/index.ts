@@ -5,5 +5,6 @@ export * from "./router.js";
 export * from "./broker.js";
 export * from "./handler.js";
 export * from "./server.js";
+export * from "./runtime-history.js";
 export * from "./static.js";
 export { openApiSpec } from "./openapi.js";

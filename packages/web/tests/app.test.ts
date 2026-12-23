@@ -40,6 +40,7 @@ import {
   polylinePath,
   previewCards,
   resolveDocRef,
+  runtimeSeriesSegments,
   runtimeSourceChipProps,
   rewriteDocRefs,
   sortCards,
@@ -1587,5 +1588,34 @@ describe("markdown inline emphasis and URL safety edge cases", () => {
       expect(html).toBe(`<p>${body}</p>`);
       expect(elapsed).toBeLessThan(100);
     }
+  });
+});
+describe("runtime series payloads", () => {
+  it("keeps separate sample runs separate and drops malformed points", () => {
+    expect(runtimeSeriesSegments(undefined)).toEqual([]);
+    expect(runtimeSeriesSegments({ segments: "nope" })).toEqual([]);
+    expect(
+      runtimeSeriesSegments({
+        segments: [
+          [
+            { ts: "2026-06-01T10:00:00.000Z", running: 2 },
+            { ts: "not-a-date", running: 9 },
+            { ts: "2026-06-01T10:00:30.000Z", running: "3" },
+            { ts: "2026-06-01T10:01:00.000Z", running: 4 },
+          ],
+          [
+            { ts: "2026-06-01T10:02:00.000Z", running: 0 },
+            { ts: "2026-06-01T10:02:30.000Z", running: -1 },
+          ],
+          [],
+        ],
+      }),
+    ).toEqual([
+      [
+        { ts: "2026-06-01T10:00:00.000Z", running: 2 },
+        { ts: "2026-06-01T10:01:00.000Z", running: 4 },
+      ],
+      [{ ts: "2026-06-01T10:02:00.000Z", running: 0 }],
+    ]);
   });
 });

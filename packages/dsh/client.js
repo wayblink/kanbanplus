@@ -3635,6 +3635,11 @@ window.__ModuleLoader__.load({
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+.kp-cockpit .kp-scatter-runtime-tick {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.86;
+}
 .kp-cockpit .kp-scatter-dot { cursor: pointer; outline: none; }
 .kp-cockpit .kp-scatter-dot:focus-visible .kp-scatter-core {
   stroke: var(--dsw-alias-label-primary, #ffffff);
@@ -3769,12 +3774,14 @@ window.__ModuleLoader__.load({
         review: "#6d28d9",
         done: "#047857",
         move: "#b45309",
+        runtime: "#be185d",
       },
       dark: {
         claim: "#7dd3fc",
         review: "#c4b5fd",
         done: "#34d399",
         move: "#fbbf24",
+        runtime: "#f472b6",
       },
     };
 
@@ -4116,6 +4123,26 @@ window.__ModuleLoader__.load({
      * What the live row may say. Retained data after a failed refresh, an
      * expired runtime snapshot and an empty row are distinct from live data.
      */
+    /** Same contract as Web's runtimeSeriesSegments: keep runs, drop junk. */
+    function cockpitRuntimeSegments(series) {
+      if (!series || !Array.isArray(series.segments)) return [];
+      return series.segments
+        .map((segment) => {
+          if (!Array.isArray(segment)) return [];
+          return segment
+            .filter(
+              (point) =>
+                point !== null &&
+                typeof point === "object" &&
+                Number.isFinite(Date.parse(point.ts)) &&
+                Number.isFinite(point.running) &&
+                point.running >= 0,
+            )
+            .map((point) => ({ ts: point.ts, running: point.running }));
+        })
+        .filter((segment) => segment.length > 0);
+    }
+
     function cockpitLiveView({ live, frame, receivedAt, loading, error }) {
       const hasLive = live !== null && typeof live === "object";
       const runtimeSource =
@@ -4248,6 +4275,7 @@ window.__ModuleLoader__.load({
       data,
       live: liveInput,
       pulse: pulseInput,
+      runtimeSeries = null,
       historyLoading = false,
       historyError = null,
       refreshing = false,
@@ -4283,6 +4311,8 @@ window.__ModuleLoader__.load({
               models: [],
             };
       const hidden = hiddenActions instanceof Set ? hiddenActions : new Set();
+      const runtimeSegs = cockpitRuntimeSegments(runtimeSeries);
+      const hasRuntime = runtimeSegs.length > 0;
       const liveView = cockpitLiveView({
         live: liveData,
         frame: data,
@@ -4592,6 +4622,32 @@ window.__ModuleLoader__.load({
             ),
           );
         }),
+        ...(hasRuntime
+          ? [
+              h(
+                "button",
+                {
+                  key: "runtime",
+                  type: "button",
+                  className: `kp-scatter-pill${hidden.has("runtime") ? " kp-off" : ""}`,
+                  "data-action": "runtime",
+                  "aria-pressed": hidden.has("runtime") ? "false" : "true",
+                  title:
+                    "Sampled from runtime snapshots every 30s; a gap means no telemetry, not zero",
+                  onClick: () => toggleAction("runtime"),
+                },
+                h("i", {
+                  style: {
+                    background: scatterColors.runtime,
+                    width: 14,
+                    height: 2,
+                    borderRadius: 2,
+                  },
+                }),
+                "Running agents",
+              ),
+            ]
+          : []),
       );
 
       const scatterEmpty = h(
@@ -4604,7 +4660,7 @@ window.__ModuleLoader__.load({
       const startMs = Date.parse(pulse.from);
       const endMs = Date.parse(pulse.to);
       if (
-        transitions.length > 0 &&
+        (transitions.length > 0 || hasRuntime) &&
         Number.isFinite(startMs) &&
         Number.isFinite(endMs) &&
         endMs > startMs
@@ -4857,6 +4913,93 @@ window.__ModuleLoader__.load({
             fill: "url(#kp-dsh-dens)",
           }),
         );
+
+        if (hasRuntime) {
+          const runtimeColor = scatterColors.runtime;
+          const runtimePoints = runtimeSegs.flat();
+          const peakRuntime = Math.max(
+            1,
+            ...runtimePoints.map((point) => point.running),
+          );
+          const runtimeTop = T + 10;
+          const runtimeBottom = H - B - 10;
+          const runtimeY = (value) =>
+            runtimeBottom -
+            (value / peakRuntime) * (runtimeBottom - runtimeTop);
+          const runtimeChildren = [
+            h(
+              "title",
+              { key: "runtime-title" },
+              `Running agents · peak ${peakRuntime}`,
+            ),
+          ];
+          runtimeSegs.forEach((segment, segmentIndex) => {
+            if (segment.length === 1) {
+              runtimeChildren.push(
+                h("circle", {
+                  key: `runtime-dot-${segmentIndex}`,
+                  cx: xOf(segment[0].ts).toFixed(1),
+                  cy: runtimeY(segment[0].running).toFixed(1),
+                  r: 2,
+                  fill: runtimeColor,
+                  opacity: 0.92,
+                  className: "kp-scatter-runtime-dot",
+                }),
+              );
+              return;
+            }
+            runtimeChildren.push(
+              h("path", {
+                key: `runtime-line-${segmentIndex}`,
+                d: segment
+                  .map(
+                    (point, index) =>
+                      `${index === 0 ? "M" : "L"} ${xOf(point.ts).toFixed(1)},${runtimeY(
+                        point.running,
+                      ).toFixed(1)}`,
+                  )
+                  .join(" "),
+                className: "kp-scatter-runtime-line",
+                fill: "none",
+                stroke: runtimeColor,
+                strokeWidth: 1.7,
+                strokeLinejoin: "round",
+                strokeLinecap: "round",
+                opacity: 0.92,
+              }),
+            );
+          });
+          for (const [value, y] of [
+            [peakRuntime, runtimeTop],
+            [0, runtimeBottom],
+          ]) {
+            runtimeChildren.push(
+              h(
+                "text",
+                {
+                  key: `runtime-tick-${value}`,
+                  x: String(W - R + 7),
+                  y: (y + 3.5).toFixed(1),
+                  textAnchor: "start",
+                  className: "kp-scatter-runtime-tick",
+                  fill: runtimeColor,
+                },
+                String(value),
+              ),
+            );
+          }
+          svgChildren.push(
+            h(
+              "g",
+              {
+                key: "runtime-series",
+                className: "kp-scatter-runtime",
+                style: hidden.has("runtime") ? { display: "none" } : undefined,
+              },
+              ...runtimeChildren,
+            ),
+          );
+        }
 
         const colorByAction = Object.fromEntries(
           COCKPIT_ACTIONS.map((action) => [
@@ -5353,6 +5496,14 @@ window.__ModuleLoader__.load({
         typeof scopedFrame.last24h === "object"
           ? scopedFrame.last24h
           : null;
+      // The line belongs to the same tagged frame as the historical pulse: a
+      // previous range's samples must never show up under the new axis.
+      const runtimeSeries =
+        historyPulse !== null &&
+        scopedFrame.runtimeSeries &&
+        typeof scopedFrame.runtimeSeries === "object"
+          ? scopedFrame.runtimeSeries
+          : null;
       // The live row belongs to the project scope, not to a time range: keep it
       // visible while a new range loads or when that request fails.
       const live =
@@ -5373,6 +5524,7 @@ window.__ModuleLoader__.load({
               project: null,
               live: board.live ?? null,
               last24h: board.last24h,
+              runtimeSeries: board.runtimeSeries ?? null,
             }
           : null;
       const pulse = historyPulse ?? fallbackHistory?.last24h ?? null;
@@ -5597,6 +5749,8 @@ window.__ModuleLoader__.load({
             ? renderCockpit({
                 live,
                 pulse,
+                runtimeSeries:
+                  runtimeSeries ?? fallbackHistory?.runtimeSeries ?? null,
                 historyLoading,
                 historyError,
                 refreshing:

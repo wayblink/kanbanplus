@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   ACCOUNTS_FILE_NAME,
   ActorSchema,
+  RUNTIME_AGENT_SAMPLE_INTERVAL_MS,
   type StorageKind,
 } from "@wayblink/kanbanplus-core";
 import { machineName } from "@wayblink/kanbanplus-config";
@@ -61,6 +62,13 @@ export const ServerOptionsSchema = z.object({
   corsOrigin: z.string().default("*"),
   /** How often the SSE broker polls the event log. */
   ssePollMs: z.number().int().positive().default(250),
+  /** How often the running-agent count is appended to its history log. */
+  runtimeHistoryIntervalMs: z
+    .number()
+    .int()
+    .min(10)
+    .max(3_600_000)
+    .default(RUNTIME_AGENT_SAMPLE_INTERVAL_MS),
   /** Expose POST /api/import/events (admin-only migration endpoint). */
   allowImport: z.boolean().default(false),
 });
@@ -84,6 +92,7 @@ export interface ResolvedServerOptions {
   uiDir?: string | undefined;
   corsOrigin: string;
   ssePollMs: number;
+  runtimeHistoryIntervalMs: number;
   docRoots: string[];
   allowImport: boolean;
 }

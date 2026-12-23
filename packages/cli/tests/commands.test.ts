@@ -5,6 +5,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -579,6 +580,50 @@ describe("board commands", () => {
       action: "claim",
       model: "step-sys-anthropic/deepseek-v4.1-flash-working",
     });
+  });
+
+  it("carries sampled running-agent counts in board JSON pulse output", async () => {
+    const dir = tempDir();
+    await run(["add", "ship it", "--project", "demo"], dir);
+    const now = Date.now();
+    mkdirSync(join(dir, ".ukb"), { recursive: true });
+    writeFileSync(
+      join(dir, ".ukb", "runtime-history.jsonl"),
+      [
+        {
+          schemaVersion: 1,
+          ts: new Date(now - 60_000).toISOString(),
+          running: { demo: 2 },
+        },
+        {
+          schemaVersion: 1,
+          ts: new Date(now - 30_000).toISOString(),
+          running: { demo: 3 },
+        },
+      ]
+        .map((line) => JSON.stringify(line))
+        .join("\n") + "\n",
+    );
+    const pulse = await run(
+      [
+        "board",
+        "--json",
+        "--brief",
+        "--pulse",
+        "--project",
+        "demo",
+        "--tz",
+        "UTC",
+      ],
+      dir,
+    );
+    const payload = JSON.parse(pulse.out.join("\n"));
+    expect(payload.runtimeSeries.intervalMs).toBe(30_000);
+    expect(
+      payload.runtimeSeries.segments
+        .flat()
+        .map((point: { running: number }) => point.running),
+    ).toEqual([2, 3]);
   });
 
   it("accepts generic heartbeats and merges multiple writers into pulse output", async () => {

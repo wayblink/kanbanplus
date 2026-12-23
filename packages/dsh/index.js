@@ -660,6 +660,7 @@ export function apply(ctx, rowConfig = {}) {
               generatedAt: new Date().toISOString(),
               live: board.live ?? null,
               last24h: board.last24h ?? null,
+              runtimeSeries: board.runtimeSeries ?? null,
             };
             return new Response(JSON.stringify(body), {
               headers: {

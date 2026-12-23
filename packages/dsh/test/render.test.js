@@ -3947,3 +3947,77 @@ test("Full board launch feedback renders in the fixed console outside the scroll
     "the trigger and its feedback share the same fixed region",
   );
 });
+
+test("runtime agents draw separate runs over the scatter with a toggle", () => {
+  const state = board();
+  state.last24h = pulse24h([transition(1, 1, "done", "review", "done")]);
+  const now = Date.now();
+  state.runtimeSeries = {
+    intervalMs: 30_000,
+    segments: [
+      [
+        { ts: new Date(now - 3_600_000).toISOString(), running: 1 },
+        { ts: new Date(now - 3_570_000).toISOString(), running: 3 },
+      ],
+      [{ ts: new Date(now - 1_800_000).toISOString(), running: 2 }],
+    ],
+  };
+  const panel = interactivePanel({ state });
+  let tree = panel.render();
+  const runtimeOf = (root) =>
+    elementNodes(root).find(
+      (node) => node.props?.className === "kp-scatter-runtime",
+    );
+  let runtime = runtimeOf(tree);
+  assert.ok(runtime, "the runtime line group renders over the starfield");
+  assert.equal(controls(tree, "runtime").length, 1);
+  const lines = elementNodes(runtime).filter(
+    (node) => node.props?.className === "kp-scatter-runtime-line",
+  );
+  assert.equal(lines.length, 1, "a multi-point run draws one line path");
+  assert.ok(lines.every((line) => String(line.props.d).startsWith("M ")));
+  const ticks = elementNodes(runtime)
+    .filter((node) => node.props?.className === "kp-scatter-runtime-tick")
+    .map(textOf);
+  assert.deepEqual(ticks, ["3", "0"]);
+  assert.equal(
+    elementNodes(runtime).filter(
+      (node) => node.props?.className === "kp-scatter-runtime-dot",
+    ).length,
+    1,
+    "a lone sample is shown as a dot, not a fabricated line",
+  );
+
+  controls(tree, "runtime")[0].props.onClick();
+  tree = panel.render();
+  runtime = runtimeOf(tree);
+  assert.equal(runtime.props.style?.display, "none");
+  assert.equal(controls(tree, "runtime")[0].props["aria-pressed"], "false");
+  assert.ok(controls(tree, "runtime")[0].props.className.includes("kp-off"));
+
+  controls(tree, "runtime")[0].props.onClick();
+  tree = panel.render();
+  assert.equal(runtimeOf(tree).props.style?.display, undefined);
+  assert.equal(controls(tree, "runtime")[0].props["aria-pressed"], "true");
+});
+
+test("runtime samples keep the chart alive when there are no transitions", () => {
+  const state = board();
+  state.last24h = pulse24h([]);
+  state.runtimeSeries = {
+    intervalMs: 30_000,
+    segments: [
+      [
+        { ts: new Date(Date.now() - 120_000).toISOString(), running: 0 },
+        { ts: new Date(Date.now() - 90_000).toISOString(), running: 2 },
+      ],
+    ],
+  };
+  const tree = renderPanel({ state });
+  const text = JSON.stringify(tree);
+  assert.ok(text.includes("kp-scatter-runtime"));
+  assert.ok(
+    !text.includes("No state transitions recorded in the selected period"),
+  );
+  assert.equal(controls(tree, "runtime").length, 1);
+});

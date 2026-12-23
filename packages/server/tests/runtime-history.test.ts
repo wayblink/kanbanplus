@@ -1,0 +1,263 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { writeRuntimeAgentSnapshot } from "@wayblink/kanbanplus-telemetry";
+import { startServer, type RunningServer } from "../src/server.js";
+import {
+  appendRuntimeHistorySample,
+  pruneRuntimeHistory,
+  readRuntimeHistory,
+  runtimeHistoryPath,
+  sampleRuntimeHistory,
+} from "../src/runtime-history.js";
+
+const dirs: string[] = [];
+const running: RunningServer[] = [];
+
+afterEach(async () => {
+  await Promise.all(
+    running.splice(0).map((server) => server.close().catch(() => undefined)),
+  );
+  for (const dir of dirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function freshDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "kp-runtime-history-"));
+  dirs.push(dir);
+  return dir;
+}
+
+function snapshot(
+  dir: string,
+  now: Date,
+  agents: Array<{
+    agentId: string;
+    status: "running" | "idle";
+    project?: string | null;
+    cwd?: string;
+    kind?: "main" | "subagent";
+    parentId?: string | null;
+  }>,
+  updatedAt: Date = now,
+) {
+  writeRuntimeAgentSnapshot(dir, {
+    schemaVersion: 1,
+    source: "dsh",
+    writerId: "history-test",
+    updatedAt: updatedAt.toISOString(),
+    agents: agents.map((agent) => ({
+      agentId: agent.agentId,
+      model: null,
+      cwd: agent.cwd ?? "/work/unknown",
+      project: agent.project,
+      kind: agent.kind ?? "main",
+      status: agent.status,
+      updatedAt: updatedAt.toISOString(),
+      parentId: agent.parentId ?? null,
+    })),
+  });
+}
+
+const cards = [{ project: "using-kanban" }];
+
+describe("runtime history capture", () => {
+  it("does not record a sample when no runtime snapshot is present", () => {
+    const dir = freshDir();
+    const now = new Date();
+    expect(sampleRuntimeHistory(dir, now, cards)).toBeNull();
+    expect(existsSync(runtimeHistoryPath(dir))).toBe(false);
+  });
+
+  it("counts running agents by project and skips stale idle and unrelated agents", () => {
+    const dir = freshDir();
+    const now = new Date();
+    snapshot(dir, now, [
+      // cwd matches the known project dir suffix, just like buildInsights.
+      { agentId: "main", status: "running", cwd: "/x/using-kanban-wt/7" },
+      // Explicit project wins, and is normalized.
+      { agentId: "web", status: "running", project: " Web ", cwd: "/x/misc" },
+      // Idle agents (even an orchestrator) are not "running agents".
+      { agentId: "idle", status: "idle", project: "using-kanban" },
+      // Unknown cwd gets the untagged bucket.
+      { agentId: "other", status: "running", cwd: "/x/elsewhere" },
+    ]);
+    const sample = sampleRuntimeHistory(dir, now, cards);
+    expect(sample).not.toBeNull();
+    expect(sample?.running).toEqual({
+      "using-kanban": 1,
+      web: 1,
+      __none__: 1,
+    });
+    expect(readRuntimeHistory(dir)).toEqual([sample]);
+  });
+
+  it("ignores a snapshot past the 60s TTL", () => {
+    const dir = freshDir();
+    const now = new Date();
+    const old = new Date(now.getTime() - 120_000);
+    snapshot(
+      dir,
+      now,
+      [{ agentId: "old", status: "running", project: "using-kanban" }],
+      old,
+    );
+    expect(sampleRuntimeHistory(dir, now, cards)).toBeNull();
+    expect(existsSync(runtimeHistoryPath(dir))).toBe(false);
+  });
+
+  it("records zero for a valid empty snapshot so zero is not a gap", () => {
+    const dir = freshDir();
+    const now = new Date();
+    snapshot(dir, now, []);
+    expect(sampleRuntimeHistory(dir, now, cards)).toEqual({
+      ts: now.toISOString(),
+      running: {},
+    });
+    expect(readRuntimeHistory(dir)).toHaveLength(1);
+  });
+});
+
+describe("runtime history file", () => {
+  it("skips corrupt and invalid lines, sorts by time and keeps the last duplicate", () => {
+    const dir = freshDir();
+    const path = runtimeHistoryPath(dir);
+    mkdirSync(dirname(path), { recursive: true });
+    const t1 = "2026-06-01T10:00:00.000Z";
+    const t2 = "2026-06-01T10:00:30.000Z";
+    writeFileSync(
+      path,
+      [
+        JSON.stringify({ schemaVersion: 1, ts: t2, running: { web: 1 } }),
+        "not json at all",
+        JSON.stringify({ schemaVersion: 1, ts: t2, running: { web: 2 } }),
+        JSON.stringify({ schemaVersion: 1, ts: t1, running: { web: -1 } }),
+        JSON.stringify({ schemaVersion: 1, ts: t1, running: { web: 0 } }),
+        JSON.stringify({ schemaVersion: 1, ts: "yesterday", running: {} }),
+        JSON.stringify({ schemaVersion: 1, ts: t1, running: { web: "x" } }),
+        "",
+      ].join("\n"),
+    );
+    expect(readRuntimeHistory(dir)).toEqual([
+      { ts: t1, running: { web: 0 } },
+      { ts: t2, running: { web: 2 } },
+    ]);
+  });
+
+  it("prunes samples older than the cutoff and keeps the rest", () => {
+    const dir = freshDir();
+    const older = "2026-05-01T00:00:00.000Z";
+    const newer = "2026-06-01T00:00:00.000Z";
+    appendRuntimeHistorySample(dir, { ts: older, running: { web: 1 } });
+    appendRuntimeHistorySample(dir, { ts: newer, running: { web: 2 } });
+    expect(pruneRuntimeHistory(dir, Date.parse(newer))).toBe(1);
+    expect(readRuntimeHistory(dir)).toEqual([
+      { ts: newer, running: { web: 2 } },
+    ]);
+    // A second prune with nothing to remove leaves the file alone.
+    expect(pruneRuntimeHistory(dir, Date.parse(newer))).toBe(0);
+  });
+});
+
+describe("GET /api/insights runtime series", () => {
+  it("serves the sampled series scoped to the pulse window and project", async () => {
+    const dir = freshDir();
+    const now = new Date();
+    const base = now.getTime() - 90 * 60_000;
+    appendRuntimeHistorySample(dir, {
+      ts: new Date(base).toISOString(),
+      running: { web: 2, api: 5 },
+    });
+    appendRuntimeHistorySample(dir, {
+      ts: new Date(base + 30_000).toISOString(),
+      running: { web: 3, api: 5 },
+    });
+    appendRuntimeHistorySample(dir, {
+      ts: new Date(base + 150_000).toISOString(),
+      running: { web: 1, api: 5 },
+    });
+    const server = await startServer({ dir, token: "test-token" });
+    running.push(server);
+    const url = new URL(`http://127.0.0.1:${server.port}/api/insights`);
+    url.searchParams.set("token", "test-token");
+    url.searchParams.set("project", "web");
+    url.searchParams.set("pulseFrom", new Date(base).toISOString());
+    url.searchParams.set("pulseTo", new Date(base + 150_000).toISOString());
+    const response = await fetch(url);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      project: string;
+      runtimeSeries: {
+        intervalMs: number;
+        segments: Array<Array<{ ts: string; running: number }>>;
+      };
+    };
+    expect(body.project).toBe("web");
+    expect(body.runtimeSeries.intervalMs).toBe(30_000);
+    expect(
+      body.runtimeSeries.segments.map((segment) =>
+        segment.map((point) => point.running),
+      ),
+    ).toEqual([[2, 3], [1]]);
+  });
+
+  it("samples periodically while the server runs, without a browser", async () => {
+    const dir = freshDir();
+    snapshot(dir, new Date(), [
+      { agentId: "one", status: "running", project: "web" },
+    ]);
+    const server = await startServer({
+      dir,
+      token: "test-token",
+      runtimeHistoryIntervalMs: 20,
+    });
+    running.push(server);
+    const readSeries = async () => {
+      const response = await fetch(
+        `http://127.0.0.1:${server.port}/api/insights?token=test-token`,
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()) as {
+        runtimeSeries: {
+          segments: Array<Array<{ ts: string; running: number }>>;
+        };
+      };
+    };
+    const waitFor = async (
+      predicate: (body: Awaited<ReturnType<typeof readSeries>>) => boolean,
+    ) => {
+      const deadline = Date.now() + 3000;
+      for (;;) {
+        const body = await readSeries();
+        if (predicate(body)) return body;
+        if (Date.now() > deadline) {
+          throw new Error(
+            `timed out waiting for sampled series: ${JSON.stringify(body.runtimeSeries)}`,
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    };
+    await waitFor((body) => {
+      const points = body.runtimeSeries.segments.flat();
+      return points.length > 0 && points[points.length - 1]?.running === 1;
+    });
+    // Change the live snapshot and prove the background sampler picks it up.
+    snapshot(dir, new Date(), [
+      { agentId: "one", status: "running", project: "web" },
+      { agentId: "two", status: "running", project: "web" },
+    ]);
+    await waitFor((body) => {
+      const points = body.runtimeSeries.segments.flat();
+      return points[points.length - 1]?.running === 2;
+    });
+  });
+});

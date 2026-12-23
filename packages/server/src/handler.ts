@@ -54,6 +54,7 @@ import { listEvents, streamEvents } from "./routes/events.js";
 import { getInsights } from "./routes/insights.js";
 import { importEvents } from "./routes/import.js";
 import { health, me, openapi } from "./routes/meta.js";
+import { startRuntimeHistorySampler } from "./runtime-history.js";
 import { serveStaticUi } from "./static.js";
 
 const ROUTES: readonly Route[] = [
@@ -233,6 +234,21 @@ export function createKanbanHandler(
     postgresUrl: resolved.postgresUrl,
   });
   const broker = new EventBroker(kanban, resolved.ssePollMs);
+  let runtimeHistoryWarned = false;
+  const stopRuntimeHistory = startRuntimeHistorySampler({
+    dir: resolved.dir,
+    cards: () => kanban.cards(),
+    intervalMs: resolved.runtimeHistoryIntervalMs,
+    onError: (error) => {
+      if (runtimeHistoryWarned) return;
+      runtimeHistoryWarned = true;
+      console.warn(
+        `[ukb] runtime history sampling failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    },
+  });
 
   const handler = (req: IncomingMessage, res: ServerResponse): void => {
     void handleRequest(
@@ -257,6 +273,7 @@ export function createKanbanHandler(
     url: { value: buildUrl(resolved), enumerable: true },
     close: {
       value: (): void => {
+        stopRuntimeHistory();
         broker.close();
         kanban.close();
       },

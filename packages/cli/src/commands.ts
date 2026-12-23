@@ -641,12 +641,27 @@ export async function runCommand(
             | {
                 live: ReturnType<typeof buildInsights>["live"];
                 last24h: ReturnType<typeof buildInsights>["last24h"];
+                runtimeSeries: ReturnType<
+                  typeof buildInsights
+                >["runtimeSeries"];
               }
             | undefined;
           if (
             flagBoolean(parsed.flags, "pulse") &&
             kanban.events !== undefined
           ) {
+            // The DSH sidebar and anything else reading `board --pulse` must
+            // get the same sampled running-agent series as GET /api/insights.
+            let runtimeSamples;
+            try {
+              const { readRuntimeHistory } =
+                await import("@wayblink/kanbanplus-server");
+              runtimeSamples = readRuntimeHistory(dir);
+            } catch {
+              // An older bundled server has no history module; keep the pulse
+              // usable and simply omit the optional series.
+              runtimeSamples = undefined;
+            }
             const summary = buildInsights({
               events: await kanban.events(),
               cards: await kanban.cards(),
@@ -656,8 +671,13 @@ export async function runCommand(
               liveAgents: liveAgentsForPulse(dir),
               pulseFrom: flagString(parsed.flags, "pulse-from"),
               pulseTo: flagString(parsed.flags, "pulse-to"),
+              runtimeSamples,
             });
-            telemetry = { live: summary.live, last24h: summary.last24h };
+            telemetry = {
+              live: summary.live,
+              last24h: summary.last24h,
+              runtimeSeries: summary.runtimeSeries,
+            };
           }
           io.stdout(
             JSON.stringify({

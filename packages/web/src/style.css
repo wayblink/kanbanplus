@@ -3009,6 +3009,33 @@ button.icon-only:hover:not(:disabled) {
   font-variant-numeric: tabular-nums;
 }
 
+.scatter-runtime-line {
+  fill: none;
+  stroke: #f472b6;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  opacity: 0.92;
+}
+
+.scatter-runtime-dot {
+  fill: #f472b6;
+  opacity: 0.92;
+}
+
+.scatter-runtime-tick {
+  fill: #f472b6;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.86;
+}
+
+.scatter-runtime-swatch {
+  width: 14px !important;
+  height: 2px !important;
+  border-radius: 2px !important;
+}
+
 .scatter-dot {
   cursor: pointer;
 }

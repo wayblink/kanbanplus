@@ -240,7 +240,7 @@ export function openApiSpec(): Record<string, unknown> {
           responses: {
             "200": {
               description:
-                "{ days, from, to, series, states, projects, previous, aging, cycle }",
+                "{ days, from, to, series, states, projects, previous, aging, cycle, live, last24h, runtimeSeries }",
             },
           },
         },

@@ -149,6 +149,41 @@ export interface TransitionPoint {
   readonly ts: string;
 }
 
+/** How often the server records the live running-agent count. */
+export const RUNTIME_AGENT_SAMPLE_INTERVAL_MS = 30_000;
+
+/** The chart never needs more points than this; longer ranges are downsampled. */
+export const RUNTIME_SERIES_MAX_POINTS = 720;
+
+/**
+ * One sample of the runtime snapshot as it existed at `ts`.
+ *
+ * `running` is keyed by normalized project slug, with `__none__` holding the
+ * agents whose project cannot be resolved. A zero for a project is a real
+ * observed zero; a missing sample (a gap between timestamps) is not.
+ */
+export interface RuntimeAgentCountSample {
+  readonly ts: string;
+  readonly running: Readonly<Record<string, number>>;
+}
+
+export interface RuntimeAgentSeriesPoint {
+  readonly ts: string;
+  readonly running: number;
+}
+
+/**
+ * Running-agent counts for the same period and project as `last24h`.
+ *
+ * `segments` are contiguous runs of samples. A break between runs means the
+ * sampler saw no live telemetry (or the server was not running); it is never
+ * an interpolation across missing time.
+ */
+export interface RuntimeAgentSeries {
+  readonly segments: readonly (readonly RuntimeAgentSeriesPoint[])[];
+  readonly intervalMs: number;
+}
+
 /** A rolling, elapsed 24-hour snapshot — independent of the day window. */
 export interface InsightsLast24h {
   readonly from: string;
@@ -218,6 +253,8 @@ export interface Insights {
   readonly live: InsightsLive;
   /** The rolling last 24 hours, unchanged by the 7/30/90-day switch. */
   readonly last24h: InsightsLast24h;
+  /** Sampled running-agent counts for the same period/project as last24h. */
+  readonly runtimeSeries: RuntimeAgentSeries;
 }
 
 export interface BuildInsightsOptions {
@@ -235,6 +272,8 @@ export interface BuildInsightsOptions {
   readonly pulseTo?: string | undefined;
   /** Injectable clock — tests should not depend on today. */
   readonly now?: Date | undefined;
+  /** Runtime running-agent history; omitted callers get an empty series. */
+  readonly runtimeSamples?: readonly RuntimeAgentCountSample[] | undefined;
 }
 
 const DAY_MS = 86_400_000;
@@ -532,7 +571,159 @@ export function buildInsights(options: BuildInsightsOptions): Insights {
       pulseRange.start,
       pulseRange.end,
     ),
+    runtimeSeries: runtimeSeriesOf(
+      options.runtimeSamples ?? [],
+      pulseRange.start,
+      pulseRange.end,
+      projectFilter,
+    ),
   };
+}
+
+function runtimeSeriesOf(
+  samples: readonly RuntimeAgentCountSample[],
+  startMs: number,
+  endMs: number,
+  projectFilter: string | null,
+): RuntimeAgentSeries {
+  // Same timestamp twice: the later record wins. This is the only dedupe the
+  // store promises; old samples outside the pulse window never reach the chart.
+  const byTime = new Map<number, number>();
+  for (const sample of samples) {
+    const time = Date.parse(sample.ts);
+    if (!Number.isFinite(time) || time < startMs || time > endMs) continue;
+    let running = 0;
+    if (projectFilter === null) {
+      for (const count of Object.values(sample.running)) {
+        if (Number.isFinite(count) && count > 0) running += count;
+      }
+    } else {
+      const count = sample.running[projectFilter];
+      if (typeof count === "number" && Number.isFinite(count) && count > 0) {
+        running = count;
+      }
+    }
+    byTime.set(time, Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(running)));
+  }
+  const ordered = [...byTime.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([time, running]) => ({
+      ts: new Date(time).toISOString(),
+      running,
+    }));
+  if (ordered.length === 0) {
+    return { segments: [], intervalMs: RUNTIME_AGENT_SAMPLE_INTERVAL_MS };
+  }
+  const gapMs = RUNTIME_AGENT_SAMPLE_INTERVAL_MS * 3;
+  const runs: RuntimeAgentSeriesPoint[][] = [];
+  for (const point of ordered) {
+    const current = runs[runs.length - 1];
+    const previous = current?.[current.length - 1];
+    if (
+      current !== undefined &&
+      previous !== undefined &&
+      Date.parse(point.ts) - Date.parse(previous.ts) <= gapMs
+    ) {
+      current.push(point);
+    } else {
+      runs.push([point]);
+    }
+  }
+  return {
+    segments: downsampleRuntimeRuns(runs, RUNTIME_SERIES_MAX_POINTS),
+    intervalMs: RUNTIME_AGENT_SAMPLE_INTERVAL_MS,
+  };
+}
+
+/**
+ * Keep the chart under its point budget without merging separate runs. Each
+ * run gets one point first, then the remaining budget is shared by length.
+ */
+function downsampleRuntimeRuns(
+  runs: readonly RuntimeAgentSeriesPoint[][],
+  maxPoints: number,
+): readonly (readonly RuntimeAgentSeriesPoint[])[] {
+  const total = runs.reduce((sum, run) => sum + run.length, 0);
+  if (total <= maxPoints) return runs;
+  if (runs.length >= maxPoints) {
+    // Extreme fragmentation (fewer than one point per run): thin whole runs
+    // evenly rather than lying about their continuity.
+    const step = runs.length / maxPoints;
+    return Array.from({ length: maxPoints }, (_, index) => {
+      const runIndex = Math.min(runs.length - 1, Math.round(index * step));
+      const run = runs[runIndex]!;
+      return [run[run.length - 1]!];
+    });
+  }
+  const extraBudget = maxPoints - runs.length;
+  const extras = runs.map((run) => run.length - 1);
+  const totalExtras = extras.reduce((sum, extra) => sum + extra, 0);
+  return runs.map((run, index) => {
+    const extra = Math.floor(
+      (extraBudget * (extras[index] ?? 0)) / Math.max(1, totalExtras),
+    );
+    return downsampleRuntimePoints(run, Math.min(run.length, 1 + extra));
+  });
+}
+
+/** Largest-Triangle-Three-Buckets: keeps peaks and endpoints at chart scale. */
+function downsampleRuntimePoints(
+  points: readonly RuntimeAgentSeriesPoint[],
+  threshold: number,
+): readonly RuntimeAgentSeriesPoint[] {
+  const length = points.length;
+  if (threshold >= length || threshold <= 0) return points;
+  if (threshold === 1) return [points[0]!];
+  if (threshold === 2) return [points[0]!, points[length - 1]!];
+  const times = points.map((point) => Date.parse(point.ts));
+  const sampled: RuntimeAgentSeriesPoint[] = [points[0]!];
+  const bucketSize = (length - 2) / (threshold - 2);
+  let anchor = 0;
+  for (let index = 0; index < threshold - 2; index += 1) {
+    let averageTime = 0;
+    let averageRunning = 0;
+    let count = 0;
+    const averageStart = Math.floor((index + 1) * bucketSize) + 1;
+    const averageEnd = Math.min(
+      Math.floor((index + 2) * bucketSize) + 1,
+      length,
+    );
+    for (let cursor = averageStart; cursor < averageEnd; cursor += 1) {
+      averageTime += times[cursor]!;
+      averageRunning += points[cursor]!.running;
+      count += 1;
+    }
+    if (count === 0) {
+      averageTime = times[length - 1]!;
+      averageRunning = points[length - 1]!.running;
+      count = 1;
+    }
+    averageTime /= count;
+    averageRunning /= count;
+    const rangeStart = Math.floor(index * bucketSize) + 1;
+    const rangeEnd = Math.min(
+      Math.floor((index + 1) * bucketSize) + 1,
+      length - 1,
+    );
+    let chosen = Math.min(rangeStart, length - 2);
+    let largestArea = -1;
+    for (let cursor = rangeStart; cursor < rangeEnd; cursor += 1) {
+      const area = Math.abs(
+        (times[anchor]! - averageTime) *
+          (points[cursor]!.running - points[anchor]!.running) -
+          (times[anchor]! - times[cursor]!) *
+            (averageRunning - points[anchor]!.running),
+      );
+      if (area > largestArea) {
+        largestArea = area;
+        chosen = cursor;
+      }
+    }
+    sampled.push(points[chosen]!);
+    anchor = chosen;
+  }
+  sampled.push(points[length - 1]!);
+  return sampled;
 }
 
 function resolvePulseRange(
@@ -647,6 +838,50 @@ function projectFromPath(
   return null;
 }
 
+function knownProjectsOf(cards: readonly Pick<Card, "project">[]): Set<string> {
+  const knownProjects = new Set<string>();
+  for (const card of cards) {
+    if (card.project) knownProjects.add(card.project.toLowerCase());
+  }
+  return knownProjects;
+}
+
+function runtimeAgentProject(
+  agent: LiveAgentSample,
+  knownProjects: ReadonlySet<string>,
+): string | null {
+  return (
+    agent.project?.trim().toLowerCase() ||
+    projectFromPath(agent.cwd, knownProjects)
+  );
+}
+
+/**
+ * Running agents grouped the same way `buildLiveStatus` scopes them.
+ *
+ * This is the sampling side of the runtime history: it deliberately excludes
+ * idle orchestrators (runningAgents does too) and counts each (source, id)
+ * once. The server calls it at every sample; tests pin it to live.runningAgents.
+ */
+export function summarizeRunningAgentsByProject(
+  agents: readonly LiveAgentSample[],
+  cards: readonly Pick<Card, "project">[],
+): Record<string, number> {
+  const knownProjects = knownProjectsOf(cards);
+  const unique = new Map<string, LiveAgentSample>();
+  for (const agent of agents) {
+    const key = JSON.stringify([agent.source ?? "", agent.id]);
+    if (!unique.has(key)) unique.set(key, agent);
+  }
+  const counts: Record<string, number> = {};
+  for (const agent of unique.values()) {
+    if (agent.status === "idle") continue;
+    const project = runtimeAgentProject(agent, knownProjects) ?? "__none__";
+    counts[project] = (counts[project] ?? 0) + 1;
+  }
+  return counts;
+}
+
 function buildLiveStatus(
   sourceEvents: readonly Event[],
   cards: readonly Card[],
@@ -666,10 +901,7 @@ function buildLiveStatus(
   }
 
   if (liveAgents !== undefined) {
-    const knownProjects = new Set<string>();
-    for (const card of cards) {
-      if (card.project) knownProjects.add(card.project.toLowerCase());
-    }
+    const knownProjects = knownProjectsOf(cards);
     const byFamily = new Map<ModelFamily, number>();
     const bySourceAndId = new Map<string, LiveAgentSample>();
     const childrenByParent = new Map<string, string[]>();
@@ -710,9 +942,7 @@ function buildLiveStatus(
     let runningAgents = 0;
     let orchestratingAgents = 0;
     for (const agent of bySourceAndId.values()) {
-      const agentProject =
-        agent.project?.trim().toLowerCase() ||
-        projectFromPath(agent.cwd, knownProjects);
+      const agentProject = runtimeAgentProject(agent, knownProjects);
       if (!matchesProject(agentProject, projectFilter)) continue;
       const idle = agent.status === "idle";
       if (

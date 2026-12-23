@@ -20,6 +20,30 @@ export const DONE_PREVIEW = 8;
  * are never previewed — a long review queue is exactly what someone needs to
  * see.
  */
+/**
+ * Sanitise the server's runtime series before drawing it. Segments are the
+ * contract: a break between them is missing telemetry and must never be joined
+ * by a line. A malformed/legacy payload simply draws no runtime line.
+ */
+export function runtimeSeriesSegments(series) {
+  if (!series || !Array.isArray(series.segments)) return [];
+  return series.segments
+    .map((segment) => {
+      if (!Array.isArray(segment)) return [];
+      return segment
+        .filter(
+          (point) =>
+            point !== null &&
+            typeof point === "object" &&
+            Number.isFinite(Date.parse(point.ts)) &&
+            Number.isFinite(point.running) &&
+            point.running >= 0,
+        )
+        .map((point) => ({ ts: point.ts, running: point.running }));
+    })
+    .filter((segment) => segment.length > 0);
+}
+
 export function previewCards(cards, columnId, expanded = false) {
   const all = [...cards];
   if (
@@ -1522,6 +1546,10 @@ export const I18N = {
       "Click legend pills to toggle · Hover any dot for card & transition details",
     "insights.pulseScatterEmpty":
       "No state transitions recorded in the selected period.",
+    "insights.pulseRuntime": "Running agents",
+    "insights.pulseRuntimeHint":
+      "Sampled from runtime snapshots every 30s; a gap means no telemetry, not zero",
+    "insights.pulseRuntimePeak": "{n} peak",
     "insights.actionClaim": "Claim",
     "insights.actionReview": "Review",
     "insights.actionDone": "Done",
@@ -1829,6 +1857,10 @@ export const I18N = {
     "insights.pulseScatterHint":
       "点击左上角胶囊开关类型 · 悬停散点查看卡片详情",
     "insights.pulseScatterEmpty": "所选时间范围内暂无状态转移记录。",
+    "insights.pulseRuntime": "运行中 Agent",
+    "insights.pulseRuntimeHint":
+      "每 30 秒从运行时快照采样；断开表示没有遥测，不代表数量为 0",
+    "insights.pulseRuntimePeak": "峰值 {n}",
     "insights.actionClaim": "认领",
     "insights.actionReview": "提审",
     "insights.actionDone": "完成",
@@ -5732,7 +5764,7 @@ function startApp() {
     cockpit.append(row2);
 
     // Single-Axis State Transition Scatter Starfield
-    cockpit.append(pulseScatterBox(pulse));
+    cockpit.append(pulseScatterBox(pulse, data.runtimeSeries));
     wrapper.append(cockpit);
     return wrapper;
   }
@@ -5848,10 +5880,13 @@ function startApp() {
     return null;
   }
 
-  function pulseScatterBox(pulse) {
+  function pulseScatterBox(pulse, runtimeSeries) {
     const transitions = Array.isArray(pulse.transitionsList)
       ? pulse.transitionsList
       : [];
+    const runtimeSegs = runtimeSeriesSegments(runtimeSeries);
+    const hasRuntime = runtimeSegs.length > 0;
+    const runtimeKey = "runtime";
     const counts = { claim: 0, review: 0, done: 0, move: 0 };
     for (const item of transitions) {
       const key = Object.prototype.hasOwnProperty.call(counts, item.action)
@@ -5873,6 +5908,10 @@ function startApp() {
       for (const dot of svgWrap.querySelectorAll(".scatter-dot")) {
         const hidden = state.insights.hiddenActions.has(dot.dataset.action);
         dot.style.display = hidden ? "none" : "";
+      }
+      const runtimeVisible = !state.insights.hiddenActions.has(runtimeKey);
+      for (const group of svgWrap.querySelectorAll(".scatter-runtime")) {
+        group.style.display = runtimeVisible ? "" : "none";
       }
     };
 
@@ -5909,13 +5948,41 @@ function startApp() {
       });
       legend.append(btn);
     }
+    if (hasRuntime) {
+      const hiddenRuntime = state.insights.hiddenActions.has(runtimeKey);
+      const btn = insightEl(
+        "button",
+        `scatter-pill scatter-runtime-pill${hiddenRuntime ? " off" : ""}`,
+      );
+      btn.type = "button";
+      btn.dataset.action = runtimeKey;
+      btn.title = t("insights.pulseRuntimeHint");
+      btn.setAttribute("aria-pressed", hiddenRuntime ? "false" : "true");
+      const swatch = insightEl("i", "scatter-runtime-swatch");
+      swatch.style.background = "#f472b6";
+      btn.append(swatch, document.createTextNode(t("insights.pulseRuntime")));
+      btn.addEventListener("click", () => {
+        if (state.insights.hiddenActions.has(runtimeKey)) {
+          state.insights.hiddenActions.delete(runtimeKey);
+          btn.classList.remove("off");
+          btn.setAttribute("aria-pressed", "true");
+        } else {
+          state.insights.hiddenActions.add(runtimeKey);
+          btn.classList.add("off");
+          btn.setAttribute("aria-pressed", "false");
+        }
+        tooltip.hidden = true;
+        syncVisibility();
+      });
+      legend.append(btn);
+    }
     top.append(
       legend,
       insightEl("span", "scatter-hint", t("insights.pulseScatterHint")),
     );
     box.append(top);
 
-    if (transitions.length === 0) {
+    if (transitions.length === 0 && !hasRuntime) {
       box.append(
         insightEl("p", "scatter-empty", t("insights.pulseScatterEmpty")),
       );
@@ -6067,6 +6134,64 @@ function startApp() {
     );
     wave.setAttribute("fill", "url(#kp-dens)");
     svg.append(wave);
+
+    if (hasRuntime) {
+      const runtimePoints = runtimeSegs.flat();
+      const peakRuntime = Math.max(
+        1,
+        ...runtimePoints.map((point) => point.running),
+      );
+      const runtimeTop = T + 10;
+      const runtimeBottom = H - B - 10;
+      const runtimeY = (value) =>
+        runtimeBottom - (value / peakRuntime) * (runtimeBottom - runtimeTop);
+      const runtimeGroup = document.createElementNS(ns, "g");
+      runtimeGroup.setAttribute("class", "scatter-runtime");
+      const runtimeTitle = document.createElementNS(ns, "title");
+      runtimeTitle.textContent = `${t("insights.pulseRuntime")} · ${t(
+        "insights.pulseRuntimePeak",
+        { n: peakRuntime },
+      )}`;
+      runtimeGroup.append(runtimeTitle);
+      for (const segment of runtimeSegs) {
+        if (segment.length === 1) {
+          const dot = document.createElementNS(ns, "circle");
+          dot.setAttribute("cx", xOf(segment[0].ts).toFixed(1));
+          dot.setAttribute("cy", runtimeY(segment[0].running).toFixed(1));
+          dot.setAttribute("r", "2");
+          dot.setAttribute("class", "scatter-runtime-dot");
+          runtimeGroup.append(dot);
+          continue;
+        }
+        const path = document.createElementNS(ns, "path");
+        path.setAttribute(
+          "d",
+          segment
+            .map(
+              (point, index) =>
+                `${index === 0 ? "M" : "L"} ${xOf(point.ts).toFixed(1)},${runtimeY(
+                  point.running,
+                ).toFixed(1)}`,
+            )
+            .join(" "),
+        );
+        path.setAttribute("class", "scatter-runtime-line");
+        runtimeGroup.append(path);
+      }
+      for (const [value, y] of [
+        [peakRuntime, runtimeTop],
+        [0, runtimeBottom],
+      ]) {
+        const tick = document.createElementNS(ns, "text");
+        tick.setAttribute("x", String(W - R + 7));
+        tick.setAttribute("y", (y + 3.5).toFixed(1));
+        tick.setAttribute("text-anchor", "start");
+        tick.setAttribute("class", "scatter-runtime-tick");
+        tick.textContent = String(value);
+        runtimeGroup.append(tick);
+      }
+      svg.append(runtimeGroup);
+    }
 
     const colorByAction = Object.fromEntries(
       SCATTER_ACTIONS.map((a) => [a.key, a.color]),
