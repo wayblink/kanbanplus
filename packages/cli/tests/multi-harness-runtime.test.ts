@@ -10,7 +10,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { buildInsights, type Card } from "@wayblink/kanbanplus-core";
 import {
@@ -44,6 +45,43 @@ const CLAUDE_SUB_WRITER = "claude-code:claude-session:claude-sub";
 const CODEX_WRITER = "codex:codex-session";
 
 const tempDirs = new Set<string>();
+/** Every hook child process and worker thread started by these tests. */
+const activeTasks = new Set<Promise<unknown>>();
+
+function trackTask<T>(task: Promise<T>): Promise<T> {
+  activeTasks.add(task);
+  const untrack = () => {
+    activeTasks.delete(task);
+  };
+  task.then(untrack, untrack);
+  return task;
+}
+
+/**
+ * Wait until every tracked child process / worker has completely exited. A
+ * failure in one concurrent task must not let cleanup remove the temp dir
+ * while another hook is still running and about to recreate `.ukb/`.
+ */
+async function settleActiveTasks(): Promise<void> {
+  while (activeTasks.size > 0) {
+    await Promise.allSettled([...activeTasks]);
+  }
+}
+
+/**
+ * `Promise.all` rejects as soon as one task fails, leaving the others running.
+ * Wait for every task to settle, then rethrow the first failure.
+ */
+async function allSettledOrThrow<T>(
+  tasks: readonly Promise<T>[],
+): Promise<T[]> {
+  const results = await Promise.allSettled(tasks);
+  const failure = results.find(
+    (result): result is PromiseRejectedResult => result.status === "rejected",
+  );
+  if (failure) throw failure.reason;
+  return results.map((result) => (result as PromiseFulfilledResult<T>).value);
+}
 
 function makeTempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "ukb-multi-harness-"));
@@ -51,15 +89,18 @@ function makeTempDir(): string {
   return dir;
 }
 
-function removeTempDir(dir: string): void {
+async function removeTempDir(dir: string): Promise<void> {
+  await settleActiveTasks();
   rmSync(dir, { recursive: true, force: true });
   tempDirs.delete(dir);
 }
 
-afterAll(() => {
+afterAll(async () => {
+  await settleActiveTasks();
   for (const dir of tempDirs) {
     rmSync(dir, { recursive: true, force: true });
   }
+  tempDirs.clear();
 });
 
 function ioOf(dir: string): Io {
@@ -298,7 +339,7 @@ function spawnHook(
   input: HookInput,
   dir: string,
 ): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
+  const task = new Promise<void>((resolve, reject) => {
     const child = spawn(
       process.execPath,
       [hookScript, "--source", source, "--cli-config", config],
@@ -308,25 +349,38 @@ function spawnHook(
       },
     );
     let stderr = "";
+    let timedOut = false;
+    let spawnError: Error | undefined;
     const timer = setTimeout(() => {
+      // Do not reject here: a killed hook is not necessarily gone yet and may
+      // still write its snapshot. Settle from `close`, after SIGKILL reaped it.
+      timedOut = true;
       child.kill("SIGKILL");
-      reject(new Error(`hook timed out for ${source}:${input.session_id}`));
     }, 10_000);
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => {
       stderr += chunk;
     });
     child.once("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
+      // `close` still follows a failed spawn; record the cause and report it
+      // from the single settle path below.
+      spawnError = error;
     });
     child.once("close", (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve();
-      else reject(new Error(`hook exited with ${code}: ${stderr}`));
+      if (timedOut) {
+        reject(new Error(`hook timed out for ${source}:${input.session_id}`));
+      } else if (spawnError) {
+        reject(spawnError);
+      } else if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`hook exited with ${code}: ${stderr}`));
+      }
     });
     child.stdin.end(JSON.stringify(input));
   });
+  return trackTask(task);
 }
 
 /** Runs the installed hook exactly as Claude Code / Codex would: JSON on stdin. */
@@ -369,7 +423,7 @@ async function seedFourHarnesses(dir: string): Promise<SeededBoard> {
   });
   const pi = createPiRuntimeHost(dir);
   try {
-    await Promise.all([
+    await allSettledOrThrow([
       (async () => {
         reporter.start();
       })(),
@@ -413,6 +467,251 @@ async function seedFourHarnesses(dir: string): Promise<SeededBoard> {
     reporter.dispose();
     await pi.heartbeat.shutdown();
     throw error;
+  }
+}
+
+async function cleanupBoard(dir: string, seeded?: SeededBoard): Promise<void> {
+  try {
+    await seeded?.dispose();
+  } finally {
+    // Never skip the temp-dir cleanup when disposal itself fails.
+    await removeTempDir(dir);
+  }
+}
+
+interface SnapshotWriterSpec {
+  readonly writerId: string;
+  readonly source: string;
+  readonly agentId: string;
+  readonly cwd: string;
+}
+
+type SnapshotWriterMessage =
+  { type: "ready" } | { type: "done"; round: number } | { type: "finished" };
+
+interface SnapshotWriterWorker {
+  readonly worker: Worker;
+  /** Resolves with the exit code only after the OS thread has fully exited. */
+  readonly exited: Promise<number>;
+  next(): Promise<SnapshotWriterMessage>;
+}
+
+const SNAPSHOT_WRITER_ROUNDS = 3;
+const SNAPSHOT_WRITER_ATTEMPTS = 8;
+const SNAPSHOT_WRITER_PHASE_TIMEOUT_MS = 10_000;
+
+/**
+ * Runs inside a worker thread: park on a shared futex until the main thread
+ * releases the round, then race the other threads through real calls to the
+ * production `writeRuntimeAgentSnapshot` (writeFileSync + renameSync).
+ *
+ * Round 0 writes an initial snapshot, round 1 refreshes it, and the last round
+ * clears it (an empty, valid snapshot still owned by this writer).
+ */
+const SNAPSHOT_WRITER_SOURCE = `import { parentPort, workerData } from "node:worker_threads";
+
+const control = new Int32Array(workerData.control);
+const telemetry = await import(workerData.moduleUrl);
+const { dir, writerId, source, agentId, cwd, rounds, writesPerRound } =
+  workerData;
+
+function waitForRound(round) {
+  for (;;) {
+    const released = Atomics.load(control, 0);
+    if (released > round) return;
+    Atomics.wait(control, 0, released);
+  }
+}
+
+function snapshot(round) {
+  const updatedAt = new Date().toISOString();
+  const cwdAtRound = cwd + "-round-" + round;
+  const cleared = round === rounds - 1;
+  return {
+    schemaVersion: 1,
+    source,
+    writerId,
+    updatedAt,
+    agents: cleared
+      ? []
+      : [
+          {
+            agentId,
+            model: "thread-model-" + round,
+            cwd: cwdAtRound,
+            kind: "main",
+            status: round === 0 ? "running" : "idle",
+            updatedAt,
+          },
+          {
+            agentId: agentId + ":sub",
+            model: "thread-model-" + round,
+            cwd: cwdAtRound + "/sub",
+            kind: "subagent",
+            status: "running",
+            updatedAt,
+            parentId: agentId,
+          },
+        ],
+  };
+}
+
+parentPort.postMessage({ type: "ready" });
+
+for (let round = 0; round < rounds; round += 1) {
+  waitForRound(round);
+  for (let attempt = 0; attempt < writesPerRound; attempt += 1) {
+    telemetry.writeRuntimeAgentSnapshot(dir, snapshot(round));
+  }
+  parentPort.postMessage({ type: "done", round });
+}
+
+parentPort.postMessage({ type: "finished" });
+`;
+
+function startSnapshotWriterWorker(
+  script: URL,
+  workerData: Readonly<Record<string, unknown>>,
+): SnapshotWriterWorker {
+  const worker = new Worker(script, { workerData });
+  const received: SnapshotWriterMessage[] = [];
+  const waiters: Array<{
+    resolve: (message: SnapshotWriterMessage) => void;
+    reject: (error: Error) => void;
+  }> = [];
+  let failure: Error | undefined;
+
+  const fail = (error: Error) => {
+    if (failure) return;
+    failure = error;
+    for (const waiter of waiters.splice(0)) waiter.reject(error);
+  };
+  const exited = new Promise<number>((resolve) => {
+    worker.once("exit", (code) => {
+      if (code !== 0) {
+        fail(new Error(`snapshot writer worker exited with code ${code}`));
+      } else if (waiters.length > 0) {
+        fail(new Error("snapshot writer worker exited before its next phase"));
+      }
+      resolve(code);
+    });
+  });
+  worker.on("message", (message: SnapshotWriterMessage) => {
+    const waiter = waiters.shift();
+    if (waiter) waiter.resolve(message);
+    else received.push(message);
+  });
+  worker.once("error", (error) => fail(error));
+
+  return {
+    worker,
+    exited,
+    next() {
+      const queued = received.shift();
+      if (queued) return Promise.resolve(queued);
+      if (failure) return Promise.reject(failure);
+      return new Promise<SnapshotWriterMessage>((resolve, reject) => {
+        waiters.push({ resolve, reject });
+      });
+    },
+  };
+}
+
+async function waitForWorkerPhase(
+  workers: readonly SnapshotWriterWorker[],
+  phase: string,
+  matches: (message: SnapshotWriterMessage) => boolean,
+): Promise<void> {
+  const allWorkers = Promise.all(
+    workers.map(async (worker) => {
+      const message = await worker.next();
+      if (!matches(message)) {
+        throw new Error(
+          `unexpected snapshot writer message while waiting for ${phase}: ${JSON.stringify(message)}`,
+        );
+      }
+    }),
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      allWorkers,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                `snapshot writer workers timed out waiting for ${phase}`,
+              ),
+            ),
+          SNAPSHOT_WRITER_PHASE_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Releases one worker per writer from a shared futex at the same instant. The
+ * workers write, refresh and clear their own snapshot files on separate OS
+ * threads; `afterRound` observes the board between rounds.
+ */
+async function runSnapshotWriterWorkers(
+  dir: string,
+  specs: readonly SnapshotWriterSpec[],
+  afterRound: (round: number) => void,
+): Promise<void> {
+  const scriptPath = join(dir, "snapshot-writer-worker.mjs");
+  writeFileSync(scriptPath, SNAPSHOT_WRITER_SOURCE, "utf8");
+  const control = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT);
+  const signal = new Int32Array(control);
+  const moduleUrl = new URL("../../telemetry/dist/index.js", import.meta.url)
+    .href;
+  const workers: SnapshotWriterWorker[] = [];
+  const exits: Promise<number>[] = [];
+  try {
+    for (const spec of specs) {
+      const worker = startSnapshotWriterWorker(pathToFileURL(scriptPath), {
+        dir,
+        moduleUrl,
+        control,
+        rounds: SNAPSHOT_WRITER_ROUNDS,
+        writesPerRound: SNAPSHOT_WRITER_ATTEMPTS,
+        ...spec,
+      });
+      workers.push(worker);
+      exits.push(trackTask(worker.exited));
+    }
+    await waitForWorkerPhase(
+      workers,
+      "ready",
+      (message) => message.type === "ready",
+    );
+    for (let round = 0; round < SNAPSHOT_WRITER_ROUNDS; round += 1) {
+      Atomics.store(signal, 0, round + 1);
+      Atomics.notify(signal, 0);
+      await waitForWorkerPhase(
+        workers,
+        `round ${round}`,
+        (message) => message.type === "done" && message.round === round,
+      );
+      afterRound(round);
+    }
+    await waitForWorkerPhase(
+      workers,
+      "finished",
+      (message) => message.type === "finished",
+    );
+  } finally {
+    // A failed or timed-out round must not return while a worker can still
+    // create files: terminate and join every thread before the caller is
+    // allowed to delete the temp dir.
+    await Promise.allSettled(
+      workers.map((worker) => worker.worker.terminate()),
+    );
+    await Promise.allSettled(exits);
   }
 }
 
@@ -607,10 +906,115 @@ describe("four-harness runtime telemetry", () => {
         idleAgents: 1,
       });
     } finally {
-      await seeded?.dispose();
-      removeTempDir(dir);
+      await cleanupBoard(dir, seeded);
     }
   });
+
+  it("overlaps independent writer snapshots across worker threads without losing or mixing them", async () => {
+    const dir = makeTempDir();
+    const writers: SnapshotWriterSpec[] = [
+      {
+        writerId: "claude-code:thread-1",
+        source: "claude-code",
+        agentId: "thread-1-main",
+        cwd: "/work/thread-1",
+      },
+      {
+        writerId: "codex:thread-2",
+        source: "codex",
+        agentId: "thread-2-main",
+        cwd: "/work/thread-2",
+      },
+      {
+        writerId: "dsh:thread-3",
+        source: "dsh",
+        agentId: "thread-3-main",
+        cwd: "/work/thread-3",
+      },
+      {
+        writerId: "pi:thread-4",
+        source: "pi",
+        agentId: "thread-4-main",
+        cwd: "/work/thread-4",
+      },
+    ];
+    try {
+      const rounds: number[] = [];
+      await runSnapshotWriterWorkers(dir, writers, (round) => {
+        rounds.push(round);
+        const runtimeDir = join(dir, ".ukb", "runtime-agents");
+        const names = readdirSync(runtimeDir);
+        // Atomic replace leaves no temp files behind and one file per writer.
+        expect(names.filter((name) => name.includes(".tmp-"))).toEqual([]);
+        expect(
+          names
+            .filter((name) => name.endsWith(".json"))
+            .map((name) => join(runtimeDir, name))
+            .sort(),
+        ).toEqual(
+          writers
+            .map((writer) => runtimeSnapshotPath(dir, writer.writerId))
+            .sort(),
+        );
+
+        for (const writer of writers) {
+          const snapshot = snapshotOf(dir, writer.writerId);
+          expect(snapshot.schemaVersion).toBe(1);
+          expect(snapshot.writerId).toBe(writer.writerId);
+          expect(snapshot.source).toBe(writer.source);
+          if (round === SNAPSHOT_WRITER_ROUNDS - 1) {
+            expect(snapshot.agents).toEqual([]);
+            continue;
+          }
+          expect(snapshot.agents).toHaveLength(2);
+          expect(snapshot.agents[0]).toMatchObject({
+            agentId: writer.agentId,
+            model: `thread-model-${round}`,
+            cwd: `${writer.cwd}-round-${round}`,
+            kind: "main",
+            status: round === 0 ? "running" : "idle",
+          });
+          expect(snapshot.agents[1]).toMatchObject({
+            agentId: `${writer.agentId}:sub`,
+            model: `thread-model-${round}`,
+            cwd: `${writer.cwd}-round-${round}/sub`,
+            kind: "subagent",
+            status: "running",
+            parentId: writer.agentId,
+          });
+        }
+
+        const merged = readRuntimeAgentsSnapshot(dir);
+        if (round === SNAPSHOT_WRITER_ROUNDS - 1) {
+          expect(merged).toMatchObject({
+            state: "empty",
+            agents: [],
+            sources: ["claude-code", "codex", "dsh", "pi"],
+          });
+        } else {
+          expect(merged.state).toBe("ok");
+          expect(
+            merged.agents.map((agent) => `${agent.source}:${agent.id}`),
+          ).toEqual(
+            writers
+              .flatMap((writer) => [
+                `${writer.source}:${writer.agentId}`,
+                `${writer.source}:${writer.agentId}:sub`,
+              ])
+              .sort(),
+          );
+        }
+      });
+      expect(rounds).toEqual([0, 1, 2]);
+      // After the clear round every writer still owns its own file: the empty
+      // snapshots did not remove or overwrite another writer's file.
+      const cleared = readRuntimeAgentsSnapshot(dir);
+      expect(cleared).toMatchObject({ state: "empty", agents: [] });
+      expect(cleared.sources).toEqual(["claude-code", "codex", "dsh", "pi"]);
+    } finally {
+      await removeTempDir(dir);
+    }
+  }, 30_000);
 
   it("keeps the other harness files intact after Pi clears and refreshes them concurrently", async () => {
     const dir = makeTempDir();
@@ -661,7 +1065,7 @@ describe("four-harness runtime telemetry", () => {
         session: { header: { cwd: "/work/alpha-refreshed" } },
       };
 
-      const dshRefreshed = await Promise.all([
+      const dshRefreshed = await allSettledOrThrow<boolean | void>([
         Promise.resolve().then(() => board.reporter.report()),
         runHook(dir, "claude-code", {
           hook_event_name: "UserPromptSubmit",
@@ -775,7 +1179,7 @@ describe("four-harness runtime telemetry", () => {
         runtimeSnapshotPath(dir, CODEX_WRITER),
         "utf8",
       );
-      await Promise.all([
+      await allSettledOrThrow([
         runHook(dir, "claude-code", {
           hook_event_name: "SessionEnd",
           session_id: "claude-session",
@@ -828,7 +1232,7 @@ describe("four-harness runtime telemetry", () => {
 
       // Fresh snapshots with zero merged agents are `empty`, not `missing`:
       // they stay runtime telemetry and do not fall back to board estimates.
-      await Promise.all([
+      await allSettledOrThrow([
         runHook(dir, "codex", {
           hook_event_name: "SessionEnd",
           session_id: "codex-session",
@@ -842,19 +1246,35 @@ describe("four-harness runtime telemetry", () => {
       }
       const empty = readRuntimeAgentsSnapshot(dir);
       expect(empty).toMatchObject({ state: "empty", agents: [] });
+      // The same Doing card with an owner would make the board estimate one
+      // active agent. Passing the explicit empty runtime array must win over
+      // that estimate; only `undefined` (no runtime signal) falls back to it.
+      const boardWithOwner = [
+        card(1, "alpha", { state: "doing", assignee: "board-owner" }),
+        card(2, "beta"),
+      ];
       const emptyInsights = buildInsights({
         events: [],
-        cards: [card(1, "alpha"), card(2, "beta")],
-        liveAgents: empty.agents,
+        cards: boardWithOwner,
+        liveAgents: [],
         now: new Date(),
       });
       expect(emptyInsights.live).toMatchObject({
         source: "runtime",
         activeAgents: 0,
       });
+      const missingInsights = buildInsights({
+        events: [],
+        cards: boardWithOwner,
+        liveAgents: undefined,
+        now: new Date(),
+      });
+      expect(missingInsights.live).toMatchObject({
+        source: "board",
+        activeAgents: 1,
+      });
     } finally {
-      await seeded?.dispose();
-      removeTempDir(dir);
+      await cleanupBoard(dir, seeded);
     }
   });
 
@@ -988,7 +1408,7 @@ describe("four-harness runtime telemetry", () => {
         activeAgents: 1,
       });
     } finally {
-      removeTempDir(dir);
+      await removeTempDir(dir);
     }
   });
 });
