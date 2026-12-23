@@ -7,6 +7,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -86,6 +87,50 @@ async function run(
   const code = await runCommand(argv, io);
   expect(code).toBe(0);
   return io;
+}
+
+/**
+ * A real board server behind a proxy whose `/api/insights` fails on demand.
+ * Everything else, including `/api/board` and its auth, is served unchanged.
+ */
+async function startBoardWithFailingInsights(
+  dir: string,
+  failure: 404 | 503 | "hang",
+): Promise<{ port: number; close: () => Promise<void> }> {
+  const upstream = await startServer({
+    dir,
+    token: "remote-pulse-token",
+    runtimeHistoryIntervalMs: 3_600_000,
+  });
+  const hanging = new Set<ServerResponse>();
+  const proxy = createServer((req, res) => {
+    if ((req.url ?? "").startsWith("/api/insights")) {
+      if (failure === "hang") {
+        hanging.add(res);
+        res.once("close", () => hanging.delete(res));
+        return;
+      }
+      res.writeHead(failure, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: `insights unavailable (${failure})` }));
+      return;
+    }
+    upstream.handler(req, res);
+  });
+  await new Promise<void>((resolve) =>
+    proxy.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const address = proxy.address();
+  const port =
+    typeof address === "object" && address !== null ? address.port : 0;
+  return {
+    port,
+    close: async () => {
+      for (const res of hanging) res.destroy();
+      proxy.closeAllConnections();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+      await upstream.close();
+    },
+  };
 }
 
 describe("priority", () => {
@@ -771,6 +816,90 @@ describe("board commands", () => {
       });
     } finally {
       await server.close();
+    }
+  });
+
+  it.each([404, 503] as const)(
+    "keeps the card list when remote insights answers %i",
+    async (status) => {
+      const dir = tempDir();
+      await run(["add", "remote pulse", "--project", "demo"], dir);
+      const board = await startBoardWithFailingInsights(dir, status);
+      try {
+        const pulse = await run(
+          [
+            "board",
+            "--json",
+            "--brief",
+            "--pulse",
+            "--project",
+            "demo",
+            "--tz",
+            "UTC",
+            "--server",
+            `http://127.0.0.1:${board.port}`,
+            "--token",
+            "remote-pulse-token",
+          ],
+          dir,
+        );
+        const payload = JSON.parse(pulse.out.join("\n"));
+        expect(Object.keys(payload)).toEqual(
+          expect.arrayContaining([
+            "projects",
+            "someday",
+            "todo",
+            "doing",
+            "review",
+            "done",
+          ]),
+        );
+        expect(
+          payload.todo.map((card: { title: string }) => card.title),
+        ).toEqual(["remote pulse"]);
+        expect(payload.live).toBeUndefined();
+        expect(payload.last24h).toBeUndefined();
+        expect(payload.runtimeSeries).toBeUndefined();
+      } finally {
+        await board.close();
+      }
+    },
+  );
+
+  it("gives up on a hanging remote insights endpoint without failing the board", async () => {
+    const dir = tempDir();
+    await run(["add", "remote pulse", "--project", "demo"], dir);
+    const board = await startBoardWithFailingInsights(dir, "hang");
+    try {
+      const started = Date.now();
+      const pulse = await run(
+        [
+          "board",
+          "--json",
+          "--brief",
+          "--pulse",
+          "--project",
+          "demo",
+          "--tz",
+          "UTC",
+          "--server",
+          `http://127.0.0.1:${board.port}`,
+          "--token",
+          "remote-pulse-token",
+        ],
+        dir,
+        { UKB_REMOTE_PULSE_TIMEOUT_MS: "100" },
+      );
+      // The injected budget is honoured rather than waiting for the 5s default.
+      expect(Date.now() - started).toBeLessThan(2_000);
+      const payload = JSON.parse(pulse.out.join("\n"));
+      expect(payload.todo.map((card: { title: string }) => card.title)).toEqual(
+        ["remote pulse"],
+      );
+      expect(payload.live).toBeUndefined();
+      expect(payload.runtimeSeries).toBeUndefined();
+    } finally {
+      await board.close();
     }
   });
 

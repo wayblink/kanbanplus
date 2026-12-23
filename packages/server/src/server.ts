@@ -20,6 +20,10 @@ export function createKanbanServer(options: ServerOptions = {}): {
 } {
   const handler = createKanbanHandler(options);
   const server = createServer(handler);
+  // Embedders get the bare HTTP server and often close it directly. Closing
+  // the handler stops the runtime-history sampler, broker and store too, so a
+  // closed server must never leave a background timer behind.
+  server.on("close", () => handler.close());
   return { server, handler };
 }
 

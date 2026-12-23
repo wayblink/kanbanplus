@@ -1,14 +1,16 @@
 import {
   appendFileSync,
+  closeSync,
+  fstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
-  renameSync,
+  readSync,
+  readdirSync,
   statSync,
   unlinkSync,
-  writeFileSync,
 } from "node:fs";
-import { randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   RUNTIME_AGENT_SAMPLE_INTERVAL_MS,
   parseStrictIsoTimestamp,
@@ -22,8 +24,18 @@ import { readRuntimeAgentsSnapshot } from "@wayblink/kanbanplus-telemetry";
  * Running-agent history is a small, append-only sample log beside the live
  * snapshots. The live snapshots are overwritten in place and expire after 60s;
  * this file is what makes a line over time possible at all.
+ *
+ * Samples are appended to UTC-day shards under `.ukb/runtime-history/`. A
+ * shard is only appended to while its day is active, and retention deletes
+ * whole expired day files. No process ever rewrites a shard another writer may
+ * be appending to, so a pruner cannot drop a concurrent sample and no lock (or
+ * stale-lock takeover) is needed. The old single-file log is still read for
+ * continuity, but never written or rewritten again.
  */
 const HISTORY_FILE_NAME = "runtime-history.jsonl";
+const HISTORY_DIR_NAME = "runtime-history";
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SHARD_NAME = /^\d{4}-\d{2}-\d{2}\.jsonl$/u;
 
 /** Older samples are irrelevant to a month-scale chart; bound the file there. */
 export const RUNTIME_HISTORY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -31,19 +43,33 @@ export const RUNTIME_HISTORY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 /** Rewriting the log on every sample would be wasteful; once a minute is enough. */
 const PRUNE_INTERVAL_MS = 60_000;
 
-/** A crashed writer may leave its lock behind; never let that wedge sampling. */
-const LOCK_STALE_MS = 30_000;
-const LOCK_RETRY_MS = 2;
-const APPEND_LOCK_TIMEOUT_MS = 2_000;
-const PRUNE_LOCK_TIMEOUT_MS = 100;
-const lockWait = new Int32Array(new SharedArrayBuffer(4));
-
+/** Legacy single-file log. Read-only compatibility for older boards. */
 export function runtimeHistoryPath(dir: string): string {
   return join(dir, ".ukb", HISTORY_FILE_NAME);
 }
 
+/** Directory holding the UTC-day append-only shards. */
+export function runtimeHistoryDir(dir: string): string {
+  return join(dir, ".ukb", HISTORY_DIR_NAME);
+}
+
+/**
+ * Lock path used by versions that rewrote the single legacy file. Current
+ * writers never take it; the export remains for callers that clean it up.
+ */
 export function runtimeHistoryLockPath(dir: string): string {
   return `${runtimeHistoryPath(dir)}.lock`;
+}
+
+/** The shard a sample with this timestamp is appended to. */
+export function runtimeHistoryShardPath(dir: string, ts: string): string {
+  const time = parseStrictIsoTimestamp(ts);
+  if (time === null) throw new TypeError("runtime history ts must be ISO-8601");
+  return join(runtimeHistoryDir(dir), `${dayKey(time)}.jsonl`);
+}
+
+function dayKey(time: number): string {
+  return new Date(time).toISOString().slice(0, 10);
 }
 
 interface HistoryCacheEntry {
@@ -119,11 +145,10 @@ function parseHistoryText(text: string): RuntimeAgentCountSample[] {
     .map(([, sample]) => sample);
 }
 
-/** Every valid record in the file, including explicit gaps and expired rows. */
-function readAllRuntimeHistory(
-  dir: string,
+/** Parsed records for one file, cached until its stat stamp changes. */
+function readParsedHistoryFile(
+  path: string,
 ): readonly RuntimeAgentCountSample[] {
-  const path = runtimeHistoryPath(dir);
   const stamp = stampOf(path);
   if (stamp === null) {
     historyCache.delete(path);
@@ -141,6 +166,38 @@ function readAllRuntimeHistory(
   const samples = parseHistoryText(text);
   historyCache.set(path, { stamp, samples });
   return samples;
+}
+
+function listHistoryShardPaths(dir: string): string[] {
+  const shardDir = runtimeHistoryDir(dir);
+  let names: string[];
+  try {
+    names = readdirSync(shardDir);
+  } catch {
+    return [];
+  }
+  return names
+    .filter((name) => SHARD_NAME.test(name))
+    .sort()
+    .map((name) => join(shardDir, name));
+}
+
+/** Every valid record, including explicit gaps and expired rows. */
+function readAllRuntimeHistory(
+  dir: string,
+): readonly RuntimeAgentCountSample[] {
+  const byTime = new Map<number, RuntimeAgentCountSample>();
+  // The legacy file first, then shards oldest to newest: when two files carry
+  // the same timestamp the newer shard wins, just as the later line did.
+  const files = [runtimeHistoryPath(dir), ...listHistoryShardPaths(dir)];
+  for (const path of files) {
+    for (const sample of readParsedHistoryFile(path)) {
+      byTime.set(parseStrictIsoTimestamp(sample.ts)!, sample);
+    }
+  }
+  return [...byTime.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([, sample]) => sample);
 }
 
 /**
@@ -170,87 +227,42 @@ function historyLine(sample: RuntimeAgentCountSample): string {
       });
 }
 
-function sleepSync(ms: number): void {
-  Atomics.wait(lockWait, 0, 0, ms);
-}
-
-/**
- * Cross-process mutual exclusion for the one rewrite operation. Appends and
- * pruning both take this lock, so a pruner can never rename a stale snapshot
- * over a sample another process appended in the meantime. The lock is
- * best-effort: a timeout returns null and the caller leaves the file alone
- * (appends throw so the sampler reports the skipped tick; pruning simply
- * retries on its next scheduled pass).
- */
-function acquireHistoryLock(
-  dir: string,
-  timeoutMs: number,
-): (() => void) | null {
-  const lock = runtimeHistoryLockPath(dir);
-  mkdirSync(dirname(lock), { recursive: true });
-  const token = `${process.pid}:${randomUUID()}`;
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    try {
-      writeFileSync(lock, token, { encoding: "utf8", flag: "wx", mode: 0o600 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      // A stale lock means its owner crashed mid-write. Only reclaim it when
-      // its mtime is unchanged across the check, so a fresh owner that just
-      // replaced it is not deleted by mistake.
-      let stale = false;
-      try {
-        const before = statSync(lock);
-        stale =
-          Date.now() - before.mtimeMs > LOCK_STALE_MS &&
-          statSync(lock).mtimeMs === before.mtimeMs;
-      } catch {
-        stale = false;
-      }
-      if (stale) {
-        try {
-          unlinkSync(lock);
-          continue;
-        } catch {
-          // Fall through to the bounded wait below.
-        }
-      }
-      if (Date.now() >= deadline) return null;
-      sleepSync(LOCK_RETRY_MS);
-      continue;
-    }
-    return () => {
-      try {
-        if (readFileSync(lock, "utf8") === token) unlinkSync(lock);
-      } catch {
-        // Already released, or reclaimed by another writer after going stale.
-      }
-    };
+/** True when the file is missing, empty, or already ends with a newline. */
+function endsWithNewline(path: string): boolean {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw error;
+  }
+  try {
+    const { size } = fstatSync(fd);
+    if (size === 0) return true;
+    const last = Buffer.alloc(1);
+    return readSync(fd, last, 0, 1, size - 1) === 1 && last[0] === 0x0a;
+  } finally {
+    closeSync(fd);
   }
 }
 
 /**
- * Append one record under the history lock. The schema version is explicit so
- * a future format can be rejected rather than misread by an older reader.
+ * Append one record to its UTC-day shard. The schema version is explicit so a
+ * future format can be rejected rather than misread by an older reader.
+ *
+ * A crash may leave a partial last line without its newline. Starting a new
+ * line in the same append prevents the next valid record from being glued to
+ * the fragment and skipped by the line-based reader.
  */
 function appendRuntimeHistoryRecord(
   dir: string,
   record: RuntimeAgentCountSample,
 ): void {
-  const path = runtimeHistoryPath(dir);
+  const path = runtimeHistoryShardPath(dir, record.ts);
   mkdirSync(dirname(path), { recursive: true });
-  const release = acquireHistoryLock(dir, APPEND_LOCK_TIMEOUT_MS);
-  if (release === null) {
-    throw new Error(
-      "runtime history is locked by another writer; sample was not written",
-    );
-  }
-  try {
-    appendFileSync(path, `${historyLine(record)}\n`, "utf8");
-  } finally {
-    historyCache.delete(path);
-    release();
-  }
+  const prefix = endsWithNewline(path) ? "" : "\n";
+  appendFileSync(path, `${prefix}${historyLine(record)}\n`, "utf8");
+  historyCache.delete(path);
 }
 
 /**
@@ -294,64 +306,31 @@ export function appendRuntimeHistoryGap(dir: string, ts: string): void {
   });
 }
 
-function rewriteRuntimeHistory(
-  dir: string,
-  samples: readonly RuntimeAgentCountSample[],
-): void {
-  const path = runtimeHistoryPath(dir);
-  const temp = join(
-    dirname(path),
-    `.${HISTORY_FILE_NAME}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`,
-  );
-  const body = samples.map((sample) => `${historyLine(sample)}\n`).join("");
-  try {
-    writeFileSync(temp, body, { encoding: "utf8", mode: 0o600 });
-    renameSync(temp, path);
-  } catch (error) {
-    try {
-      unlinkSync(temp);
-    } catch {
-      // The temp file may never have been created; keep the original error.
-    }
-    throw error;
-  }
-  historyCache.delete(path);
-}
-
 /**
- * Drop records older than `cutoffMs`. Returns how many valid records were
- * removed. The file is re-read after taking the cross-process lock, so an
- * append that landed before the lock was acquired is merged rather than
- * overwritten. Returns 0 when another writer holds the lock; the sampler will
- * try again on its next scheduled pass.
+ * Remove whole UTC-day shards whose every sample is older than `cutoffMs`.
+ * Returns how many valid records were removed. Shards are append-only and are
+ * never rewritten, so pruning cannot overwrite a concurrent append to an
+ * active day. A partially expired day stays on disk until its last instant is
+ * past the cutoff; reads still filter its old samples by age. The legacy
+ * single-file log is deliberately left untouched: readers filter its samples,
+ * and an older writer still appending to it cannot lose records to us.
  */
 export function pruneRuntimeHistory(dir: string, cutoffMs: number): number {
-  const cached = readAllRuntimeHistory(dir);
-  const hasExpired = cached.some(
-    (sample) => parseStrictIsoTimestamp(sample.ts)! < cutoffMs,
-  );
-  if (!hasExpired) return 0;
-
-  const release = acquireHistoryLock(dir, PRUNE_LOCK_TIMEOUT_MS);
-  if (release === null) return 0;
-  try {
-    // Locked re-read from disk: never filter a snapshot taken before the lock.
-    let text: string;
+  let removed = 0;
+  for (const path of listHistoryShardPaths(dir)) {
+    const dayStart = Date.parse(`${basename(path).slice(0, 10)}T00:00:00.000Z`);
+    if (!Number.isFinite(dayStart) || dayStart + DAY_MS > cutoffMs) continue;
+    const samples = readParsedHistoryFile(path);
     try {
-      text = readFileSync(runtimeHistoryPath(dir), "utf8");
-    } catch {
-      return 0;
+      unlinkSync(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
     }
-    const latest = parseHistoryText(text);
-    const kept = latest.filter(
-      (sample) => parseStrictIsoTimestamp(sample.ts)! >= cutoffMs,
-    );
-    if (kept.length === latest.length) return 0;
-    rewriteRuntimeHistory(dir, kept);
-    return latest.length - kept.length;
-  } finally {
-    release();
+    historyCache.delete(path);
+    removed += samples.length;
   }
+  return removed;
 }
 
 /**

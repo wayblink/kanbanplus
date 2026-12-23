@@ -1,10 +1,13 @@
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { spawn } from "node:child_process";
@@ -13,14 +16,20 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { writeRuntimeAgentSnapshot } from "@wayblink/kanbanplus-telemetry";
-import { startServer, type RunningServer } from "../src/server.js";
+import {
+  createKanbanServer,
+  startServer,
+  type RunningServer,
+} from "../src/server.js";
 import {
   RUNTIME_HISTORY_RETENTION_MS,
   appendRuntimeHistorySample,
   pruneRuntimeHistory,
   readRuntimeHistory,
+  runtimeHistoryDir,
   runtimeHistoryLockPath,
   runtimeHistoryPath,
+  runtimeHistoryShardPath,
   sampleRuntimeHistory,
   startRuntimeHistorySampler,
 } from "../src/runtime-history.js";
@@ -41,6 +50,15 @@ function freshDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "kp-runtime-history-"));
   dirs.push(dir);
   return dir;
+}
+
+function allHistoryFilesText(dir: string): string {
+  const shardDir = runtimeHistoryDir(dir);
+  if (!existsSync(shardDir)) return "";
+  return readdirSync(shardDir)
+    .sort()
+    .map((name) => `${name}\n${readFileSync(join(shardDir, name), "utf8")}`)
+    .join("\n");
 }
 
 function snapshot(
@@ -85,7 +103,10 @@ describe("runtime history capture", () => {
       { ts: now.toISOString(), running: {}, missing: true },
     ]);
     const raw = JSON.parse(
-      readFileSync(runtimeHistoryPath(dir), "utf8").trim(),
+      readFileSync(
+        runtimeHistoryShardPath(dir, now.toISOString()),
+        "utf8",
+      ).trim(),
     ) as Record<string, unknown>;
     expect(raw).toEqual({
       schemaVersion: 1,
@@ -200,23 +221,199 @@ describe("runtime history file", () => {
       { ts: recent, running: { web: 2 } },
     ]);
     // The long-range reader cannot see it even though pruning has not run.
-    expect(readFileSync(runtimeHistoryPath(dir), "utf8")).toContain(old);
+    expect(readFileSync(runtimeHistoryShardPath(dir, old), "utf8")).toContain(
+      old,
+    );
   });
 
-  it("does not prune while another writer holds the history lock", () => {
+  it("still reads the legacy single-file log alongside day shards", () => {
     const dir = freshDir();
-    const newer = "2026-06-01T00:00:00.000Z";
+    const legacyTs = "2026-06-01T09:59:00.000Z";
+    const shardTs = "2026-06-01T10:00:00.000Z";
+    mkdirSync(dirname(runtimeHistoryPath(dir)), { recursive: true });
+    writeFileSync(
+      runtimeHistoryPath(dir),
+      `${JSON.stringify({
+        schemaVersion: 1,
+        ts: legacyTs,
+        running: { web: 1 },
+      })}\n`,
+      "utf8",
+    );
+    appendRuntimeHistorySample(dir, { ts: shardTs, running: { web: 2 } });
+    expect(
+      readRuntimeHistory(dir, new Date("2026-06-02T00:00:00.000Z")),
+    ).toEqual([
+      { ts: legacyTs, running: { web: 1 } },
+      { ts: shardTs, running: { web: 2 } },
+    ]);
+  });
+
+  it("recovers from a truncated tail without swallowing the next sample", () => {
+    const dir = freshDir();
+    const base = Date.parse("2026-06-01T10:00:00.000Z");
+    const first = new Date(base).toISOString();
+    const second = new Date(base + 30_000).toISOString();
+    const third = new Date(base + 60_000).toISOString();
+    appendRuntimeHistorySample(dir, { ts: first, running: { web: 1 } });
+    // Simulate a crash between the JSON bytes and the record's newline.
+    appendFileSync(
+      runtimeHistoryShardPath(dir, first),
+      `{"schemaVersion":1,"ts":"broken`,
+      "utf8",
+    );
+    appendRuntimeHistorySample(dir, { ts: second, running: { web: 2 } });
+    appendRuntimeHistorySample(dir, { ts: third, running: { web: 3 } });
+    expect(readRuntimeHistory(dir, new Date(base + 120_000))).toEqual([
+      { ts: first, running: { web: 1 } },
+      { ts: second, running: { web: 2 } },
+      { ts: third, running: { web: 3 } },
+    ]);
+  });
+
+  it("ignores a legacy lock file left by an older single-file writer", () => {
+    const dir = freshDir();
     const older = "2026-05-01T00:00:00.000Z";
+    const newer = "2026-06-01T00:00:00.000Z";
     appendRuntimeHistorySample(dir, { ts: older, running: { web: 1 } });
     appendRuntimeHistorySample(dir, { ts: newer, running: { web: 2 } });
     writeFileSync(runtimeHistoryLockPath(dir), "held-by-test", "utf8");
     try {
-      expect(pruneRuntimeHistory(dir, Date.parse(newer))).toBe(0);
-      expect(readFileSync(runtimeHistoryPath(dir), "utf8")).toContain(older);
+      expect(pruneRuntimeHistory(dir, Date.parse(newer))).toBe(1);
+      expect(
+        readRuntimeHistory(dir, new Date("2026-06-02T00:00:00.000Z")),
+      ).toEqual([{ ts: newer, running: { web: 2 } }]);
+      expect(existsSync(runtimeHistoryShardPath(dir, older))).toBe(false);
     } finally {
       unlinkSync(runtimeHistoryLockPath(dir));
     }
-    expect(pruneRuntimeHistory(dir, Date.parse(newer))).toBe(1);
+  });
+
+  it("keeps every sample when concurrent writers prune past a stale lock", async () => {
+    const dir = freshDir();
+    const now = Date.now();
+    const cutoff = now - RUNTIME_HISTORY_RETENTION_MS;
+    // Two whole day shards sit fully outside the retention window.
+    const expiredShards = [
+      cutoff - 3 * 86_400_000,
+      cutoff - 5 * 86_400_000,
+    ].map((time) => {
+      const ts = new Date(time).toISOString();
+      const path = runtimeHistoryShardPath(dir, ts);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(
+        path,
+        `${Array.from({ length: 4 }, (_, index) =>
+          JSON.stringify({
+            schemaVersion: 1,
+            ts: new Date(time + index * 1000).toISOString(),
+            running: { web: index },
+          }),
+        ).join("\n")}\n`,
+        "utf8",
+      );
+      return path;
+    });
+    // A crashed single-file writer's lock is stale. Current writers never wait
+    // on it and never rewrite a shard another process is appending to.
+    const lock = runtimeHistoryLockPath(dir);
+    writeFileSync(lock, `${process.pid}:stale`, "utf8");
+    const staleAt = new Date(now - 120_000);
+    utimesSync(lock, staleAt, staleAt);
+
+    const recentTs = new Date(now).toISOString();
+    appendRuntimeHistorySample(dir, { ts: recentTs, running: { web: 1 } });
+
+    const serverDist = join(
+      dirname(fileURLToPath(import.meta.url)),
+      "..",
+      "dist",
+      "index.js",
+    );
+    const goFile = join(dir, "go");
+    const base = now + 1_000;
+    const writerCount = 2;
+    const perWriter = 25;
+    const children = Array.from({ length: writerCount }, (_, writer) => {
+      const script = [
+        `import { appendRuntimeHistorySample, pruneRuntimeHistory } from ${JSON.stringify(pathToFileURL(serverDist).href)};`,
+        `import { existsSync } from "node:fs";`,
+        `const dir = ${JSON.stringify(dir)};`,
+        `const start = ${base} + ${writer} * 100000;`,
+        `const cutoff = ${cutoff};`,
+        `process.stdout.write("ready\\n");`,
+        `while (!existsSync(${JSON.stringify(goFile)})) await new Promise((resolve) => setTimeout(resolve, 1));`,
+        `for (let i = 0; i < ${perWriter}; i += 1) {`,
+        `  appendRuntimeHistorySample(dir, { ts: new Date(start + i).toISOString(), running: { web: i } });`,
+        `  pruneRuntimeHistory(dir, cutoff);`,
+        `}`,
+      ].join("\n");
+      const child = spawn(
+        process.execPath,
+        ["--input-type=module", "-e", script],
+        { stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let stderr = "";
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString();
+      });
+      const ready = new Promise<void>((resolve, reject) => {
+        child.stdout.on("data", (chunk: Buffer) => {
+          if (chunk.toString().includes("ready")) resolve();
+        });
+        child.once("error", reject);
+        child.once("exit", (code) => {
+          reject(new Error(`writer exited before ready (${code}): ${stderr}`));
+        });
+      });
+      const exited = new Promise<number | null>((resolve) => {
+        child.once("exit", (code) => resolve(code));
+      });
+      return { child, ready, exited };
+    });
+    try {
+      await Promise.all(children.map((child) => child.ready));
+      writeFileSync(goFile, "go", "utf8");
+      const allExited = Promise.all(children.map((child) => child.exited));
+      let settled = false;
+      void allExited.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      const deadline = Date.now() + 10_000;
+      while (!settled && Date.now() < deadline) {
+        pruneRuntimeHistory(dir, cutoff);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      if (!settled) {
+        for (const { child } of children) child.kill("SIGKILL");
+      }
+      expect(await allExited).toEqual(children.map(() => 0));
+
+      for (const path of expiredShards) {
+        expect(existsSync(path)).toBe(false);
+      }
+      const kept = readRuntimeHistory(dir, new Date(now));
+      expect(kept).toHaveLength(1 + writerCount * perWriter);
+      const expected = new Set<string>([recentTs]);
+      for (let writer = 0; writer < writerCount; writer += 1) {
+        for (let index = 0; index < perWriter; index += 1) {
+          expected.add(new Date(base + writer * 100_000 + index).toISOString());
+        }
+      }
+      expect(new Set(kept.map((sample) => sample.ts))).toEqual(expected);
+    } finally {
+      writeFileSync(goFile, "go", "utf8");
+      for (const { child } of children) {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGKILL");
+        }
+      }
+    }
   });
 
   it("does not write after stop while cards() is still pending", async () => {
@@ -237,7 +434,7 @@ describe("runtime history file", () => {
     stop();
     releaseCards?.(cards);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(existsSync(runtimeHistoryPath(dir))).toBe(false);
+    expect(existsSync(runtimeHistoryDir(dir))).toBe(false);
   });
 });
 
@@ -249,6 +446,7 @@ describe("runtime history sampler", () => {
       now.getTime() - RUNTIME_HISTORY_RETENTION_MS - 1,
     ).toISOString();
     appendRuntimeHistorySample(dir, { ts: old, running: { web: 1 } });
+    const oldShard = runtimeHistoryShardPath(dir, old);
     const stop = startRuntimeHistorySampler({
       dir,
       cards: async () => [],
@@ -257,13 +455,10 @@ describe("runtime history sampler", () => {
     });
     try {
       const deadline = Date.now() + 3000;
-      while (
-        readFileSync(runtimeHistoryPath(dir), "utf8").includes(old) &&
-        Date.now() < deadline
-      ) {
+      while (existsSync(oldShard) && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
-      expect(readFileSync(runtimeHistoryPath(dir), "utf8")).not.toContain(old);
+      expect(existsSync(oldShard)).toBe(false);
       expect(readRuntimeHistory(dir, now)).toEqual([
         { ts: now.toISOString(), running: {}, missing: true },
       ]);
@@ -274,7 +469,6 @@ describe("runtime history sampler", () => {
 
   it("keeps samples appended by another process while pruning", async () => {
     const dir = freshDir();
-    const path = runtimeHistoryPath(dir);
     const now = Date.now();
     const cutoff = now - RUNTIME_HISTORY_RETENTION_MS;
     const oldStart = cutoff - 24 * 60 * 60 * 1000;
@@ -287,15 +481,10 @@ describe("runtime history sampler", () => {
         running: { web: 1 },
       }),
     );
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(
-      path,
-      [
-        ...oldLines,
-        JSON.stringify({ schemaVersion: 1, ts: keepTs, running: { web: 2 } }),
-        "",
-      ].join("\n"),
-    );
+    const oldShard = runtimeHistoryShardPath(dir, oldTs);
+    mkdirSync(dirname(oldShard), { recursive: true });
+    writeFileSync(oldShard, `${oldLines.join("\n")}\n`, "utf8");
+    appendRuntimeHistorySample(dir, { ts: keepTs, running: { web: 2 } });
 
     const serverDist = join(
       dirname(fileURLToPath(import.meta.url)),
@@ -356,7 +545,7 @@ describe("runtime history sampler", () => {
     const kept = readRuntimeHistory(dir, new Date(now));
     expect(kept).toHaveLength(81);
     expect(kept.some((sample) => sample.ts === keepTs)).toBe(true);
-    expect(readFileSync(path, "utf8")).not.toContain(oldTs);
+    expect(existsSync(oldShard)).toBe(false);
   });
 });
 
@@ -477,9 +666,40 @@ describe("GET /api/insights runtime series", () => {
     // Let the initial (in-flight) tick settle, then prove no timer is still
     // appending samples after a failed listen.
     await new Promise((resolve) => setTimeout(resolve, 30));
-    const path = runtimeHistoryPath(secondDir);
-    const frozen = existsSync(path) ? readFileSync(path, "utf8") : "";
+    const frozen = allHistoryFilesText(secondDir);
     await new Promise((resolve) => setTimeout(resolve, 80));
-    expect(existsSync(path) ? readFileSync(path, "utf8") : "").toBe(frozen);
+    expect(allHistoryFilesText(secondDir)).toBe(frozen);
+  });
+
+  it("stops the sampler when an embedder closes the bare HTTP server", async () => {
+    const dir = freshDir();
+    snapshot(dir, new Date(), [
+      { agentId: "one", status: "running", project: "web" },
+    ]);
+    const { server } = createKanbanServer({
+      dir,
+      token: "test-token",
+      runtimeHistoryIntervalMs: 20,
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        server.removeListener("error", reject);
+        resolve();
+      });
+    });
+    const deadline = Date.now() + 3000;
+    while (allHistoryFilesText(dir) === "" && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(allHistoryFilesText(dir)).not.toBe("");
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+    // Let an already-running tick settle, then prove the timer no longer fires.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const frozen = allHistoryFilesText(dir);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(allHistoryFilesText(dir)).toBe(frozen);
   });
 });

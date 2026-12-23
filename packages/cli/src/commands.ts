@@ -682,16 +682,25 @@ export async function runCommand(
               // A remote board has no local event log or history file. Ask
               // the server that owns them for the same `/api/insights` payload
               // the Web cockpit uses, instead of silently omitting telemetry.
-              telemetry = await fetchRemotePulseTelemetry(
-                transport.server,
-                transport.token,
-                {
-                  timeZone: flagString(parsed.flags, "tz") ?? "UTC",
-                  project: flagString(parsed.flags, "project"),
-                  pulseFrom: flagString(parsed.flags, "pulse-from"),
-                  pulseTo: flagString(parsed.flags, "pulse-to"),
-                },
-              );
+              try {
+                telemetry = await fetchRemotePulseTelemetry(
+                  transport.server,
+                  transport.token,
+                  {
+                    timeZone: flagString(parsed.flags, "tz") ?? "UTC",
+                    project: flagString(parsed.flags, "project"),
+                    pulseFrom: flagString(parsed.flags, "pulse-from"),
+                    pulseTo: flagString(parsed.flags, "pulse-to"),
+                  },
+                  remotePulseTimeoutMs(io.env.UKB_REMOTE_PULSE_TIMEOUT_MS),
+                );
+              } catch {
+                // Telemetry is optional: an older remote server without
+                // /api/insights, an error there, or a hung insights request
+                // must not hide the card lists. Emit no diagnostic either —
+                // DSH concatenates stdout and stderr before parsing this JSON.
+                telemetry = undefined;
+              }
             }
           }
           io.stdout(
@@ -982,6 +991,17 @@ interface PulseTelemetry {
   readonly runtimeSeries: ReturnType<typeof buildInsights>["runtimeSeries"];
 }
 
+const REMOTE_PULSE_TIMEOUT_MS = 5_000;
+
+/** The timeout for optional remote telemetry; env only exists for tests. */
+function remotePulseTimeoutMs(raw: string | undefined): number {
+  if (raw === undefined) return REMOTE_PULSE_TIMEOUT_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0
+    ? parsed
+    : REMOTE_PULSE_TIMEOUT_MS;
+}
+
 /**
  * Read the historical pulse from a remote board's own aggregate endpoint.
  * The server applies its clock, event log, runtime snapshot and history; the
@@ -997,6 +1017,7 @@ async function fetchRemotePulseTelemetry(
     readonly pulseFrom?: string | undefined;
     readonly pulseTo?: string | undefined;
   },
+  timeoutMs: number = REMOTE_PULSE_TIMEOUT_MS,
 ): Promise<PulseTelemetry> {
   const url = new URL(`${server.replace(/\/+$/u, "")}/api/insights`);
   url.searchParams.set("days", "1");
@@ -1014,7 +1035,10 @@ async function fetchRemotePulseTelemetry(
   if (token !== null) headers.authorization = `Bearer ${token}`;
   let response: Response;
   try {
-    response = await fetch(url, { headers });
+    response = await fetch(url, {
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
   } catch (error) {
     throw new Error(
       `cannot reach the board server at ${server}: ${error instanceof Error ? error.message : String(error)}`,
