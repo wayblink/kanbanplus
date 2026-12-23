@@ -24,7 +24,7 @@ whenToUse: "用户输入 `/kb-loop`（或旧别名 `/ukb-loop`），或要求在
 | `/kb-loop #<umbrella_id>`                                                        | 仅推进该 umbrella 及其下属子卡（范围仍严格锁定在该 umbrella 所属的单一 `project` 内）                                                                               |
 | `/kb-loop`                                                                       | 仅在能从当前 git 仓库**唯一推断**出对应 `project` 时生效；若无法唯一确定，立刻停下请用户明确指定 `<project>`，**绝不退化为全局看板循环**                            |
 | `/kb-loop ... --yes`（或 `-y`）                                                  | 跳过启动交互选择，直接按「命令参数 > 项目配置 > 本机默认」生效配置校验后开工                                                                                        |
-| `/kb-loop ... --concurrency <min>-<max>`（或 `<max>` / `--max-subagents <max>`） | 覆盖 subagent 并发数量范围（如 `--concurrency 2-6`；单值 `<max>` 等价 `1-<max>`；硬上限不超过运行时上限 `8`）                                                       |
+| `/kb-loop ... --concurrency <max>`（别名 `--max-subagents <max>`；兼容旧 `<min>-<max>` 取 `<max>`） | 覆盖 subagent 贪婪并发上限（如 `--concurrency 6`；硬上限不超过运行时上限 `8`；调度器始终贪婪填槽直至上限，不再设无意义下限）                                         |
 | `/kb-loop ... --reserve-review <n>`                                              | 覆盖为 `review`/`fix` 预留的保护槽位数（默认 `1`，防止全部槽位被新 `dev` 占满导致待审卡饿死）                                                                       |
 | `/kb-loop ... --orchestrator-model <spec>`（别名 `--lead-model`）                | 覆盖中枢统筹模型（支持 `current` 表示显式沿用当前会话模型）                                                                                                         |
 | `/kb-loop ... --dev-model <spec>`                                                | 覆盖并行开发子代理模型                                                                                                                                              |
@@ -52,12 +52,11 @@ whenToUse: "用户输入 `/kb-loop`（或旧别名 `/ukb-loop`），或要求在
 - JSON 对象写法：`{ "provider": "<provider>", "model": "<model>", "reasoning_effort": "<effort>" }`（`reasoning_effort` 可选）。
 - 命令行简写：允许按家族关键词（如 `gemini` / `deepseek` / `gpt`）传入，调用 `list_subagent_models` 匹配——唯一命中则展开；命中多个时优先采用本机配置中同家族入口，否则停下请用户指定精确 `<provider>/<model>`。
 
-### 2. Subagent 并发范围配置（`concurrency`）
+### 2. Subagent 贪婪并发上限配置（`concurrency`）
 
 | 字段            | 含义                                                                                                                           | 默认值与约束                                            |
 | :-------------- | :----------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------ |
-| `min`           | 目标维持并发下限：当在跑子代理数 `< min` 且目标 `project` 内有无写冲突的就绪卡时，立即补位拉起；若实际就绪卡不足则按实际数运行 | 默认 `1`；约束 `1 <= min <= max`                        |
-| `max`           | 同时在跑子代理总槽位硬上限（`dev + fix + review` 合计）                                                                        | 默认 `6`；受运行时全局并发上限 `8` 硬封顶（`max <= 8`） |
+| `max`           | 同时在跑子代理总槽位硬上限（`dev + fix + review` 合计）；调度器**贪婪填槽**，只要有空槽就持续派发或前瞻拆卡，不设下限 `min`（旧配置中的 `min` 字段安全忽略） | 默认 `6`；约束 `1 <= max <= 8`（受运行时上限 `8` 硬封顶） |
 | `reserveReview` | 为 `review` / `fix` 预留的保护槽位数：当已有在跑 `dev` 或待审/待修卡时，新派发 `dev` 不得挤占这批槽位                          | 默认 `1`；约束 `0 <= reserveReview < max`               |
 
 ### 3. 解析优先级（逐字段独立合并，从高到低）
@@ -67,7 +66,7 @@ whenToUse: "用户输入 `/kb-loop`（或旧别名 `/ukb-loop`），或要求在
    - 目标仓库根目录 `.kb-loop.json`（兼容旧名 `.ukb-loop.json`）中的 `models` / `concurrency`（若存在）
    - 本机 `~/.config/ukb/config.json`（或 `$XDG_CONFIG_HOME/ukb/config.json`）中的 `loop.projects.<project>.models` 与 `loop.projects.<project>.concurrency`
 3. **本机默认配置**：本机 `~/.config/ukb/config.json` 中的 `loop.models` 与 `loop.concurrency`
-4. **通用兜底**：模型按上表缺省回落；并发默认 `{ "min": 1, "max": 6, "reserveReview": 1 }`
+4. **通用兜底**：模型按上表缺省回落；并发默认 `{ "max": 6, "reserveReview": 1 }`
 
 ### 4. 本机配置示例（`~/.config/ukb/config.json`）
 
@@ -84,7 +83,6 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
       "review": "<gpt-provider>/<gpt-model>"
     },
     "concurrency": {
-      "min": 2,
       "max": 6,
       "reserveReview": 1
     },
@@ -94,7 +92,6 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
           "review": "<gpt-provider>/<gpt-model>:xhigh"
         },
         "concurrency": {
-          "min": 2,
           "max": 4,
           "reserveReview": 1
         }
@@ -113,22 +110,22 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
    - 显式传入 `#<umbrella_id>`：先执行 `kb show <umbrella_id>`（或工具等价调用）读取其 `project` 并锁定。
    - 省略参数：对照当前 git 仓库名与看板已有 project，**仅在唯一命中时自动锁定**；若命中 0 个或多个、或当前不在明确项目仓库内，**立即停下请用户指定 `/kb-loop <project>`**，严禁省略 `--project` 扫描或操作整个看板。
 2. **加载默认配置并探明已授权模型**：
-   - 读取 `~/.config/ukb/config.json`（遵循 `XDG_CONFIG_HOME`）以及目标仓库 `.kb-loop.json`（兼容 `.ukb-loop.json`），按优先级合并命令行已传入的参数，得出初始默认值 `{ orchestrator, dev, review, fix }` 与 `{ min, max, reserveReview }`。
+   - 读取 `~/.config/ukb/config.json`（遵循 `XDG_CONFIG_HOME`）以及目标仓库 `.kb-loop.json`（兼容 `.ukb-loop.json`），按优先级合并命令行已传入的参数，得出初始默认值 `{ orchestrator, dev, review, fix }` 与 `{ max, reserveReview }`（旧配置若含 `min` 安全忽略）。
    - 调用 `list_subagent_models` 获取本机当前已授权的全部 `provider` 与 `model` 列表（用于构造启动选项与后续校验）。
 3. **启动交互选择：由用户确认各环节模型与整体 Subagent 数量**（传入 `--yes` / `-y` 时跳过此步）：
-   - 优先调用 `ask_user_question` **一次性合并提出 5 个配置问题**（避免多轮打断），每题将第 2 步解析出的默认值放在第 1 项并标记 `(Recommended)`，其余选项动态取自 `list_subagent_models` 的已授权候选，同时允许用户自定义填写 `<provider>/<model>[:<effort>]` 或 `<min>-<max>`：
+   - 优先调用 `ask_user_question` **一次性合并提出 5 个配置问题**（避免多轮打断），每题将第 2 步解析出的默认值放在第 1 项并标记 `(Recommended)`，其余选项动态取自 `list_subagent_models` 的已授权候选，同时允许用户自定义填写 `<provider>/<model>[:<effort>]` 或上限数字 `<max>`：
      1. **`orchestrator`（中枢统筹模型）**：首项为当前默认中枢模型（标 `(Recommended)`，若与当前主会话一致则注明「当前会话」）；次项提供「沿用当前主会话（`current`）」及其他已授权候选。
      2. **`dev`（并行开发模型）**：首项为当前默认开发模型（标 `(Recommended)`），其余列出其他已授权模型。
      3. **`fix`（审后修复模型）**：首项为「跟随 `dev` 模型（推荐）」或当前默认 `fix` 模型（标 `(Recommended)`），其余列出其他已授权模型。
      4. **`review`（独立只读审查模型）**：首项为当前默认独立审查模型（标 `(Recommended)`），其余列出与 `dev` 不同的其他已授权模型。
-     5. **`concurrency`（整体 Subagent 并发数量）**：首项为当前默认并发范围（如 `2-6 (Recommended)`，注明 `reserveReview` 预留槽位），其余给出实用档位如 `1-3`（轻量保守）、`2-4`（中速稳健）、`4-8`（高并发拉满，上限 8），用户也可自定义输入 `<min>-<max>` 或单个上限数字。
+     5. **`concurrency`（整体 Subagent 贪婪并发上限）**：首项为当前默认并发上限（如 `max=6, reserveReview=1 (Recommended)`，贪婪填槽），其余给出实用档位如 `max=3`（轻量保守）、`max=4`（中速稳健）、`max=8`（拉满上限 8），用户也可自定义输入单个上限数字。
    - **跳过处理**：若用户在某个问题中未选择也未自定义输入（跳过），该项直接保留第 2 步的默认值，**绝不重复追问**。
-   - **无交互工具宿主兜底**（如无 `ask_user_question` 的 CLI 环境）：改为在回复中列出默认四环节模型、已授权候选与默认并发范围，请用户回复「确认」或给出覆写项后再开工。
+   - **无交互工具宿主兜底**（如无 `ask_user_question` 的 CLI 环境）：改为在回复中列出默认四环节模型、已授权候选与默认并发上限，请用户回复「确认」或给出覆写项后再开工。
 4. **最终合法性与授权校验**：
-   - 校验最终并发参数满足 `1 <= min <= max <= 8` 且 `0 <= reserveReview < max`；若越界或格式非法，立刻报错停下。
+   - 校验最终并发参数满足 `1 <= max <= 8` 且 `0 <= reserveReview < max`；若越界或格式非法，立刻报错停下。
    - 对最终选定的 `dev`、`review`、`fix` 的 `provider`、`model`（及若指定的 `reasoning_effort`）做已授权校验；若任一环节无效或未授权，**立刻如实告知用户并停下**，绝不偷偷替换模型或跳过 review。
    - **中枢统筹（`orchestrator`）核对**：核对当前主会话实际模型与最终 `orchestrator` 配置——一致或用户选了 `current` 则直接由当前主会话统筹；若不一致，**先停下提醒当前会话模型与目标 `orchestrator` 不一致**，建议切到目标模型会话再启动 `/kb-loop`（或经用户明确确认后按 `current` 继续）。
-   - 向用户输出简明的「启动摘要」：**锁定范围（`project` / `subproject` / `#umbrella`）+ 四环节生效模型表（含来源）+ 并发窗口（`min–max`，`reserveReview`）**。
+   - 向用户输出简明的「启动摘要」：**锁定范围（`project` / `subproject` / `#umbrella`）+ 四环节生效模型表（含来源）+ 贪婪并发上限（`max`，`reserveReview`）**。
 5. **挂载持久化 Goal**（若当前会话尚无活动 goal）：调用 `create_goal`，明确写明**锁定的单一 `project` 范围**、生效的四环节模型、并发范围与终止条件，使长周期持续调度可跨轮自动续跑。
 6. **扫描目标 `project` 看板并灌入初始槽位**：执行 `kb board --project <p> [--subproject <s>] --brief`（必须带 `--project`），将已有待审 `review` 卡片与就绪 `todo` 卡片按下方调度器优先级立刻填满可用槽位，**无需等待任何人为批界**。
 
@@ -145,16 +142,19 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
   - 结论为 **`PASS`**：立即 `kb done <id>`、检查所属 umbrella 收口、记录 `umem write-log`；**此卡片 `done` 可能立即解锁若干下游 `blocked-by` 卡片**，随即纳入下一刻的就绪候选池。
   - 结论为 **`CHANGES_REQUESTED`**：立即记录 Must Fix 清单与修复轮次，并将该卡加入 `fix` 队列。
 
-### B. 槽位有空即补位（绝不等待其他在跑子代理结束）
+### B. 贪婪填槽补位（绝不等待其他在跑子代理结束，有空槽就持续探索）
 
-计算当前活跃子代理数 `running` 与空闲槽位 `free = max - running`。只要 `free > 0` 且未收到 `/kb-loop stop`，**在同一轮内并行补派**，按以下优先级持续填槽直到 `free == 0` 或暂无可派发卡片：
+计算当前活跃子代理数 `running` 与空闲槽位 `free = max - running`。只要 `free > 0` 且未收到 `/kb-loop stop`，**在同一轮内贪婪并行补派**，按以下 4 级优先级持续填槽直到 `free == 0` 或确无可派发/可拆分工作：
 
 1. **P1 · `review` 队列（最高优先级）**：优先为所有已合入待审的 `review` 卡片启动 `review` 模型子代理，尽快产出结论并释放下游依赖。
 2. **P2 · `fix` 队列（次高优先级）**：为收到 `CHANGES_REQUESTED` 且写范围与当前全部在跑 `dev`/`fix` 卡片**互不重叠**的卡片，立即开 `card/<id>-fix*` worktree 并启动 `fix` 模型子代理。
 3. **P3 · `dev` 就绪队列（持续填槽）**：
-   - 计算给 `dev` 可用的空闲槽位：若当前已有在跑 `dev` 卡片或存在待处理 `review`/`fix` 卡片，保留 `reserveReview` 个槽位（即仅在 `free > reserveReview` 时补派新 `dev`；若当前全场没有任何在跑或待审/待修卡，则允许直接用到 `max - reserveReview` 或至少填到 `min`）。
+   - 计算给 `dev` 可用的空闲槽位：`devFree = max(0, free - reserveReview)`（当 `max == 1` 且全场无待审/待修且 `running == 0` 时允许派 1 个；通常至多占满 `max - reserveReview` 个 `dev` 槽位，留 `reserveReview` 给 review/fix）。
    - 从已锁定 `project` 内所有上游 `blocked-by` 均已 `done`、处于 `todo` 且非 `someday` 的叶子卡中，跳过人工边界卡与跨 `project` 越界卡，挑选**目标文件写范围与当前所有在跑 `dev`/`fix` 卡片互不重叠**的卡片，**立刻开 worktree、认领并并行启动 `dev` 模型子代理**。
    - 若某张就绪卡因与某张在跑卡写范围重叠而暂时无法上车，**只跳过该卡继续检查下一张就绪卡**；待冲突在跑卡合入 `main` 后，该卡在下次补位时自动可派发。
+4. **P4 · 贪婪前瞻拆卡（空槽持续探索，彻底消除伪串行阻塞）**：
+   - 只要执行完 P1–P3 后**仍有空闲 `dev` 槽位（`devFree > 0`）**且已锁定范围内仍有被 `blocked` 的下游 `todo` 卡片，**不要因为已跑了几个子代理就停下来等**——立即贪婪扫描剩余被阻塞的下游卡片：
+   - 一旦发现某张下游卡中存在**仅依赖已 `done` 上游契约、且写范围与当前全部在跑 `dev`/`fix` 卡片互斥的可独立交付部分**（典型模式：①“编写构建/冒烟/测试脚本与静态单测”与“等上游合入后真机实跑”混在一张卡；②基于已完成 API/Bridge 的 DTO、REST 资源、前端组件与最终联调打包混在一张卡），**立即拆出为独立子卡、调整依赖边、开 worktree 认领并启动 `dev` 子代理**，持续贪婪探索直至 `devFree == 0` 或剩余下游确为不可再拆的强串联收尾工作！
 
 ### C. 交还控制权等待下一次唤醒
 
@@ -212,22 +212,29 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
   - 由 `orchestrator` 确认写范围无冲突后开新修复 worktree（`card/<id>-fix`、`card/<id>-fix2`…）；
   - 启动显式指定 `fix` 环节 `provider`、`model`（及可选 `reasoning_effort`）的 subagent，在专属修复 worktree 内逐条修净全部 Must Fix、补齐回归测试并在分支提交（同样遵守禁止碰主工作树、禁止 `git add -A`、禁止操作 `kb`/`ukb`）；
   - 修复完成后由 `orchestrator` 按阶段 3 集成合并与冒烟，再优先派发 `review` 复审（复用原复审子代理或同 `review` 环节模型）做针对性复验；
-  - 循环直到 `review` 模型给出明确 **`PASS`**。
-- **若 `PASS`**：
+  - 循环直到 `review` 模型给出明确 **`PASS`**，或触发下方**「超过 3 轮修复阈值的分级收口机制」**。
+- **关键路径卡点（Bottleneck）防阻塞机制**：
+  - **贪婪前瞻拆卡**：由「调度循环 B 步 P4」驱动——**只要有空槽（`devFree > 0`）就持续贪婪扫描被阻塞的下游卡片并拆出可独立并行的编码/脚本/单测子卡**，不再设置下限 `min` 作为触发门槛。
+  - **主体已完成但陷入 review/fix 拉锯时的提前解耦放行**：若一张阻塞了所有/多数下游的关键路径卡片**主体功能、对外契约接口及主路径测试均已完成并合入**，但在 `review`/`fix` 阶段仅因非接口契约的局部缺陷或边缘边界反复修改而卡住全局流水线时，不必机械等满 3 轮——`orchestrator` 可调整原卡验收边界、将剩余非阻断缺陷拆为独立的 `[follow-up #<原卡id>]` 卡片（记录精确文件行号、复现机理与验收标准，不阻塞下游），随后放行原卡 `kb done` 立即解锁下游并发。
+- **超过 3 轮修复阈值的分级收口机制（防边缘问题无限阻塞主线）**：
+  - 当同一张卡连续 3 轮 `review`/`fix` 修复仍返回 `CHANGES_REQUESTED` 时，`orchestrator` 评估剩余 Must Fix 的严重程度与影响面，按两档处理：
+    1. **残余问题大（核心架构/安全漏洞/数据损坏/明确阻断下游主路径）**：向用户说明并将 `fix` 显式升级为本机已授权的更强大模型（如 Opus / Gemini / GPT 旗舰，经 `list_subagent_models` 校验）追加 **1 次**强力修复与复审；若升级模型再试 1 次仍无法收敛，且核心验收与主路径测试已通过、不致破坏系统安全，则转入第 2 档收口（若属致命安全/不可运行阻断则停下请示）。
+    2. **残余问题小/边缘（如低频边界场景、单机测试特例、不影响主路径交付）或强模型再试 1 次仍未收敛**：不再无限死循环阻塞主线；在向用户清晰记录残余问题与取舍依据的前提下，直接放行 `kb done <id>` 解锁下游，并**必须同步创建一张 `follow-up` 卡片**（标题注明 `[follow-up #<原卡id>]`，`priority: low`，放在同 `project` 下且不阻塞当前主线伞卡收口），body 精确写明遗留文件路径、行号、复现机理与验收标准，并在 `umem write-log` 中记录放行与 follow-up 卡号。
+- **若 `PASS`（或经分级收口放行）**：
   - 执行 `kb done <id>`；
   - 若所属 umbrella（同属当前目标 `project`）的全部子卡均已 `done`，将 umbrella 移入 `review` 或向用户汇报验收；
-  - 用 `umem write-log` 记录里程碑日志（锁定 `project`、生效四环节模型、commit SHA、改动文件、验证与复审结论）；
+  - 用 `umem write-log` 记录里程碑日志（锁定 `project`、生效四环节模型、commit SHA、改动文件、验证与复审结论；若为超限放行则附 follow-up 卡号）；
   - 立即触发「调度循环 B 步」检查是否有因本卡完成而解锁的下游卡片，有空槽即补位。
 
 ---
 
 ## 停止条件与安全底线
 
-- **正常完成**：已锁定 `project` 范围内所有可自动实施的卡片均已 `review` `PASS` 并 `kb done`，且在跑子代理清零 → 标记 Goal `complete`，向用户输出完整战果与剩余需人工决策的卡片清单。
+- **正常完成**：已锁定 `project` 范围内所有可自动实施的卡片均已 `review` `PASS`（或按分级收口机制放行并建立 follow-up 卡）并 `kb done`，且在跑子代理清零 → 标记 Goal `complete`，向用户输出完整战果、follow-up 清单与剩余需人工决策的卡片清单。
 - **必须停下请示**：
   - 无法唯一确定目标 `project`（绝不退化为全局看板处理）；
   - 并发范围非法、任一环节模型未授权/不可用、或当前主会话模型与 `orchestrator` 不匹配且未显式放行；
   - 剩余卡片均需跨仓库新建闭源/外部仓库、跨 `project` 操作或外部人工审批；
-  - 同一张卡连续 3 轮 review/fix 修复仍无法收敛（暂停该卡修复并在汇报中展示分歧点请拍板，不影响其他无依赖卡片继续推进；若全场仅剩该类卡则停下请示）；
+  - 同一张卡在超过 3 轮阈值并经更强模型追加 1 次尝试后，仍存在**高危致命阻断（如不可运行、主路径功能损坏、重大安全/数据丢失漏洞）**无法安全放行（暂停该卡并展示分歧点请拍板，不影响其他无依赖卡片继续推进；若全场仅剩该类卡则停下请示）；
   - 遇到不可绕过的环境/权限阻塞。
 - **绝不允许**：未锁定单一 `project` 就扫描/操作全局看板、跨 `project` 认领或修改卡片、有空槽和就绪卡却干等整批其他卡结束、超出并发上限 `max`（或运行时上限 `8`）、跳过 `review` 直接 `kb done`、在模型不可用时静默降级、在主工作树直接改代码、使用 `git add -A`、在用户库留测试脏数据、或在未获许可时静默删已有目录/数据。
