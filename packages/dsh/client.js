@@ -4802,13 +4802,20 @@ window.__ModuleLoader__.load({
          */
         const showTip = (event, entry) => {
           const TIP_WIDTH = 300;
-          const TIP_HEIGHT = 120;
           const TIP_GAP = 10;
           const TIP_EDGE = 8;
           const target = event?.currentTarget;
           let bounds = null;
           let dotRect = null;
+          let viewportHeight = null;
           try {
+            if (
+              typeof window !== "undefined" &&
+              Number.isFinite(window.innerHeight) &&
+              window.innerHeight > 0
+            ) {
+              viewportHeight = window.innerHeight;
+            }
             dotRect = target?.getBoundingClientRect?.() ?? null;
             const scroller =
               target?.closest?.(".kp-board-scroll") ??
@@ -4866,27 +4873,35 @@ window.__ModuleLoader__.load({
             bounds.left + TIP_EDGE,
             Math.min(bounds.right - TIP_EDGE - width, dotX - width / 2),
           );
-          const above = dotTop - TIP_GAP - TIP_HEIGHT;
-          const below = dotBottom + TIP_GAP;
-          const fitsAbove = above >= bounds.top + TIP_EDGE;
-          const fitsBelow = below + TIP_HEIGHT <= bounds.bottom - TIP_EDGE;
-          let top;
-          if (fitsAbove) top = above;
-          else if (fitsBelow) top = below;
-          else {
-            // Neither side fits: take the roomier side, then keep it in view.
-            top =
-              dotTop - bounds.top >= bounds.bottom - dotBottom ? above : below;
-          }
-          top = Math.max(
-            bounds.top + TIP_EDGE,
-            Math.min(bounds.bottom - TIP_EDGE - TIP_HEIGHT, top),
+          // The card has no fixed height: its title may wrap to any number of
+          // lines. Measure the room on both sides of the dot, pick the roomier
+          // one, and cap the card at exactly that room. When it sits above the
+          // dot we anchor by `bottom`, so the card grows upward instead of
+          // pushing its lower edge past the visible area.
+          const roomAbove = Math.max(
+            0,
+            dotTop - TIP_GAP - (bounds.top + TIP_EDGE),
           );
+          const roomBelow = Math.max(
+            0,
+            bounds.bottom - TIP_EDGE - (dotBottom + TIP_GAP),
+          );
+          const placeAbove = roomAbove >= roomBelow;
+          const maxHeight = Math.max(
+            0,
+            Math.floor(placeAbove ? roomAbove : roomBelow),
+          );
+          const placement = placeAbove
+            ? {
+                bottom: (viewportHeight ?? bounds.bottom) - (dotTop - TIP_GAP),
+              }
+            : { top: dotBottom + TIP_GAP };
           setTip({
             item: entry.item,
             left: Math.round(left),
-            top: Math.round(top),
             width: Math.round(width),
+            maxHeight,
+            ...placement,
           });
         };
 
@@ -5160,18 +5175,23 @@ window.__ModuleLoader__.load({
           const actorText = item.model
             ? `@${item.actor} · ${String(item.model).split("/").pop()}`
             : `@${item.actor}`;
+          const tipStyle = {
+            position: "fixed",
+            zIndex: 1000,
+            left: tip.left,
+            width: tip.width ?? 300,
+            maxHeight: tip.maxHeight,
+            overflowY: "auto",
+            overflowX: "hidden",
+          };
+          if (Number.isFinite(tip.bottom)) tipStyle.bottom = tip.bottom;
+          else tipStyle.top = tip.top;
           tipView = h(
             "div",
             {
               className: "kp-scatter-tooltip",
               role: "tooltip",
-              style: {
-                position: "fixed",
-                zIndex: 1000,
-                left: tip.left,
-                top: tip.top,
-                width: tip.width ?? 300,
-              },
+              style: tipStyle,
             },
             h(
               "div",

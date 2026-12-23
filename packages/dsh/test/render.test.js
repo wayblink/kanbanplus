@@ -4239,39 +4239,50 @@ function tooltipOf(tree) {
   return nodeWithClass(tree, "kp-scatter-tooltip");
 }
 
-test("the scatter tooltip is a fixed layer that flips below a dot at the top edge", () => {
-  const panel = interactivePanel({ state: scatterBoard() });
-  const dot = layoutBox(1050, 126, 10, 10);
-  const tree = hoverScatterTooltip(panel, {
-    dot,
-    scroller: SCATTER_SCROLLER,
-  });
-  const tip = tooltipOf(tree);
-  assert.ok(tip, "hovering a dot shows its tooltip");
-  assert.equal(
-    tip.props.style.position,
-    "fixed",
-    "the card leaves the scroll flow",
-  );
-  const left = tip.props.style.left;
-  const top = tip.props.style.top;
-  assert.ok(
-    top >= dot.bottom,
-    "with no room above, the card flips below the dot",
-  );
-  assert.ok(
-    top + 110 <= SCATTER_SCROLLER.bottom,
-    "the flipped card stays inside the visible scroll area",
-  );
-  assert.ok(left >= SCATTER_SCROLLER.left + 8, "the card clears the left edge");
-  assert.ok(
-    left + tip.props.style.width <= SCATTER_SCROLLER.right - 8,
-    "the card clears the right edge",
-  );
-});
+const LONG_TIP_TITLE = "长".repeat(160);
 
-test("the scatter tooltip stays above a dot at the bottom edge", () => {
-  const panel = interactivePanel({ state: scatterBoard() });
+/** A scatter whose first transition title wraps to many lines. */
+function longTitleScatterBoard() {
+  const state = scatterBoard();
+  state.last24h.transitionsList[0].title = LONG_TIP_TITLE;
+  return state;
+}
+
+/**
+ * The fixed tooltip's worst-case CSS box. `viewportBottom` is the bottom of
+ * the fixed containing block; the card may grow up to its `maxHeight`.
+ */
+function tooltipBox(style, viewportBottom) {
+  const height = style.maxHeight;
+  assert.ok(
+    Number.isFinite(height) && height >= 0,
+    "the tooltip is capped to the room on its side of the dot",
+  );
+  if (Number.isFinite(style.bottom)) {
+    const bottom = viewportBottom - style.bottom;
+    return { top: bottom - height, bottom, height };
+  }
+  assert.ok(Number.isFinite(style.top), "the tooltip anchors to top or bottom");
+  return { top: style.top, bottom: style.top + height, height };
+}
+
+/** The tallest the tooltip can be must still sit inside the visible area. */
+function assertTooltipInsideScroller(style, scroller) {
+  const box = tooltipBox(style, scroller.bottom);
+  assert.equal(style.overflowY, "auto", "oversized titles stay scrollable");
+  assert.ok(
+    box.top >= scroller.top + 8,
+    `the tooltip top ${box.top} clears the visible top edge`,
+  );
+  assert.ok(
+    box.bottom <= scroller.bottom - 8,
+    `the tooltip bottom ${box.bottom} clears the visible bottom edge`,
+  );
+  return box;
+}
+
+test("a 160-character scatter title near the bottom is bottom-anchored inside the viewport", () => {
+  const panel = interactivePanel({ state: longTitleScatterBoard() });
   const dot = layoutBox(1100, 800, 10, 10);
   const tree = hoverScatterTooltip(panel, {
     dot,
@@ -4279,14 +4290,72 @@ test("the scatter tooltip stays above a dot at the bottom edge", () => {
   });
   const tip = tooltipOf(tree);
   assert.ok(tip, "hovering a dot shows its tooltip");
-  assert.equal(tip.props.style.position, "fixed");
-  const top = tip.props.style.top;
-  assert.ok(top < dot.top, "with no room below, the card flips above the dot");
-  assert.ok(top + 110 <= dot.top, "the card clears the dot above it");
   assert.ok(
-    top >= SCATTER_SCROLLER.top + 8,
-    "the card stays inside the visible scroll area",
+    textOf(tip).includes(LONG_TIP_TITLE),
+    "the whole 160-character title is rendered",
   );
+  const style = tip.props.style;
+  assert.equal(style.position, "fixed");
+  assert.ok(
+    Number.isFinite(style.bottom),
+    "with no room below, the card is anchored by its bottom edge",
+  );
+  assert.equal(style.top, undefined, "the old fixed-height top guess is gone");
+  const box = assertTooltipInsideScroller(style, SCATTER_SCROLLER);
+  assert.equal(
+    box.bottom,
+    dot.top - 10,
+    "the card's bottom edge stays exactly GAP above the dot",
+  );
+  assert.ok(box.top < dot.top, "the card stays above the dot");
+});
+
+test("a 160-character scatter title near the top flips below and stays inside the viewport", () => {
+  const panel = interactivePanel({ state: longTitleScatterBoard() });
+  const dot = layoutBox(1050, 126, 10, 10);
+  const tree = hoverScatterTooltip(panel, {
+    dot,
+    scroller: SCATTER_SCROLLER,
+  });
+  const tip = tooltipOf(tree);
+  assert.ok(tip, "hovering a dot shows its tooltip");
+  assert.ok(
+    textOf(tip).includes(LONG_TIP_TITLE),
+    "the whole 160-character title is rendered",
+  );
+  const style = tip.props.style;
+  assert.equal(style.position, "fixed", "the card leaves the scroll flow");
+  assert.ok(
+    !Number.isFinite(style.bottom),
+    "a card below the dot is anchored by its top edge",
+  );
+  assert.equal(style.top, dot.bottom + 10, "the card clears the dot below it");
+  const box = assertTooltipInsideScroller(style, SCATTER_SCROLLER);
+  assert.ok(box.top >= dot.bottom, "the flipped card stays below the dot");
+  const left = style.left;
+  assert.ok(left >= SCATTER_SCROLLER.left + 8, "the card clears the left edge");
+  assert.ok(
+    left + style.width <= SCATTER_SCROLLER.right - 8,
+    "the card clears the right edge",
+  );
+});
+
+test("a long scatter title is capped and scrolls when the visible area is short", () => {
+  const shortScroller = layoutBox(892, 120, 376, 180);
+  for (const dotTop of [126, 288]) {
+    const panel = interactivePanel({ state: longTitleScatterBoard() });
+    const tree = hoverScatterTooltip(panel, {
+      dot: layoutBox(1050, dotTop, 10, 10),
+      scroller: shortScroller,
+    });
+    const tip = tooltipOf(tree);
+    assert.ok(tip, "hovering a dot shows its tooltip");
+    const box = assertTooltipInsideScroller(tip.props.style, shortScroller);
+    assert.ok(
+      box.height < 160,
+      "a short visible area caps the long-title card below its natural height",
+    );
+  }
 });
 
 test("the scatter tooltip clamps horizontally to the visible scroll area", () => {
