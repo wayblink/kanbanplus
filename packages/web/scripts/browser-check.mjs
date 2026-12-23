@@ -891,6 +891,9 @@ async function main() {
         ranges: [...document.querySelectorAll('.segmented-option')].map((b) => b.dataset.days),
         window: document.querySelector('#insights').dataset.days ?? '',
         lead: document.querySelector('.insights-lead')?.textContent ?? '',
+        pulseDone: document.querySelector('.pulse-stat.done .pulse-stat-value')?.textContent ?? '',
+        pulseBars: document.querySelectorAll('.pulse-svg rect').length,
+        pulseWins: document.querySelectorAll('.pulse-win').length,
       })`),
     );
     report.push([
@@ -910,6 +913,14 @@ async function main() {
       `${insights.panels} panels · ${insights.kpis} tiles · ${insights.charts} charts · ` +
         `${insights.projectRows} project rows · stuck: "${insights.stuckEmpty}" · lead "${insights.lead}"`,
     ]);
+    report.push([
+      "the rolling 24h achievement panel leads insights",
+      insights.pulseDone === "11" &&
+        insights.pulseBars >= 2 &&
+        insights.pulseBars <= 48 &&
+        insights.pulseWins === 8,
+      `done=${insights.pulseDone} · ${insights.pulseBars} hourly bars · ${insights.pulseWins} recent wins`,
+    ]);
 
     // The window switch refetches: the page records the window it drew.
     const rangeBefore = insights.window;
@@ -920,6 +931,7 @@ async function main() {
         active: document.querySelector('.segmented-option.active')?.dataset.days ?? '',
         window: document.querySelector('#insights').dataset.days ?? '',
         charts: document.querySelectorAll('.chart-svg').length,
+        pulseDone: document.querySelector('.pulse-stat.done .pulse-stat-value')?.textContent ?? '',
         stuckEmpty:
           document.querySelector('.panel-stuck .stuck-empty')?.textContent ?? '',
       })`),
@@ -930,9 +942,10 @@ async function main() {
         widened.window === "90" &&
         widened.window !== rangeBefore &&
         widened.charts === 2 &&
+        widened.pulseDone === insights.pulseDone &&
         // The stuck ranking is a snapshot of now: the window cannot change it.
         widened.stuckEmpty === insights.stuckEmpty,
-      `${rangeBefore}d → ${widened.window}d · active=${widened.active} · stuck unchanged=${widened.stuckEmpty === insights.stuckEmpty}`,
+      `${rangeBefore}d → ${widened.window}d · active=${widened.active} · 24h done unchanged=${widened.pulseDone === insights.pulseDone}`,
     ]);
 
     // A project bar drills through to the board, filtered to that project.

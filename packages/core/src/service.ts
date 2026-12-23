@@ -31,6 +31,8 @@ export interface BoardService {
   cards(): Promise<Card[]>;
   card(id: number): Promise<Card | null>;
   history(id: number): Promise<Event[]>;
+  /** Local aggregate history; remote transports may omit this. */
+  events?(): Promise<Event[]>;
   mine(
     assignee: string,
     project?: string | null,
@@ -175,6 +177,10 @@ export class LocalBoardService implements BoardService {
 
   async history(id: number): Promise<Event[]> {
     return this.kanban.history(id);
+  }
+
+  async events(): Promise<Event[]> {
+    return this.kanban.events();
   }
 
   async mine(

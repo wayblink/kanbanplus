@@ -73,6 +73,81 @@ describe("date bucketing", () => {
 });
 
 describe("buildInsights", () => {
+  it("summarizes a rolling 24 hours with dense local-hour buckets", () => {
+    const insights = buildInsights({
+      events: [
+        created("2026-10-18T11:59:59.000Z", 1),
+        created("2026-10-18T12:00:00.000Z", 2),
+        moved("2026-10-18T12:30:00.000Z", 2, "todo", "doing"),
+        moved("2026-10-18T13:00:00.000Z", 2, "doing", "done"),
+        moved("2026-10-18T14:00:00.000Z", 2, "done", "todo"),
+        moved("2026-10-18T15:00:00.000Z", 2, "todo", "done"),
+        created("2026-10-19T11:00:00.000Z", 3),
+      ],
+      cards: [
+        card({ id: 2, state: "done", project: "web" }),
+        card({ id: 3, state: "todo", project: "api" }),
+      ],
+      days: 7,
+      now: NOW,
+    });
+    expect(insights.last24h).toMatchObject({
+      from: "2026-10-18T12:00:00.000Z",
+      to: "2026-10-19T12:00:00.000Z",
+      created: 2,
+      done: 1,
+      net: -1,
+      transitions: 4,
+      activeCards: 2,
+      previous: { created: 1, done: 0 },
+      actors: { humans: 1, agents: 0 },
+      peakHour: { label: "15:00", done: 1 },
+    });
+    expect(insights.last24h.hourly).toHaveLength(24);
+    expect(at(insights.last24h.hourly, 0)).toMatchObject({
+      label: "12:00",
+      created: 1,
+      done: 0,
+      moved: 1,
+    });
+    expect(at(insights.last24h.hourly, 3)).toMatchObject({
+      label: "15:00",
+      created: 0,
+      done: 1,
+      moved: 1,
+    });
+    expect(insights.last24h.recentWins).toEqual([
+      expect.objectContaining({ id: 2, doneAt: "2026-10-18T15:00:00.000Z" }),
+    ]);
+  });
+
+  it("keeps historical completions but excludes reopened cards from recent wins", () => {
+    const insights = buildInsights({
+      events: [
+        created("2026-10-18T13:00:00.000Z", 1),
+        moved("2026-10-18T14:00:00.000Z", 1, "todo", "done"),
+        moved("2026-10-19T10:00:00.000Z", 1, "done", "doing"),
+      ],
+      cards: [card({ id: 1, state: "doing" })],
+      now: NOW,
+    });
+    expect(insights.last24h.done).toBe(1);
+    expect(insights.last24h.recentWins).toEqual([]);
+  });
+
+  it("counts deleted-card history and separates human and agent actors", () => {
+    const agent = { type: "agent", name: "dev-1" } as const;
+    const events = [
+      { ...created("2026-10-19T09:00:00.000Z", 1), actor: agent },
+      { ...moved("2026-10-19T10:00:00.000Z", 1, "todo", "done"), actor: agent },
+      event("2026-10-19T11:00:00.000Z", "card.deleted", 1),
+    ];
+    const insights = buildInsights({ events, cards: [], now: NOW });
+    expect(insights.last24h.done).toBe(1);
+    expect(insights.last24h.recentWins).toEqual([]);
+    expect(insights.last24h.actors).toEqual({ humans: 0, agents: 1 });
+  });
+
   it("returns one dense day per day of the window, zero-filled", () => {
     const insights = buildInsights({
       events: [],

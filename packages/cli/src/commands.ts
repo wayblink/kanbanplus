@@ -6,6 +6,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   CARD_PRIORITIES,
+  buildInsights,
   KanbanError,
   describeMutation,
   openBoard,
@@ -477,7 +478,21 @@ export async function runCommand(
               }
             : board;
           io.stdout(
-            JSON.stringify({ ...snapshot, projects: await kanban.projects() }),
+            JSON.stringify({
+              ...snapshot,
+              projects: await kanban.projects(),
+              ...(flagBoolean(parsed.flags, "pulse") &&
+              kanban.events !== undefined
+                ? {
+                    last24h: buildInsights({
+                      events: await kanban.events!(),
+                      cards: await kanban.cards(),
+                      days: 1,
+                      timeZone: flagString(parsed.flags, "tz") ?? "UTC",
+                    }).last24h,
+                  }
+                : {}),
+            }),
           );
           return 0;
         }

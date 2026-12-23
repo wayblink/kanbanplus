@@ -21,6 +21,7 @@
 
 import {
   CARD_STATES,
+  type Actor,
   isOpen,
   type Card,
   type CardState,
@@ -82,6 +83,43 @@ export interface CycleTime {
   readonly p85Days: number;
 }
 
+export interface InsightsHour {
+  readonly start: string;
+  readonly label: string;
+  readonly created: number;
+  readonly done: number;
+  readonly moved: number;
+}
+
+export interface RecentWin {
+  readonly id: number;
+  readonly title: string;
+  readonly project: string | null;
+  readonly actor: string;
+  readonly doneAt: string;
+}
+
+/** A rolling, elapsed 24-hour snapshot — independent of the day window. */
+export interface InsightsLast24h {
+  readonly from: string;
+  readonly to: string;
+  readonly done: number;
+  readonly created: number;
+  readonly net: number;
+  readonly transitions: number;
+  readonly activeCards: number;
+  readonly previous: { readonly done: number; readonly created: number };
+  readonly actors: { readonly humans: number; readonly agents: number };
+  readonly peakHour: { readonly label: string; readonly done: number } | null;
+  readonly hourly: readonly InsightsHour[];
+  readonly projects: readonly {
+    readonly project: string | null;
+    readonly done: number;
+    readonly active: number;
+  }[];
+  readonly recentWins: readonly RecentWin[];
+}
+
 export interface Insights {
   readonly days: number;
   readonly timeZone: string;
@@ -122,6 +160,8 @@ export interface Insights {
   };
   /** Null when nothing was completed in the window. */
   readonly cycle: CycleTime | null;
+  /** The rolling last 24 hours, unchanged by the 7/30/90-day switch. */
+  readonly last24h: InsightsLast24h;
 }
 
 export interface BuildInsightsOptions {
@@ -354,7 +394,178 @@ export function buildInsights(options: BuildInsightsOptions): Insights {
     },
     aging: ageCards(options.cards, lastMove, now, timeZone),
     cycle: cycleTime(doneInWindow, createdTs),
+    last24h: rolling24h(options.events, options.cards, now, timeZone),
   };
+}
+
+function rolling24h(
+  sourceEvents: readonly Event[],
+  cards: readonly Card[],
+  now: Date,
+  timeZone: string,
+): InsightsLast24h {
+  const end = now.getTime();
+  const start = end - DAY_MS;
+  const previousStart = start - DAY_MS;
+  const hourMs = 3_600_000;
+  const hourFormatter = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const hourly: Array<{
+    start: string;
+    label: string;
+    created: number;
+    done: number;
+    moved: number;
+  }> = Array.from({ length: 24 }, (_, index) => {
+    const instant = new Date(start + index * hourMs);
+    return {
+      start: instant.toISOString(),
+      label: hourFormatter.format(instant),
+      created: 0,
+      done: 0,
+      moved: 0,
+    };
+  });
+  const currentCards = new Map(cards.map((card) => [card.id, card]));
+  const active = new Set<number>();
+  const done = new Map<number, { ts: string; actor: string }>();
+  const previousDone = new Map<number, string>();
+  const humans = new Set<string>();
+  const agents = new Set<string>();
+  let created = 0;
+  let previousCreated = 0;
+  let transitions = 0;
+  const projectActive = new Map<string | null, Set<number>>();
+  const projectDone = new Map<string | null, Set<number>>();
+
+  // The daily replay above needs the whole log; this second linear fold is
+  // deliberately limited to the 48 hours that can affect this snapshot.
+  const events = sourceEvents
+    .filter((event) => {
+      const ts = Date.parse(event.ts);
+      return ts >= previousStart && ts <= end;
+    })
+    .sort((a, b) => a.id - b.id);
+  for (const event of events) {
+    const ts = Date.parse(event.ts);
+    const inWindow = ts >= start;
+    const bucket = inWindow
+      ? hourly[Math.min(23, Math.floor((ts - start) / hourMs))]
+      : undefined;
+    const project = currentCards.get(event.cardId)?.project ?? null;
+    if (event.type === "card.created") {
+      if (inWindow) {
+        created += 1;
+        active.add(event.cardId);
+        if (bucket) bucket.created += 1;
+        addProject(projectActive, project, event.cardId);
+        addActor(event.actor, humans, agents);
+      } else {
+        previousCreated += 1;
+      }
+    } else if (event.type === "card.moved") {
+      const from = event.payload.from;
+      const to = event.payload.to;
+      if (from === to) continue;
+      if (inWindow) {
+        transitions += 1;
+        active.add(event.cardId);
+        if (bucket) bucket.moved += 1;
+        addProject(projectActive, project, event.cardId);
+        addActor(event.actor, humans, agents);
+        if (to === "done") {
+          done.set(event.cardId, { ts: event.ts, actor: event.actor.name });
+          addProject(projectDone, project, event.cardId);
+        }
+      } else {
+        if (to === "done") previousDone.set(event.cardId, event.ts);
+      }
+    }
+  }
+  // A reopened card's latest completion wins both the total's hour and the
+  // recent-wins timestamp, while a currently open card is excluded from wins.
+  for (const completion of done.values()) {
+    const index = Math.min(
+      23,
+      Math.floor((Date.parse(completion.ts) - start) / hourMs),
+    );
+    const bucket = hourly[index];
+    if (bucket) bucket.done += 1;
+  }
+  const peak = hourly.reduce(
+    (best, hour) => (hour.done > (best?.done ?? 0) ? hour : best),
+    null as (typeof hourly)[number] | null,
+  );
+  const projects = [
+    ...new Set([...projectActive.keys(), ...projectDone.keys()]),
+  ]
+    .map((project) => ({
+      project,
+      done: projectDone.get(project)?.size ?? 0,
+      active: projectActive.get(project)?.size ?? 0,
+    }))
+    .sort(
+      (a, b) =>
+        b.done - a.done ||
+        b.active - a.active ||
+        (a.project ?? "").localeCompare(b.project ?? ""),
+    )
+    .slice(0, 6);
+  const recentWins = [...done.entries()]
+    .filter(([cardId]) => currentCards.get(cardId)?.state === "done")
+    .map(([cardId, completion]) => {
+      const card = currentCards.get(cardId)!;
+      return {
+        id: cardId,
+        title: card.title,
+        project: card.project,
+        actor: completion.actor,
+        doneAt: completion.ts,
+      };
+    })
+    .sort((a, b) => Date.parse(b.doneAt) - Date.parse(a.doneAt) || b.id - a.id)
+    .slice(0, 8);
+  return {
+    from: new Date(start).toISOString(),
+    to: now.toISOString(),
+    done: done.size,
+    created,
+    net: done.size - created,
+    transitions,
+    activeCards: active.size,
+    previous: {
+      done: previousDone.size,
+      created: previousCreated,
+    },
+    actors: { humans: humans.size, agents: agents.size },
+    peakHour:
+      peak && peak.done > 0 ? { label: peak.label, done: peak.done } : null,
+    hourly,
+    projects,
+    recentWins,
+  };
+}
+
+function addProject(
+  target: Map<string | null, Set<number>>,
+  project: string | null,
+  cardId: number,
+): void {
+  const ids = target.get(project) ?? new Set<number>();
+  ids.add(cardId);
+  target.set(project, ids);
+}
+
+function addActor(
+  actor: Actor,
+  humans: Set<string>,
+  agents: Set<string>,
+): void {
+  (actor.type === "agent" ? agents : humans).add(actor.name);
 }
 
 function countsOf(cards: readonly Card[]): StateCounts {

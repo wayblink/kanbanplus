@@ -803,6 +803,33 @@ export const I18N = {
     "insights.empty": "No cards yet.",
     "insights.chartThroughput": "Throughput over time",
     "insights.chartFlow": "Cumulative flow over time",
+    "insights.pulseTitle": "过去 24 小时战果",
+    "insights.pulseLead":
+      "滚动 24 小时的真实交付与推进，不随上方时间范围切换。",
+    "insights.pulseDone": "已完成",
+    "insights.pulseNet": "净清库",
+    "insights.pulseMomentum": "推进流转",
+    "insights.pulseActors": "活跃执行者",
+    "insights.pulsePrevious": "较前 24h",
+    "insights.pulseFresh": "新一轮冲刺",
+    "insights.pulseBalanced": "收支平衡",
+    "insights.pulseExpanded": "扩容 {n}",
+    "insights.pulseCards": "{n} 张卡参与",
+    "insights.pulseTransitions": "{n} 次状态推进",
+    "insights.pulsePeople": "{humans} 人 · {agents} Agent",
+    "insights.pulseChart": "逐小时交付脉搏",
+    "insights.pulseActivity": "推进 / 新建",
+    "insights.pulseCompleted": "完成",
+    "insights.pulsePeak": "高峰 {hour} · 完成 {n}",
+    "insights.pulseProjects": "分项目战果",
+    "insights.pulseRecent": "刚交付的卡片",
+    "insights.pulseMore": "还有 {n} 张完成卡片，可在看板 Done 列查看。",
+    "insights.pulseQuiet": "过去 24 小时看板很安静。",
+    "insights.pulsePush":
+      "过去 24 小时推进了 {n} 张卡，还没有卡片到达完成列——继续推一把！",
+    "insights.pulseHour":
+      "{hour} · 完成 {done} · 新建 {created} · 推进 {moved}",
+    "insights.pulseNow": "现在",
     "events.title": "Events",
     "events.project": "Project",
     "events.anyProject": "all projects",
@@ -1007,6 +1034,33 @@ export const I18N = {
     "insights.empty": "还没有卡片。",
     "insights.chartThroughput": "吞吐趋势",
     "insights.chartFlow": "累积流趋势",
+    "insights.pulseTitle": "Past 24 Hours",
+    "insights.pulseLead":
+      "A rolling snapshot of delivery and momentum, independent of the window above.",
+    "insights.pulseDone": "Completed",
+    "insights.pulseNet": "Net cleared",
+    "insights.pulseMomentum": "Momentum",
+    "insights.pulseActors": "Active contributors",
+    "insights.pulsePrevious": "vs previous 24h",
+    "insights.pulseFresh": "Fresh sprint",
+    "insights.pulseBalanced": "Balanced",
+    "insights.pulseExpanded": "+{n} scope",
+    "insights.pulseCards": "{n} cards moved",
+    "insights.pulseTransitions": "{n} state transitions",
+    "insights.pulsePeople": "{humans} people · {agents} agents",
+    "insights.pulseChart": "Hourly delivery pulse",
+    "insights.pulseActivity": "Activity",
+    "insights.pulseCompleted": "Completed",
+    "insights.pulsePeak": "Peak {hour} · {n} done",
+    "insights.pulseProjects": "By project",
+    "insights.pulseRecent": "Recent wins",
+    "insights.pulseMore": "{n} more completed cards are in the Done column.",
+    "insights.pulseQuiet": "The board was quiet over the last 24 hours.",
+    "insights.pulsePush":
+      "{n} cards moved in the last 24 hours but none reached Done yet — keep going!",
+    "insights.pulseHour":
+      "{hour} · {done} done · {created} created · {moved} moved",
+    "insights.pulseNow": "Now",
     "events.title": "事件",
     "events.project": "项目",
     "events.anyProject": "全部项目",
@@ -4047,6 +4101,7 @@ function startApp() {
     els.insights.dataset.days = String(data.days);
     const grid = insightEl("div", "insight-grid");
     grid.append(
+      insightsPulsePanel(data),
       insightsStatesPanel(data, total),
       insightsThroughputPanel(data),
       insightsHealthPanel(data),
@@ -4151,6 +4206,241 @@ function startApp() {
     );
     panel.append(grid, summary);
     return panel;
+  }
+
+  function insightsPulsePanel(data) {
+    const pulse = data.last24h;
+    if (!pulse || !Array.isArray(pulse.hourly))
+      return document.createComment("pulse");
+    const panel = panelEl(t("insights.pulseTitle"), t("insights.pulseLead"));
+    panel.classList.add("panel-pulse24h");
+    const delta = pulse.done - pulse.previous.done;
+    const stats = insightEl("div", "pulse-stats");
+    const cards = [
+      {
+        key: "done",
+        label: t("insights.pulseDone"),
+        value: pulse.done,
+        note:
+          pulse.previous.done === 0 && pulse.done > 0
+            ? t("insights.pulseFresh")
+            : `${t("insights.pulsePrevious")} ${signed(delta)}`,
+        tone: delta > 0 || pulse.previous.done === 0 ? "up" : "",
+      },
+      {
+        key: "net",
+        label: t("insights.pulseNet"),
+        value: pulse.net > 0 ? `+${pulse.net}` : pulse.net,
+        note:
+          pulse.net > 0
+            ? `${t("insights.pulseDone")} ${pulse.done} · ${t("insights.createdSeries")} ${pulse.created}`
+            : pulse.net === 0
+              ? t("insights.pulseBalanced")
+              : t("insights.pulseExpanded", { n: Math.abs(pulse.net) }),
+        tone: pulse.net > 0 ? "up" : "",
+      },
+      {
+        key: "momentum",
+        label: t("insights.pulseMomentum"),
+        value: pulse.activeCards,
+        note: `${t("insights.pulseCards", { n: pulse.activeCards })} · ${t("insights.pulseTransitions", { n: pulse.transitions })}`,
+      },
+      {
+        key: "actors",
+        label: t("insights.pulseActors"),
+        value: pulse.actors.humans + pulse.actors.agents,
+        note: t("insights.pulsePeople", pulse.actors),
+      },
+    ];
+    for (const item of cards) {
+      const tile = insightEl(
+        "div",
+        `pulse-stat ${item.key} ${item.tone ?? ""}`,
+      );
+      tile.append(
+        insightEl("span", "pulse-stat-label", item.label),
+        insightEl("strong", "pulse-stat-value", String(item.value)),
+        insightEl("span", "pulse-stat-note", item.note),
+      );
+      stats.append(tile);
+    }
+    panel.append(stats);
+
+    const chartHead = insightEl("div", "pulse-chart-head");
+    chartHead.append(insightEl("h3", null, t("insights.pulseChart")));
+    const legend = insightEl("div", "chart-legend");
+    for (const [label, color] of [
+      [t("insights.pulseActivity"), "var(--border)"],
+      [t("insights.pulseCompleted"), "var(--col-done)"],
+    ]) {
+      const item = insightEl("span", "legend-item");
+      const swatch = insightEl("i", "legend-swatch");
+      swatch.style.background = color;
+      item.append(swatch, document.createTextNode(label));
+      legend.append(item);
+    }
+    chartHead.append(legend);
+    if (pulse.peakHour) {
+      chartHead.append(
+        insightEl(
+          "span",
+          "pulse-peak",
+          t("insights.pulsePeak", {
+            hour: pulse.peakHour.label,
+            n: pulse.peakHour.done,
+          }),
+        ),
+      );
+    }
+    panel.append(chartHead, pulseChart(pulse.hourly));
+
+    if (pulse.projects.length > 0) {
+      const projects = insightEl("div", "pulse-projects");
+      projects.append(insightEl("h3", null, t("insights.pulseProjects")));
+      const row = insightEl("div", "pulse-project-list");
+      for (const project of pulse.projects) {
+        const link = insightEl("a", "pulse-project");
+        link.href = `#/board${project.project === null ? "" : `?project=${encodeURIComponent(project.project)}`}`;
+        link.append(
+          insightEl(
+            "span",
+            "pulse-project-name",
+            project.project ?? t("insights.noProject"),
+          ),
+          insightEl(
+            "span",
+            "pulse-project-done",
+            `${t("insights.pulseDone")} ${project.done}`,
+          ),
+          insightEl(
+            "span",
+            "pulse-project-active",
+            `${t("insights.pulseCards", { n: project.active })}`,
+          ),
+        );
+        row.append(link);
+      }
+      projects.append(row);
+      panel.append(projects);
+    }
+
+    const recent = insightEl("div", "pulse-recent");
+    recent.append(insightEl("h3", null, t("insights.pulseRecent")));
+    if (pulse.recentWins.length === 0) {
+      recent.append(
+        insightEl(
+          "p",
+          "pulse-empty",
+          pulse.activeCards > 0
+            ? t("insights.pulsePush", { n: pulse.activeCards })
+            : t("insights.pulseQuiet"),
+        ),
+      );
+    } else {
+      const list = insightEl("div", "pulse-win-list");
+      for (const win of pulse.recentWins) {
+        const link = insightEl("a", "pulse-win");
+        link.href = `#/card/${win.id}`;
+        const heading = insightEl("span", "pulse-win-title");
+        heading.append(
+          insightEl("span", "pulse-check", "✓"),
+          insightEl("span", "pulse-win-id", `#${win.id}`),
+          insightEl("span", null, win.title),
+        );
+        const meta = insightEl("span", "pulse-win-meta");
+        meta.append(
+          insightEl("span", null, win.project ?? t("insights.noProject")),
+          insightEl("span", null, `@${win.actor}`),
+          insightEl(
+            "time",
+            null,
+            formatRelativeTime(win.doneAt, Date.now(), t),
+          ),
+        );
+        link.append(heading, meta);
+        list.append(link);
+      }
+      recent.append(list);
+      if (pulse.done > pulse.recentWins.length) {
+        recent.append(
+          insightEl(
+            "p",
+            "pulse-more",
+            t("insights.pulseMore", {
+              n: pulse.done - pulse.recentWins.length,
+            }),
+          ),
+        );
+      }
+    }
+    panel.append(recent);
+    return panel;
+  }
+
+  function pulseChart(hourly) {
+    const ns = "http://www.w3.org/2000/svg";
+    const width = 960;
+    const height = 150;
+    const left = 28;
+    const bottom = 28;
+    const plotHeight = height - bottom - 12;
+    const step = (width - left - 8) / 24;
+    const max = Math.max(
+      1,
+      ...hourly.map((hour) => Math.max(hour.done, hour.moved + hour.created)),
+    );
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("class", "pulse-svg");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", t("insights.pulseChart"));
+    const title = document.createElementNS(ns, "title");
+    title.textContent = t("insights.pulseChart");
+    svg.append(title);
+    for (const fraction of [0, 0.5, 1]) {
+      const line = document.createElementNS(ns, "line");
+      line.setAttribute("x1", left);
+      line.setAttribute("x2", width - 8);
+      line.setAttribute("y1", 12 + plotHeight * (1 - fraction));
+      line.setAttribute("y2", 12 + plotHeight * (1 - fraction));
+      line.setAttribute("class", "chart-grid");
+      svg.append(line);
+    }
+    hourly.forEach((hour, index) => {
+      const x = left + index * step + step * 0.18;
+      const barWidth = step * 0.64;
+      const activityHeight = ((hour.moved + hour.created) / max) * plotHeight;
+      const doneHeight = (hour.done / max) * plotHeight;
+      for (const [barHeight, className, offset] of [
+        [activityHeight, "pulse-bar-activity", 0],
+        [doneHeight, "pulse-bar-done", 0],
+      ]) {
+        if (barHeight <= 0) continue;
+        const rect = document.createElementNS(ns, "rect");
+        rect.setAttribute("x", x);
+        rect.setAttribute("y", 12 + plotHeight - barHeight + offset);
+        rect.setAttribute("width", barWidth);
+        rect.setAttribute("height", Math.max(2, barHeight));
+        rect.setAttribute("rx", Math.min(3, barWidth / 4));
+        rect.setAttribute("class", className);
+        if (hour.done === max && className === "pulse-bar-done")
+          rect.classList.add("peak");
+        const tip = document.createElementNS(ns, "title");
+        tip.textContent = t("insights.pulseHour", hour);
+        rect.append(tip);
+        svg.append(rect);
+      }
+      if (index % 6 === 0 || index === 23) {
+        const label = document.createElementNS(ns, "text");
+        label.setAttribute("x", x + barWidth / 2);
+        label.setAttribute("y", height - 6);
+        label.setAttribute("text-anchor", "middle");
+        label.setAttribute("class", "chart-tick");
+        label.textContent = index === 23 ? t("insights.pulseNow") : hour.label;
+        svg.append(label);
+      }
+    });
+    return svg;
   }
 
   function signed(value) {

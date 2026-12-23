@@ -1576,7 +1576,13 @@ window.__ModuleLoader__.load({
 
     /** Candidate URLs for the board route. */
     function boardUrls(project) {
-      return routeUrls("api/ukb/board", { project });
+      let timeZone = "UTC";
+      try {
+        timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+      } catch {
+        // Keep UTC when the host cannot report its zone.
+      }
+      return routeUrls("api/ukb/board", { project, tz: timeZone });
     }
 
     /** One JSON answer from the first candidate that speaks JSON. */
@@ -2200,6 +2206,59 @@ window.__ModuleLoader__.load({
                   : "Open the full board ↗",
               ),
               T.text2,
+            )
+          : null,
+        board?.last24h
+          ? h(
+              "div",
+              {
+                style: {
+                  display: "grid",
+                  gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+                  gap: 6,
+                  padding: "10px 14px",
+                  borderBottom: `1px solid ${T.border1}`,
+                  background: T.layer1,
+                },
+              },
+              ...[
+                ["24h ✓", board.last24h.done],
+                [
+                  "NET",
+                  board.last24h.net > 0
+                    ? `+${board.last24h.net}`
+                    : board.last24h.net,
+                ],
+                ["MOVED", board.last24h.activeCards],
+                [
+                  "ACTIVE",
+                  board.last24h.actors.humans + board.last24h.actors.agents,
+                ],
+              ].map(([label, value]) =>
+                h(
+                  "div",
+                  { key: label, style: { minWidth: 0 } },
+                  h(
+                    "div",
+                    {
+                      style: { color: T.text3, fontSize: 9.5, fontWeight: 600 },
+                    },
+                    label,
+                  ),
+                  h(
+                    "div",
+                    {
+                      style: {
+                        color: label === "24h ✓" ? "var(--col-done)" : T.text,
+                        fontSize: 18,
+                        fontWeight: 700,
+                        fontVariantNumeric: "tabular-nums",
+                      },
+                    },
+                    String(value),
+                  ),
+                ),
+              ),
             )
           : null,
         status === "loading"

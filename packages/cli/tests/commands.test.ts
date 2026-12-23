@@ -497,6 +497,20 @@ describe("board commands", () => {
     expect(section).not.toContain("ukb overlay");
   });
 
+  it("adds a rolling 24h pulse to board JSON only when requested", async () => {
+    const dir = tempDir();
+    await run(["add", "ship it", "--project", "demo"], dir);
+    const plain = await run(["board", "--json", "--brief"], dir);
+    expect(JSON.parse(plain.out.join("\n")).last24h).toBeUndefined();
+    const pulse = await run(
+      ["board", "--json", "--brief", "--pulse", "--tz", "Asia/Shanghai"],
+      dir,
+    );
+    const payload = JSON.parse(pulse.out.join("\n"));
+    expect(payload.last24h).toMatchObject({ created: 1, done: 0, net: -1 });
+    expect(payload.last24h.hourly).toHaveLength(24);
+  });
+
   it("keeps the gui section in step with the Pi extension's own help", async () => {
     // The CLI's section and the extension's `/ukb gui help` are two hand-written
     // copies of one vocabulary. This is the cheapest thing that stops them

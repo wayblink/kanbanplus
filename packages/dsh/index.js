@@ -408,14 +408,17 @@ export function apply(ctx, rowConfig = {}) {
     };
 
     /** @param {string | null} project */
-    const readBoard = async (project) => {
-      const key = project ?? "";
+    const readBoard = async (project, timeZone = "UTC") => {
+      const key = `${project ?? ""}\n${timeZone}`;
       if (Date.now() - cache.at < 4_000 && cache.key === key)
         return cache.value;
       const argv = [
         "board",
         "--json",
         "--brief",
+        "--pulse",
+        "--tz",
+        timeZone,
         ...(project === null ? [] : ["--project", project]),
       ];
       const { code, output } = await invoke(argv, undefined);
@@ -485,8 +488,10 @@ export function apply(ctx, rowConfig = {}) {
           try {
             const url = new URL(request.url);
             const project = url.searchParams.get("project");
+            const timeZone = url.searchParams.get("tz") || "UTC";
             const body = await readBoard(
               project === null || project === "" ? null : project,
+              timeZone,
             );
             return new Response(JSON.stringify(body), {
               headers: {

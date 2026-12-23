@@ -57,6 +57,20 @@ function board() {
   });
 }
 
+test("the sidebar shows a compact rolling 24h achievement summary", () => {
+  const state = board();
+  state.last24h = {
+    done: 28,
+    net: 16,
+    activeCards: 41,
+    actors: { humans: 1, agents: 12 },
+  };
+  const text = JSON.stringify(renderPanel({ state }));
+  for (const expected of ["24h ✓", "28", "+16", "41", "13"]) {
+    assert.ok(text.includes(expected), `missing 24h summary value ${expected}`);
+  }
+});
+
 /** Load the browser module once and return the components it registered. */
 function loadClient(hookValues, state) {
   const registered = new Map();
