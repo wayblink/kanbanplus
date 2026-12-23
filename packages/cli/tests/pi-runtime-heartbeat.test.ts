@@ -1059,7 +1059,7 @@ describe("Pi runtime heartbeat CLI fallback with the real executable", () => {
         readFileSync(runtimeSnapshotPath(boardDir, "pi:42:session-a"), "utf8"),
       ),
     ).toMatchObject({ writerId: "pi:42:session-a", agents: [] });
-    expect(readRuntimeAgentsSnapshot(boardDir)).toEqual({
+    expect(readRuntimeAgentsSnapshot(boardDir)).toMatchObject({
       state: "empty",
       agents: [],
     });

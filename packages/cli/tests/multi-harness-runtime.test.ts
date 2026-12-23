@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -11,14 +11,24 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { buildInsights, type Card } from "@wayblink/kanbanplus-core";
 import {
   RUNTIME_AGENTS_TTL_MS,
   readRuntimeAgentsSnapshot,
   runtimeSnapshotPath,
   writeRuntimeAgentSnapshot,
+  type RuntimeAgentSnapshot,
 } from "@wayblink/kanbanplus-telemetry";
+import {
+  PI_HEARTBEAT_AGENT_END_SETTLE_DELAY_MS,
+  createPiRuntimeSnapshotWriter,
+  registerPiRuntimeHeartbeat,
+  type PiRuntimeEventContext,
+  type PiRuntimeEventHandler,
+  type PiRuntimeEventName,
+  type PiRuntimeHeartbeat,
+} from "../../pi/extensions/using-kanban/runtime-heartbeat.js";
 import { runCommand, type Io } from "../src/commands.js";
 
 const hookScript = fileURLToPath(
@@ -26,7 +36,8 @@ const hookScript = fileURLToPath(
 );
 
 const DSH_WRITER = "dsh:4242:integration";
-const PI_WRITER = "pi:4243:pi-session";
+const PI_PID = 4243;
+const PI_WRITER = `pi:${PI_PID}:pi-session`;
 const PI_AGENT = "pi-session";
 const CLAUDE_MAIN_WRITER = "claude-code:claude-session";
 const CLAUDE_SUB_WRITER = "claude-code:claude-session:claude-sub";
@@ -58,6 +69,16 @@ function ioOf(dir: string): Io {
     stdout: () => {},
     stderr: () => {},
   };
+}
+
+function snapshotOf(dir: string, writerId: string): RuntimeAgentSnapshot {
+  return JSON.parse(
+    readFileSync(runtimeSnapshotPath(dir, writerId), "utf8"),
+  ) as RuntimeAgentSnapshot;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function card(
@@ -101,6 +122,7 @@ interface DshAgent {
 
 interface DshReporter {
   start(): void;
+  report(): boolean;
   dispose(): void;
 }
 
@@ -163,11 +185,80 @@ interface HookInput {
   agent_id?: string;
 }
 
+interface PiRuntimeHost {
+  emit(event: PiRuntimeEventName, ctx: PiRuntimeEventContext): Promise<void>;
+  readonly events: PiRuntimeEventName[];
+  readonly errors: unknown[];
+  readonly heartbeat: PiRuntimeHeartbeat;
+}
+
+function piContext(
+  overrides: Partial<PiRuntimeEventContext> = {},
+): PiRuntimeEventContext {
+  return {
+    sessionManager: { getSessionId: () => PI_AGENT },
+    cwd: "/work/beta",
+    model: { provider: "anthropic", id: "claude-sonnet-4" },
+    ...overrides,
+  };
+}
+
+/**
+ * Minimal fake Pi host wired to the extension's real heartbeat registration and
+ * snapshot writer (the same wiring as
+ * `packages/pi/extensions/using-kanban/index.ts`). Only Pi's event emitter is
+ * replaced; the production `runtime-heartbeat.ts` maps every lifecycle event
+ * and writes the snapshot.
+ */
+function createPiRuntimeHost(dir: string): PiRuntimeHost {
+  const handlers = new Map<PiRuntimeEventName, PiRuntimeEventHandler[]>();
+  const events: PiRuntimeEventName[] = [];
+  const errors: unknown[] = [];
+  const write = createPiRuntimeSnapshotWriter({
+    dir: () => dir,
+    importTelemetry: () => import("@wayblink/kanbanplus-telemetry"),
+    fallback: async () => {
+      throw new Error("expected the shared telemetry writer in-process");
+    },
+  });
+  const heartbeat = registerPiRuntimeHeartbeat(
+    (event, handler) => {
+      events.push(event);
+      handlers.set(event, [...(handlers.get(event) ?? []), handler]);
+    },
+    {
+      write,
+      context: (ctx) => {
+        const isIdle = ctx.isIdle;
+        return {
+          sessionId: ctx.sessionManager.getSessionId(),
+          cwd: ctx.cwd,
+          model: ctx.model ?? null,
+          ...(typeof isIdle === "function" ? { isIdle: () => isIdle() } : {}),
+        };
+      },
+      onError: (error) => {
+        errors.push(error);
+      },
+      pid: PI_PID,
+    },
+  );
+  return {
+    events,
+    errors,
+    heartbeat,
+    async emit(event, ctx) {
+      for (const handler of handlers.get(event) ?? []) await handler({}, ctx);
+    },
+  };
+}
+
 interface HookHarness {
   config: string;
   capture: string;
-  consumed: number;
 }
+
+let hookSequence = 0;
 
 /**
  * The hook script spawns the CLI synchronously with a 1.5s cap. Under a busy
@@ -175,10 +266,14 @@ interface HookHarness {
  * exact arguments and replay the real `runCommand` in-process, matching the
  * established runtime-hooks tests. The hook's event mapping and the CLI's
  * heartbeat write are still the production implementations.
+ *
+ * Every invocation gets its own capture/config pair so concurrent hook
+ * processes never race on a shared append log.
  */
 function writeHookConfig(dir: string): HookHarness {
-  const capture = join(dir, "hook-calls.jsonl");
-  const fakeCli = join(dir, "capture-kb.mjs");
+  const tag = `${process.pid}-${++hookSequence}`;
+  const capture = join(dir, `hook-calls-${tag}.jsonl`);
+  const fakeCli = join(dir, `capture-kb-${tag}.mjs`);
   writeFileSync(
     fakeCli,
     [
@@ -187,106 +282,136 @@ function writeHookConfig(dir: string): HookHarness {
     ].join("\n"),
     "utf8",
   );
-  const config = join(dir, "hook-cli.json");
+  const config = join(dir, `hook-cli-${tag}.json`);
   writeFileSync(
     config,
     `${JSON.stringify({ command: process.execPath, args: [fakeCli] }, null, 2)}\n`,
     "utf8",
   );
-  return { config, capture, consumed: 0 };
+  return { config, capture };
+}
+
+/** Spawn the installed hook asynchronously so all harnesses can overlap. */
+function spawnHook(
+  config: string,
+  source: "claude-code" | "codex",
+  input: HookInput,
+  dir: string,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      [hookScript, "--source", source, "--cli-config", config],
+      {
+        env: { ...process.env, UKB_DIR: dir },
+        stdio: ["pipe", "ignore", "pipe"],
+      },
+    );
+    let stderr = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`hook timed out for ${source}:${input.session_id}`));
+    }, 10_000);
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(`hook exited with ${code}: ${stderr}`));
+    });
+    child.stdin.end(JSON.stringify(input));
+  });
 }
 
 /** Runs the installed hook exactly as Claude Code / Codex would: JSON on stdin. */
 async function runHook(
   dir: string,
-  harness: HookHarness,
   source: "claude-code" | "codex",
   input: HookInput,
 ): Promise<void> {
-  const result = spawnSync(
-    process.execPath,
-    [hookScript, "--source", source, "--cli-config", harness.config],
-    {
-      input: JSON.stringify(input),
-      encoding: "utf8",
-      env: { ...process.env, UKB_DIR: dir },
-      timeout: 10_000,
-    },
-  );
-  expect(result.status, result.stderr).toBe(0);
-  const calls = existsSync(harness.capture)
-    ? readFileSync(harness.capture, "utf8").trim().split("\n").filter(Boolean)
-    : [];
-  expect(calls).toHaveLength(harness.consumed + 1);
-  const args = JSON.parse(calls[harness.consumed]!) as string[];
-  harness.consumed += 1;
+  const harness = writeHookConfig(dir);
+  await spawnHook(harness.config, source, input, dir);
+  const calls = readFileSync(harness.capture, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean);
+  expect(calls).toHaveLength(1);
+  const args = JSON.parse(calls[0]!) as string[];
   expect(await runCommand(args, ioOf(dir))).toBe(0);
 }
 
 interface SeededBoard {
-  dispose(): void;
-  hooks: HookHarness;
+  agents: DshAgent[];
+  reporter: DshReporter;
+  pi: PiRuntimeHost;
+  dispose(): Promise<void>;
 }
 
 /**
- * Starts all four real writers against one board directory:
- * DSH reporter (in-process), Pi through the CLI heartbeat its extension falls
- * back to, and Claude Code / Codex through their standalone hook script.
+ * Starts all four real writers against one board directory, concurrently:
+ * DSH reporter (in-process), the real Pi extension heartbeat wired to a fake
+ * Pi event host, and Claude Code / Codex through their standalone hook script.
  */
 async function seedFourHarnesses(dir: string): Promise<SeededBoard> {
   const { createDshRuntimeReporter } = await loadDshLiveAgents();
+  const agents = dshAgents();
   const reporter = createDshRuntimeReporter({
     dir,
     writerId: DSH_WRITER,
     intervalMs: 60_000,
-    agents: { list: dshAgents },
+    agents: { list: () => agents },
   });
-  reporter.start();
+  const pi = createPiRuntimeHost(dir);
   try {
-    const hooks = writeHookConfig(dir);
-    const code = await runCommand(
-      [
-        "heartbeat",
-        "--writer-id",
-        PI_WRITER,
-        "--source",
-        "pi",
-        "--agent-id",
-        PI_AGENT,
-        "--kind",
-        "main",
-        "--status",
-        "running",
-        "--model",
-        "anthropic/claude-sonnet-4",
-        "--cwd",
-        "/work/beta",
-      ],
-      ioOf(dir),
-    );
-    expect(code).toBe(0);
-    await runHook(dir, hooks, "claude-code", {
-      hook_event_name: "UserPromptSubmit",
-      session_id: "claude-session",
-      cwd: "/work/alpha",
-      model: "claude-opus-4",
-    });
-    await runHook(dir, hooks, "claude-code", {
-      hook_event_name: "SubagentStart",
-      session_id: "claude-session",
-      agent_id: "claude-sub",
-      cwd: "/work/alpha-wt/7",
-      model: "gpt-5-codex",
-    });
-    await runHook(dir, hooks, "codex", {
-      hook_event_name: "SessionStart",
-      session_id: "codex-session",
-      cwd: "/work/beta",
-      model: "gpt-5-codex",
-    });
-    return { dispose: () => reporter.dispose(), hooks };
+    await Promise.all([
+      (async () => {
+        reporter.start();
+      })(),
+      (async () => {
+        await pi.emit("session_start", piContext());
+        await pi.emit("agent_start", piContext());
+        await pi.emit("turn_start", piContext());
+        await pi.emit("turn_end", piContext());
+      })(),
+      runHook(dir, "claude-code", {
+        hook_event_name: "UserPromptSubmit",
+        session_id: "claude-session",
+        cwd: "/work/alpha",
+        model: "claude-opus-4",
+      }),
+      runHook(dir, "claude-code", {
+        hook_event_name: "SubagentStart",
+        session_id: "claude-session",
+        agent_id: "claude-sub",
+        cwd: "/work/alpha-wt/7",
+        model: "gpt-5-codex",
+      }),
+      runHook(dir, "codex", {
+        hook_event_name: "SessionStart",
+        session_id: "codex-session",
+        cwd: "/work/beta",
+        model: "gpt-5-codex",
+      }),
+    ]);
+    expect(pi.errors).toEqual([]);
+    return {
+      agents,
+      reporter,
+      pi,
+      async dispose() {
+        reporter.dispose();
+        await pi.heartbeat.shutdown();
+      },
+    };
   } catch (error) {
     reporter.dispose();
+    await pi.heartbeat.shutdown();
     throw error;
   }
 }
@@ -297,6 +422,16 @@ describe("four-harness runtime telemetry", () => {
     let seeded: SeededBoard | undefined;
     try {
       seeded = await seedFourHarnesses(dir);
+      expect(seeded.pi.events).toEqual([
+        "session_start",
+        "model_select",
+        "agent_start",
+        "turn_start",
+        "turn_end",
+        "agent_end",
+        "agent_settled",
+        "session_shutdown",
+      ]);
 
       const runtime = readRuntimeAgentsSnapshot(dir);
       expect(runtime.state).toBe("ok");
@@ -472,58 +607,156 @@ describe("four-harness runtime telemetry", () => {
         idleAgents: 1,
       });
     } finally {
-      seeded?.dispose();
+      await seeded?.dispose();
       removeTempDir(dir);
     }
   });
 
-  it("keeps the other three harness files intact after one harness clears", async () => {
+  it("keeps the other harness files intact after Pi clears and refreshes them concurrently", async () => {
     const dir = makeTempDir();
     let seeded: SeededBoard | undefined;
     try {
       seeded = await seedFourHarnesses(dir);
-      const writers = [
+      const board = seeded;
+
+      // The real Pi extension writer transitions on lifecycle events. With no
+      // usable `isIdle()`, agent_end falls back to idle after the settle delay.
+      await board.pi.emit("agent_end", piContext());
+      await vi.waitFor(
+        () => {
+          expect(snapshotOf(dir, PI_WRITER).agents[0]?.status).toBe("idle");
+        },
+        { timeout: 2_000, interval: 5 },
+      );
+
+      // Start a new run, arm the delayed agent_end confirmation, and shut down
+      // before it fires. session_shutdown must clear the writer and cancel the
+      // pending confirmation so it cannot resurrect a non-empty snapshot.
+      await board.pi.emit("agent_start", piContext());
+      await board.pi.emit("agent_end", piContext());
+      await board.pi.emit("session_shutdown", piContext());
+      expect(snapshotOf(dir, PI_WRITER).agents).toEqual([]);
+      const piCleared = readFileSync(
+        runtimeSnapshotPath(dir, PI_WRITER),
+        "utf8",
+      );
+
+      // Refresh the DSH, Claude Code and Codex writers concurrently (DSH's
+      // report is synchronous; hooks are real child processes) with new
+      // non-empty payloads. Each writer must update only its own file.
+      const refreshedWriters = [
         CLAUDE_MAIN_WRITER,
         CLAUDE_SUB_WRITER,
         CODEX_WRITER,
         DSH_WRITER,
-        PI_WRITER,
       ];
-      const before = new Map(
-        writers.map((writerId) => [
+      const beforeRefresh = new Map(
+        refreshedWriters.map((writerId) => [
           writerId,
           readFileSync(runtimeSnapshotPath(dir, writerId), "utf8"),
         ]),
       );
+      board.agents[0] = {
+        ...dshAgents()[0]!,
+        session: { header: { cwd: "/work/alpha-refreshed" } },
+      };
 
-      // `kb heartbeat --clear` empties only the Pi writer.
-      await runCommand(
-        [
-          "heartbeat",
-          "--writer-id",
-          PI_WRITER,
-          "--source",
-          "pi",
-          "--clear=true",
-        ],
-        ioOf(dir),
+      const dshRefreshed = await Promise.all([
+        Promise.resolve().then(() => board.reporter.report()),
+        runHook(dir, "claude-code", {
+          hook_event_name: "UserPromptSubmit",
+          session_id: "claude-session",
+          cwd: "/work/alpha-refreshed",
+          model: "claude-opus-4-1",
+        }),
+        runHook(dir, "claude-code", {
+          hook_event_name: "PreToolUse",
+          session_id: "claude-session",
+          agent_id: "claude-sub",
+          cwd: "/work/alpha-wt/7-refreshed",
+          model: "gpt-5-codex",
+        }),
+        runHook(dir, "codex", {
+          hook_event_name: "Stop",
+          session_id: "codex-session",
+          cwd: "/work/beta-refreshed",
+          model: "gpt-5.1-codex",
+        }),
+      ]);
+      expect(dshRefreshed[0]).toBe(true);
+
+      // Wait past the cancelled agent_end fallback deadline, then verify the
+      // cleared Pi writer was not resurrected by its old timer.
+      await delay(PI_HEARTBEAT_AGENT_END_SETTLE_DELAY_MS + 75);
+      expect(readFileSync(runtimeSnapshotPath(dir, PI_WRITER), "utf8")).toBe(
+        piCleared,
       );
-      expect(
-        (
-          JSON.parse(
-            readFileSync(runtimeSnapshotPath(dir, PI_WRITER), "utf8"),
-          ) as { agents: unknown[] }
-        ).agents,
-      ).toEqual([]);
-      for (const writerId of writers.filter((id) => id !== PI_WRITER)) {
-        expect(readFileSync(runtimeSnapshotPath(dir, writerId), "utf8")).toBe(
-          before.get(writerId),
-        );
+
+      for (const writerId of refreshedWriters) {
+        const snapshot = snapshotOf(dir, writerId);
+        expect(snapshot.writerId).toBe(writerId);
+        expect(
+          readFileSync(runtimeSnapshotPath(dir, writerId), "utf8"),
+        ).not.toBe(beforeRefresh.get(writerId));
       }
       expect(
-        readRuntimeAgentsSnapshot(dir).agents.map(
-          (agent) => `${agent.source}:${agent.id}`,
+        snapshotOf(dir, DSH_WRITER).agents.map(({ agentId, cwd }) => ({
+          agentId,
+          cwd,
+        })),
+      ).toEqual([
+        { agentId: "dsh-main", cwd: "/work/alpha-refreshed" },
+        { agentId: "dsh-sub", cwd: "/work/alpha" },
+      ]);
+      expect(
+        snapshotOf(dir, CLAUDE_MAIN_WRITER).agents.map(
+          ({ agentId, cwd, model }) => ({ agentId, cwd, model }),
         ),
+      ).toEqual([
+        {
+          agentId: "claude-session",
+          cwd: "/work/alpha-refreshed",
+          model: "claude-opus-4-1",
+        },
+      ]);
+      expect(
+        snapshotOf(dir, CLAUDE_SUB_WRITER).agents.map(
+          ({ agentId, cwd, model }) => ({ agentId, cwd, model }),
+        ),
+      ).toEqual([
+        {
+          agentId: "claude-session:claude-sub",
+          cwd: "/work/alpha-wt/7-refreshed",
+          model: "gpt-5-codex",
+        },
+      ]);
+      expect(
+        snapshotOf(dir, CODEX_WRITER).agents.map(
+          ({ agentId, cwd, model, status }) => ({
+            agentId,
+            cwd,
+            model,
+            status,
+          }),
+        ),
+      ).toEqual([
+        {
+          agentId: "codex-session",
+          cwd: "/work/beta-refreshed",
+          model: "gpt-5.1-codex",
+          status: "idle",
+        },
+      ]);
+      expect(
+        readdirSync(join(dir, ".ukb", "runtime-agents")).filter((name) =>
+          name.endsWith(".json"),
+        ),
+      ).toHaveLength(5);
+
+      const mergedAfterRefresh = readRuntimeAgentsSnapshot(dir);
+      expect(mergedAfterRefresh.state).toBe("ok");
+      expect(
+        mergedAfterRefresh.agents.map((agent) => `${agent.source}:${agent.id}`),
       ).toEqual([
         "claude-code:claude-session",
         "claude-code:claude-session:claude-sub",
@@ -533,32 +766,39 @@ describe("four-harness runtime telemetry", () => {
       ]);
 
       // Claude Code's SessionEnd clears the main writer; SubagentStop clears
-      // the child. Neither touches DSH, Pi or Codex.
-      await runHook(dir, seeded.hooks, "claude-code", {
-        hook_event_name: "SessionEnd",
-        session_id: "claude-session",
-        cwd: "/work/alpha",
-        model: "claude-opus-4",
-      });
-      await runHook(dir, seeded.hooks, "claude-code", {
-        hook_event_name: "SubagentStop",
-        session_id: "claude-session",
-        agent_id: "claude-sub",
-        cwd: "/work/alpha-wt/7",
-        model: "gpt-5-codex",
-      });
+      // the child. Neither touches the already refreshed DSH or Codex files.
+      const dshAfterRefresh = readFileSync(
+        runtimeSnapshotPath(dir, DSH_WRITER),
+        "utf8",
+      );
+      const codexAfterRefresh = readFileSync(
+        runtimeSnapshotPath(dir, CODEX_WRITER),
+        "utf8",
+      );
+      await Promise.all([
+        runHook(dir, "claude-code", {
+          hook_event_name: "SessionEnd",
+          session_id: "claude-session",
+          cwd: "/work/alpha-refreshed",
+          model: "claude-opus-4-1",
+        }),
+        runHook(dir, "claude-code", {
+          hook_event_name: "SubagentStop",
+          session_id: "claude-session",
+          agent_id: "claude-sub",
+          cwd: "/work/alpha-wt/7-refreshed",
+          model: "gpt-5-codex",
+        }),
+      ]);
       for (const writerId of [CLAUDE_MAIN_WRITER, CLAUDE_SUB_WRITER]) {
-        expect(
-          (
-            JSON.parse(
-              readFileSync(runtimeSnapshotPath(dir, writerId), "utf8"),
-            ) as { agents: unknown[] }
-          ).agents,
-        ).toEqual([]);
+        expect(snapshotOf(dir, writerId).agents).toEqual([]);
       }
-      for (const writerId of [DSH_WRITER, CODEX_WRITER]) {
+      for (const [writerId, content] of [
+        [DSH_WRITER, dshAfterRefresh],
+        [CODEX_WRITER, codexAfterRefresh],
+      ] as const) {
         expect(readFileSync(runtimeSnapshotPath(dir, writerId), "utf8")).toBe(
-          before.get(writerId),
+          content,
         );
       }
 
@@ -585,8 +825,35 @@ describe("four-harness runtime telemetry", () => {
       expect(insights.live.models).toEqual([
         { family: "deepseek", label: "DeepSeek", agents: 2, cards: 0 },
       ]);
+
+      // Fresh snapshots with zero merged agents are `empty`, not `missing`:
+      // they stay runtime telemetry and do not fall back to board estimates.
+      await Promise.all([
+        runHook(dir, "codex", {
+          hook_event_name: "SessionEnd",
+          session_id: "codex-session",
+          cwd: "/work/beta-refreshed",
+          model: "gpt-5.1-codex",
+        }),
+        Promise.resolve().then(() => board.reporter.dispose()),
+      ]);
+      for (const writerId of [CODEX_WRITER, DSH_WRITER, PI_WRITER]) {
+        expect(snapshotOf(dir, writerId).agents).toEqual([]);
+      }
+      const empty = readRuntimeAgentsSnapshot(dir);
+      expect(empty).toMatchObject({ state: "empty", agents: [] });
+      const emptyInsights = buildInsights({
+        events: [],
+        cards: [card(1, "alpha"), card(2, "beta")],
+        liveAgents: empty.agents,
+        now: new Date(),
+      });
+      expect(emptyInsights.live).toMatchObject({
+        source: "runtime",
+        activeAgents: 0,
+      });
     } finally {
-      seeded?.dispose();
+      await seeded?.dispose();
       removeTempDir(dir);
     }
   });
@@ -705,7 +972,7 @@ describe("four-harness runtime telemetry", () => {
 
       const future = new Date(Date.now() + RUNTIME_AGENTS_TTL_MS + 5_000);
       const expired = readRuntimeAgentsSnapshot(dir, future);
-      expect(expired).toEqual({ state: "missing", agents: [] });
+      expect(expired).toMatchObject({ state: "missing", agents: [] });
       expect(existsSync(runtimeSnapshotPath(dir, "dsh:fresh"))).toBe(false);
 
       // The server and CLI pass `undefined` for a missing snapshot, which is

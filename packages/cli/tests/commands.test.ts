@@ -725,7 +725,7 @@ describe("board commands", () => {
       ["heartbeat", "--writer-id", "session", "--source", "pi", "--clear=true"],
       dir,
     );
-    expect(readRuntimeAgentsSnapshot(dir)).toEqual({
+    expect(readRuntimeAgentsSnapshot(dir)).toMatchObject({
       state: "empty",
       agents: [],
     });

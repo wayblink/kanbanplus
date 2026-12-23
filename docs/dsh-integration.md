@@ -64,6 +64,12 @@ The bundle uses the zero-dependency mirror in `src/runtime-snapshot.js` instead 
 
 This is optional presence, not process monitoring. Agent status is whatever the Host reports (`running`, otherwise `idle`), and an idle main session with a running descendant is shown as orchestrating rather than active-running. Separately from runtime presence, DSH passes the initiating agent's model as `--model` on mutating board calls, which is what attributes a claim/review/done event to that model. Old single-file `.ukb/live-agents.json` snapshots remain readable as a legacy `dsh` writer; new writers never rewrite that file, and readers merge it with new snapshots by `(source, agentId)`.
 
+**Reader states and harness limits.** `missing` means no fresh, valid snapshot exists at all (none on disk or all expired), and only then do Insights fall back to board-derived Doing owners. `empty` means at least one fresh, valid snapshot exists but the **merged** agent count is zero; it remains runtime telemetry and does not fall back. `ok` means the merged result has at least one agent — clearing Pi while DSH still reports agents leaves the merged state `ok`.
+
+**Local board directory only.** All four writers publish to the local `<board>/.ukb/runtime-agents/`; a remote shared board server does not receive local snapshots automatically. Pi's CLI fallback forces local transport with `--server=`. Claude Code and Codex hooks invoke the local `kb heartbeat --dir ...`, so when `UKB_SERVER` or `config.server` points at a remote board, the CLI refuses that local-only verb and the hook silently fails open without reporting remotely. Codex reads `~/.codex/hooks.json` by default, overridable with `CODEX_HOME`.
+
+**Event-driven refresh limit.** Claude Code and Codex have no background heartbeat. Even while an agent is still running, its snapshot expires after 60 seconds without a new supported hook event on disk — a missed stop event is not the only cause. DSH polls every 2s while loaded; Pi refreshes every 15s plus lifecycle events.
+
 The four-harness support matrix (DSH, Pi, Claude Code, Codex), the missing-versus-empty rule and the fallback to board-derived owners are documented in [insights.md](insights.md).
 
 ## Differences from the Pi extension
