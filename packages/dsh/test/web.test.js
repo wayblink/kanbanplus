@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   createWebController,
   extractServerUrl,
+  httpBoardUrl,
   launchWebServer,
   remoteWebUrl,
 } from "../src/web.js";
@@ -36,15 +37,37 @@ test("a URL cut off by a chunk boundary is not reported as working", () => {
 test("a remote board is opened, not started", () => {
   assert.equal(
     remoteWebUrl({ UKB_SERVER: "https://kb.example.com" }, { server: "" }),
-    "https://kb.example.com",
+    "https://kb.example.com/",
   );
   assert.equal(
     remoteWebUrl({}, { server: " https://kb.example.com " }),
-    "https://kb.example.com",
+    "https://kb.example.com/",
   );
   // No configured server: a local board, so there is nothing to open.
   assert.equal(remoteWebUrl({}, { owner: "me" }), null);
   assert.equal(remoteWebUrl({ UKB_SERVER: "  " }, {}), null);
+});
+
+test("a remote board URL is returned in the canonical form it was checked in", () => {
+  assert.equal(
+    remoteWebUrl(
+      { UKB_SERVER: "  HTTP://Board.Example.test:80/board?token=abc " },
+      {},
+    ),
+    "http://board.example.test/board?token=abc",
+  );
+  assert.equal(
+    remoteWebUrl({}, { server: "HTTPS://Board.Example.test:443/board" }),
+    "https://board.example.test/board",
+  );
+  assert.equal(
+    httpBoardUrl("  HTTPS://KB.Example.com:443/board?x=1 "),
+    "https://kb.example.com/board?x=1",
+  );
+  assert.equal(
+    httpBoardUrl("http://board.example.test/board"),
+    "http://board.example.test/board",
+  );
 });
 
 test("a remote board URL must be an absolute http(s) URL", () => {
@@ -53,6 +76,8 @@ test("a remote board URL must be an absolute http(s) URL", () => {
     "javascript:alert(1)",
     "/relative/board",
     "ftp://kb.example.test",
+    "http:board.example.test/board",
+    "https:board.example.test/board",
   ]) {
     assert.throws(
       () => remoteWebUrl({ UKB_SERVER: bad }, {}),
@@ -63,6 +88,40 @@ test("a remote board URL must be an absolute http(s) URL", () => {
       /absolute http\(s\) URL/,
     );
   }
+});
+
+test("the panel is never handed a scheme-only URL a browser would resolve relatively", async () => {
+  let launches = 0;
+  const controller = createWebController({
+    remote: () => "http:board.example.test/board",
+    launch: async () => {
+      launches += 1;
+      throw new Error(
+        "a rejected remote URL must not fall through to a launch",
+      );
+    },
+  });
+
+  await assert.rejects(controller.start(), /absolute http\(s\) URL/);
+  assert.equal(launches, 0);
+  await controller.dispose();
+});
+
+test("the controller hands the panel the canonical URL it validated", async () => {
+  const controller = createWebController({
+    remote: () => "  HTTP://Board.Example.test:80/board?token=abc ",
+    launch: async () => {
+      throw new Error("a remote board must not be launched locally");
+    },
+  });
+
+  const started = await controller.start();
+  assert.deepEqual(started, {
+    url: "http://board.example.test/board?token=abc",
+    mode: "remote",
+    reused: true,
+  });
+  await controller.dispose();
 });
 
 test("the controller refuses a remote URL that is not http(s) before launching", async () => {

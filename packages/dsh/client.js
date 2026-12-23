@@ -2577,6 +2577,10 @@ window.__ModuleLoader__.load({
      * absolute http(s) URL. `new URL` without a base rejects relative values,
      * and the protocol check rejects `mailto:` / `javascript:` from a remote
      * board configuration before they can reach `location.href` or an anchor.
+     * Requiring an explicit `//` authority rejects scheme-only forms such as
+     * `http:board.example.test/board`, which `new URL` accepts but a browser
+     * would resolve as a relative path. The returned value is the parsed href,
+     * so callers open and render exactly what passed validation.
      */
     function validateFullBoardUrl(raw) {
       if (typeof raw !== "string" || raw.trim() === "") {
@@ -2598,13 +2602,20 @@ window.__ModuleLoader__.load({
           error: `the full board URL must be an absolute http(s) URL (got ${parsed.protocol})`,
         };
       }
-      if (parsed.hostname === "") {
+      if (!/^https?:\/\//i.test(url)) {
+        return {
+          ok: false,
+          error:
+            "the full board URL must use http:// or https://, not a scheme-only form",
+        };
+      }
+      if (parsed.host === "") {
         return {
           ok: false,
           error: "the full board URL has no host",
         };
       }
-      return { ok: true, url };
+      return { ok: true, url: parsed.href };
     }
 
     /** Whether the tab opened at click time can still be navigated. */
@@ -2655,13 +2666,14 @@ window.__ModuleLoader__.load({
     function openUrlTab(url) {
       if (typeof window === "undefined" || typeof window.open !== "function")
         return false;
-      if (!validateFullBoardUrl(url).ok) return false;
+      const validated = validateFullBoardUrl(url);
+      if (!validated.ok) return false;
       const desktop = isDshDesktop();
       let tab = null;
       try {
         tab = desktop
-          ? window.open(url, "_blank", "noopener,noreferrer")
-          : window.open(url, "_blank");
+          ? window.open(validated.url, "_blank", "noopener,noreferrer")
+          : window.open(validated.url, "_blank");
       } catch {
         return false;
       }
@@ -2685,10 +2697,11 @@ window.__ModuleLoader__.load({
      */
     function openInTab(tab, url) {
       if (!tabUsable(tab)) return false;
-      if (!validateFullBoardUrl(url).ok) return false;
+      const validated = validateFullBoardUrl(url);
+      if (!validated.ok) return false;
       try {
         tab.opener = null;
-        tab.location.href = url;
+        tab.location.href = validated.url;
         return true;
       } catch {
         // A navigation the browser refused: close what is left and let the

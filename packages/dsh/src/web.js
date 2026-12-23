@@ -57,18 +57,22 @@ export function extractServerUrl(text) {
  * before handing a remote-board or launched-server URL to it. Without a base,
  * `new URL` rejects relative values; the protocol check rejects `javascript:`
  * and `mailto:` from a remote-board configuration before they can be clicked.
+ * An explicit `//` authority is required and the parsed href is returned:
+ * `new URL("http:board.example.test/board")` succeeds, but a browser would
+ * resolve that original spelling as a relative path.
  */
 export function httpBoardUrl(raw) {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
   if (trimmed === "") return null;
+  if (!/^https?:\/\//i.test(trimmed)) return null;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return null;
     }
-    if (parsed.hostname === "") return null;
-    return trimmed;
+    if (parsed.host === "") return null;
+    return parsed.href;
   } catch {
     return null;
   }
@@ -80,6 +84,7 @@ export function httpBoardUrl(raw) {
  * `ukb web` is a local-mode verb (the server lives on the machine that owns the
  * store), so a remote board is opened at its own URL instead of being started
  * here. `UKB_SERVER` wins over the config file, exactly as in the CLI.
+ * Both sources are returned in the canonical form `httpBoardUrl` validated.
  *
  * @param {NodeJS.ProcessEnv} env
  * @param {{ server?: unknown } | null | undefined} config
@@ -88,18 +93,20 @@ export function httpBoardUrl(raw) {
 export function remoteWebUrl(env, config) {
   const fromEnv = env.UKB_SERVER?.trim();
   if (fromEnv !== undefined && fromEnv !== "") {
-    if (httpBoardUrl(fromEnv) === null) {
+    const checked = httpBoardUrl(fromEnv);
+    if (checked === null) {
       throw new Error("UKB_SERVER must be an absolute http(s) URL");
     }
-    return fromEnv;
+    return checked;
   }
   const fromConfig =
     typeof config?.server === "string" ? config.server.trim() : "";
   if (fromConfig === "") return null;
-  if (httpBoardUrl(fromConfig) === null) {
+  const checked = httpBoardUrl(fromConfig);
+  if (checked === null) {
     throw new Error('ukb config "server" must be an absolute http(s) URL');
   }
-  return fromConfig;
+  return checked;
 }
 
 /** The codes a stopped launch uses to explain why `start()` rejected. */

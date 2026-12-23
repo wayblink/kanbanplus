@@ -51,10 +51,12 @@ it opens an `about:blank` tab synchronously in the click handler (popup
 blockers only allow that inside the gesture), asks `GET /api/ukb/web`, and the
 Host starts `ukb web` detached (or reuses the server it already started). The
 answer's URL — port and token included, or a configured remote board — must
-parse with `new URL()` as an absolute `http:` or `https:` URL before any tab is
-navigated or any link is rendered; the Host applies the same rule to
-`$UKB_SERVER` and `server` and rejects anything else. A value such as
-`mailto:board@example.test` or `javascript:alert(1)` therefore closes the
+start with an explicit `http://` or `https://` and parse with `new URL()` as an
+absolute http(s) URL before any tab is navigated or any link is rendered; the
+Host applies the same rule to `$UKB_SERVER` and `server`. Both ends pass on the
+parsed `href`, so the browser opens exactly the value that was validated. A
+scheme-only spelling such as `http:board.example.test/board`, as well as
+`mailto:board@example.test` or `javascript:alert(1)`, therefore closes the
 blank tab and shows an error, never reaches `location.href`, and never becomes
 a clickable fallback link.
 

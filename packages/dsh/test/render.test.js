@@ -2540,6 +2540,45 @@ test("a blocked popup shows the Full board URL as a real clickable link", async 
   );
 });
 
+test("a Full board URL that needs normalization is opened and linked by its parsed href", async () => {
+  const raw = "  HTTP://Board.Example.test:80/board?token=abc ";
+  const normalized = new URL(raw.trim()).href;
+  assert.equal(normalized, "http://board.example.test/board?token=abc");
+  const opened = [];
+  const panel = interactivePanel({
+    windowOpen: (...args) => {
+      opened.push(args);
+      return null;
+    },
+    createElement: () => ({ click() {} }),
+    fetch: fullBoardResponse(raw),
+  });
+
+  clickFullBoard(panel.render());
+  await flushPromises();
+  const tree = panel.render();
+
+  assert.deepEqual(
+    opened,
+    [
+      ["about:blank", "_blank"],
+      [normalized, "_blank"],
+    ],
+    "the direct open uses the parsed href rather than the unnormalized response",
+  );
+  const link = elementNodes(tree).find(
+    (node) => node.type === "a" && node.props?.href === normalized,
+  );
+  assert.ok(link, "the fallback link carries the parsed href");
+  assert.equal(link.props.target, "_blank");
+  assert.ok(
+    !elementNodes(tree).some(
+      (node) => node.type === "a" && node.props?.href === raw,
+    ),
+    "the raw response value is never rendered as an anchor",
+  );
+});
+
 test("DSH Desktop opens the full board from the top button in one click", async () => {
   const url = "http://127.0.0.1:7321/?token=abc";
   const opened = [];
@@ -2780,7 +2819,12 @@ test("a pre-opened tab closed before the response falls back to a direct URL att
 });
 
 test("a non-http(s) Full board URL is closed and reported without navigating or linking", async () => {
-  for (const bad of ["mailto:board@example.test", "javascript:alert(1)"]) {
+  for (const bad of [
+    "mailto:board@example.test",
+    "javascript:alert(1)",
+    "http:board.example.test/board",
+    "https:board.example.test/board",
+  ]) {
     for (const hasBlankTab of [true, false]) {
       const opened = [];
       let navigated = false;
