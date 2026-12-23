@@ -562,7 +562,7 @@ async function main() {
         await cdp.evaluate(`JSON.stringify({
           lang: document.documentElement.lang,
           active: document.querySelector('.lang-option.active')?.dataset.route ?? document.querySelector('.lang-option.active')?.dataset.lang,
-          columns: [...document.querySelectorAll('.column-header span:nth-child(2)')].map((e) => e.textContent),
+          columns: [...document.querySelectorAll('.column-header .column-label')].map((e) => e.textContent),
           searchPlaceholder: document.getElementById('filter-q').placeholder,
           newCard: document.getElementById('new-card').textContent,
         })`),

@@ -7,7 +7,7 @@ blocked you. CI spreads those checks across three parallel jobs (`static`,
 `unit`, `browser`) so they report independently; locally they run in the fixed
 order below. Use it before pushing or merging into `main`, so a red build is
 caught on your machine instead of on GitHub. `pnpm verify:fast` runs the same
-sequence minus the two browser checks for quick iteration; it is not a
+sequence minus the three browser checks for quick iteration; it is not a
 replacement for the full run before `main`.
 
 ## First-time setup
@@ -35,7 +35,7 @@ revision.
 | Command              | What it does                                                                            |
 | :------------------- | :-------------------------------------------------------------------------------------- |
 | `pnpm verify`        | Full local CI: all nine steps below, in the order listed                                |
-| `pnpm verify:fast`   | Same sequence, but skips only steps 8–9 (the two browser checks)                        |
+| `pnpm verify:fast`   | Same sequence, but skips only steps 8–10 (the three browser checks)                     |
 | `pnpm hooks:install` | Sets `core.hooksPath` to `.githooks` for this clone; run once per clone, safe to repeat |
 | `git push`           | After `hooks:install`, runs `pnpm verify` before pushing; a failure aborts the push     |
 
@@ -57,6 +57,7 @@ step's exit code and names the step and command in the error line.
 | 7   | unit                                    | `node --test packages/dsh/test/*.test.js`              | Unit tests (second command)     |
 | 8   | browser                                 | `pnpm --filter @wayblink/kanbanplus-web browser-check` | Browser checks (first command)  |
 | 9   | browser                                 | `pnpm --filter @wayblink/kanbanplus-web drag-check`    | Browser checks (second command) |
+| 10  | browser                                 | `pnpm --filter @wayblink/kanbanplus-web bulk-check`    | Browser checks (third command)  |
 
 Node 26 is pinned in `.nvmrc` and enforced by verify's preflight; every CI job's
 `actions/setup-node` pins the same major. The Pi host types cache in the
@@ -68,18 +69,18 @@ exists instead of installing it.
 
 ## Browser checks use Playwright's Chromium only
 
-For steps 8–9, verify resolves Playwright's bundled Chromium (the same lookup
-as CI) and sets `CHROME_PATH` to that executable for both commands, overriding
-any inherited value. It never falls back to a system Chrome installation. If
-the browser binary is missing, verify stops before the browser steps, prints
-the expected path, and tells you to run:
+For steps 8–10, verify resolves Playwright's bundled Chromium (the same lookup
+as CI) and sets `CHROME_PATH` to that executable for all three commands,
+overriding any inherited value. It never falls back to a system Chrome
+installation. If the browser binary is missing, verify stops before the browser
+steps, prints the expected path, and tells you to run:
 
 ```bash
 pnpm exec playwright install chromium
 ```
 
-`drag-check` launches Chromium through Playwright's API, which uses that same
-Playwright Chromium by default.
+`drag-check` and `bulk-check` launch Chromium through Playwright's API, which
+uses that same Playwright Chromium by default.
 
 ## The pre-push hook
 

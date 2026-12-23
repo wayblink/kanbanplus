@@ -112,9 +112,10 @@ jobs:
       # chromium installed above. Relying on the runner's google-chrome broke
       # when that Chrome stopped exposing remote debugging on the shared
       # profile ("chrome did not expose a debugging endpoint").
-      - name: Browser checks (layout, docs, i18n, drag & drop)
+      - name: Browser checks (layout, docs, i18n, bulk selection, drag & drop)
         run: |
           CHROME_PATH=$(cd packages/web && node -e "process.stdout.write(require('playwright').chromium.executablePath())")
           export CHROME_PATH
           pnpm --filter @wayblink/kanbanplus-web browser-check
           pnpm --filter @wayblink/kanbanplus-web drag-check
+          pnpm --filter @wayblink/kanbanplus-web bulk-check

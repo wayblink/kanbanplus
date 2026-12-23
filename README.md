@@ -203,7 +203,7 @@ Run the installer from the repository you want your agent to work on (`--dry-run
 
 ```bash
 pnpm verify        # full local CI: every check CI runs, one after another
-pnpm verify:fast   # same steps, skipping only the two browser checks
+pnpm verify:fast   # same steps, skipping only the three browser checks
 ```
 
 Use Node 26 (pinned in `.nvmrc`). On a fresh checkout, run

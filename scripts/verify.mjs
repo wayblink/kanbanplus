@@ -5,7 +5,7 @@
  * unit, browser); this script keeps a single ordered sequence.
  *
  *   node scripts/verify.mjs           # full run, including browser checks
- *   node scripts/verify.mjs --fast    # skip only the two browser checks
+ *   node scripts/verify.mjs --fast    # skip only the three browser checks
  *
  * Every step prints its title and command. A failed step makes this script
  * exit with that step's own exit code, so a pre-push hook or CI log can tell
@@ -78,6 +78,10 @@ const browserSteps = [
     title: "Drag & drop check",
     command: "pnpm --filter @wayblink/kanbanplus-web drag-check",
   },
+  {
+    title: "Bulk selection check",
+    command: "pnpm --filter @wayblink/kanbanplus-web bulk-check",
+  },
 ];
 
 function playwrightChromium() {
@@ -147,7 +151,7 @@ const firstBrowserStep = FAST ? null : browserSteps[0];
 const totalStarted = Date.now();
 
 console.log(
-  `KanbanPlus verify — ${FAST ? "fast (two browser checks skipped)" : "full (same checks as CI)"}`,
+  `KanbanPlus verify — ${FAST ? "fast (three browser checks skipped)" : "full (same checks as CI)"}`,
 );
 console.log(`Node v${actualNode} · .nvmrc ${node.wanted} · ${ROOT}`);
 

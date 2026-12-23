@@ -1273,6 +1273,24 @@ export const I18N = {
     "column.showRest": "show the other {n}",
     "column.showLess": "show less",
     "column.empty": "nothing here",
+    "bulk.region": "Bulk actions",
+    "bulk.selected": "{n} selected",
+    "bulk.selectCard": "Select card #{id}",
+    "bulk.selectColumn": "Select all shown cards in {column}",
+    "bulk.moveTo": "Move to…",
+    "bulk.move": "Move",
+    "bulk.delete": "Delete selected",
+    "bulk.clear": "Clear selection",
+    "bulk.confirmDeleteOne": "Delete the selected card? This cannot be undone.",
+    "bulk.confirmDeleteMany":
+      "Delete the {n} selected cards? This cannot be undone.",
+    "bulk.movedOne": "Moved 1 card",
+    "bulk.movedMany": "Moved {n} cards",
+    "bulk.deletedOne": "Deleted 1 card",
+    "bulk.deletedMany": "Deleted {n} cards",
+    "bulk.alreadyThere": "Selected cards are already in that column",
+    "bulk.partialMoved": "{done} moved, {failed} failed",
+    "bulk.partialDeleted": "{done} deleted, {failed} failed",
     "board.loading": "Loading the board…",
     "board.loadFailed": "Could not load the board.",
     "board.retry": "Retry",
@@ -1559,6 +1577,23 @@ export const I18N = {
     "column.showRest": "显示其余 {n} 张",
     "column.showLess": "收起",
     "column.empty": "暂无卡片",
+    "bulk.region": "批量操作",
+    "bulk.selected": "已选 {n} 张",
+    "bulk.selectCard": "选择卡片 #{id}",
+    "bulk.selectColumn": "全选 {column} 列当前显示的卡片",
+    "bulk.moveTo": "移动到…",
+    "bulk.move": "移动",
+    "bulk.delete": "删除所选",
+    "bulk.clear": "清除选择",
+    "bulk.confirmDeleteOne": "删除选中的卡片？此操作无法撤销。",
+    "bulk.confirmDeleteMany": "删除选中的 {n} 张卡片？此操作无法撤销。",
+    "bulk.movedOne": "已移动 1 张卡片",
+    "bulk.movedMany": "已移动 {n} 张卡片",
+    "bulk.deletedOne": "已删除 1 张卡片",
+    "bulk.deletedMany": "已删除 {n} 张卡片",
+    "bulk.alreadyThere": "所选卡片已在该列",
+    "bulk.partialMoved": "已移动 {done} 张，失败 {failed} 张",
+    "bulk.partialDeleted": "已删除 {done} 张，失败 {failed} 张",
     "board.loading": "正在加载看板…",
     "board.loadFailed": "看板加载失败。",
     "board.retry": "重试",
@@ -2439,6 +2474,7 @@ function startApp() {
     docs: document.getElementById("docs"),
     events: document.getElementById("events"),
     boardControls: document.getElementById("board-controls"),
+    boardBulk: document.getElementById("board-bulk"),
     filterQ: document.getElementById("filter-q"),
     filters: document.getElementById("filters"),
     filterProject: document.getElementById("filter-project"),
@@ -2471,6 +2507,14 @@ function startApp() {
     },
     /** Columns the user has expanded past their collapsed preview. */
     expanded: new Set(),
+    /** Card ids the user has ticked on the board. Only rendered cards qualify. */
+    selection: new Set(),
+    /** Target column picked in the bulk bar, kept across selection changes. */
+    bulkTarget: "",
+    /** A bulk request is in flight: selection controls wait for it to settle. */
+    bulkBusy: false,
+    /** The last partial-failure summary, rendered in the current language. */
+    bulkNotice: null,
     /** The card page: which card it is showing, and whether it has loaded. */
     openCardId: null,
     cardPageFor: null,
@@ -2478,6 +2522,8 @@ function startApp() {
     /** The board hash to return to when the card page is closed. */
     cardReturnHash: "",
     dragCardId: null,
+    /** Ids dragged together: the selection when a selected card is dragged. */
+    dragIds: [],
     route: currentRoute(),
     lang: loadLanguage(),
     /** EventSource health for the cockpit's freshness badge. */
@@ -2626,6 +2672,15 @@ function startApp() {
     const onDocs = state.route === "docs";
     const onEvents = state.route === "events";
     const onCard = state.route === "card";
+
+    // Selection belongs to the board. Leaving it must not leave a bar behind
+    // or let a later action touch cards the reader is no longer looking at.
+    if (state.route !== "board") {
+      state.selection.clear();
+      state.bulkTarget = "";
+      state.bulkNotice = null;
+      els.boardBulk.hidden = true;
+    }
 
     els.board.hidden = state.route !== "board";
     els.insights.hidden = state.route !== "insights";
@@ -3066,16 +3121,28 @@ function startApp() {
 
       const header = document.createElement("div");
       header.className = "column-header";
+      const selectAll = document.createElement("input");
+      selectAll.type = "checkbox";
+      selectAll.className = "column-select";
+      selectAll.setAttribute(
+        "aria-label",
+        t("bulk.selectColumn", { column: t(`column.${column.id}`) }),
+      );
+      selectAll.addEventListener("change", () => {
+        if (state.bulkBusy) return;
+        setColumnSelection(column.id, selectAll.checked);
+      });
       const dot = document.createElement("span");
       dot.className = "dot";
       const label = document.createElement("span");
+      label.className = "column-label";
       label.textContent = t(`column.${column.id}`);
       const count = document.createElement("span");
       count.className = "count";
       count.textContent = String(
         visible.filter((card) => card.state === column.id).length,
       );
-      header.append(dot, label, count);
+      header.append(selectAll, dot, label, count);
 
       const list = document.createElement("div");
       list.className = "card-list";
@@ -3129,6 +3196,10 @@ function startApp() {
     }
 
     settleGists();
+    // Filters, columning and live refreshes can remove a ticked card. Keep the
+    // selection to what is actually on screen now, then mirror it in the DOM.
+    pruneSelectionToRendered();
+    syncSelectionUI();
   }
 
   /** The first-load state: a spinner, or an error with a retry. */
@@ -3224,6 +3295,21 @@ function startApp() {
     const head = document.createElement("div");
     head.className = "card-head";
 
+    // Selection sits with the id so it reads as part of the card's heading.
+    // It stops clicks and keys from opening the card: ticking is not opening.
+    const select = document.createElement("input");
+    select.type = "checkbox";
+    select.className = "card-select";
+    select.checked = state.selection.has(card.id);
+    select.disabled = state.bulkBusy;
+    select.setAttribute("aria-label", t("bulk.selectCard", { id: card.id }));
+    select.title = t("bulk.selectCard", { id: card.id });
+    select.addEventListener("click", (event) => event.stopPropagation());
+    select.addEventListener("change", () => {
+      if (state.bulkBusy) return;
+      setCardSelected(card.id, select.checked);
+    });
+
     const id = document.createElement("span");
     id.className = "card-id";
     id.textContent = `#${card.id}`;
@@ -3232,7 +3318,7 @@ function startApp() {
     title.className = "card-title";
     title.textContent = card.title;
 
-    head.append(id, title);
+    head.append(select, id, title);
 
     // The gist, when the card has a body to gist. A body-less card stays a
     // two-line card: an empty placeholder would be a lie about the card.
@@ -3332,8 +3418,17 @@ function startApp() {
       meta,
     );
 
-    element.addEventListener("click", () => openCard(card.id));
+    element.classList.toggle("selected", state.selection.has(card.id));
+    element.addEventListener("click", (event) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest(".card-select")
+      )
+        return;
+      openCard(card.id);
+    });
     element.addEventListener("keydown", (event) => {
+      if (event.target !== element) return;
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         openCard(card.id);
@@ -3341,13 +3436,27 @@ function startApp() {
     });
     element.addEventListener("dragstart", (event) => {
       state.dragCardId = card.id;
-      element.classList.add("dragging");
+      // Dragging a ticked card drags the ticked set; an unticked card travels
+      // alone without disturbing the selection.
+      state.dragIds =
+        state.selection.has(card.id) && state.selection.size > 1
+          ? [...state.selection]
+          : [card.id];
+      for (const dragged of state.dragIds) {
+        const target = els.board.querySelector(
+          `.card[data-card-id="${dragged}"]`,
+        );
+        target?.classList.add("dragging");
+      }
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("text/plain", String(card.id));
     });
     element.addEventListener("dragend", () => {
       state.dragCardId = null;
-      element.classList.remove("dragging");
+      state.dragIds = [];
+      for (const dragged of els.board.querySelectorAll(".card.dragging")) {
+        dragged.classList.remove("dragging");
+      }
       for (const column of els.board.querySelectorAll(".column")) {
         column.classList.remove("drop-target");
       }
@@ -3379,6 +3488,17 @@ function startApp() {
         event.dataTransfer.getData("text/plain") || state.dragCardId,
       );
       if (!Number.isInteger(id) || id <= 0) return;
+      const dragging = state.dragIds.length > 0 ? state.dragIds : [id];
+      // Dropping a selection on the column it already lives in is a no-op, not
+      // a reason to throw the tick marks away.
+      if (dragging.every((cardId) => findCard(cardId)?.state === column))
+        return;
+      // A ticked card (or a group of them) goes through the same batch path
+      // as the bar, so partial failures report and stay selected identically.
+      if (dragging.length > 1 || state.selection.has(id)) {
+        await bulkMove(dragging, column);
+        return;
+      }
       const card = state.cards.find((entry) => entry.id === id);
       if (!card || card.state === column) return;
       await transition(
@@ -3486,6 +3606,285 @@ function startApp() {
       toast(error.message, "error");
       await refresh(); // the server is the source of truth
     }
+  }
+
+  /* --------------------------- board selection ----------------------- */
+
+  /** Tick or untick one card and redraw only the selection-dependent UI. */
+  function setCardSelected(id, selected) {
+    if (state.bulkBusy) return;
+    if (selected) state.selection.add(id);
+    else state.selection.delete(id);
+    state.bulkNotice = null;
+    syncSelectionUI();
+  }
+
+  /** A column's select-all covers exactly the cards that column renders. */
+  function setColumnSelection(column, selected) {
+    if (state.bulkBusy) return;
+    const section = els.board.querySelector(`.column[data-column="${column}"]`);
+    if (!section) return;
+    for (const element of section.querySelectorAll(".card")) {
+      const id = Number(element.dataset.cardId);
+      if (selected) state.selection.add(id);
+      else state.selection.delete(id);
+    }
+    state.bulkNotice = null;
+    syncSelectionUI();
+  }
+
+  /** Drop ids that left the board, the filter, or a collapsed preview. */
+  function pruneSelectionToRendered() {
+    const rendered = new Set();
+    for (const element of els.board.querySelectorAll(".card")) {
+      rendered.add(Number(element.dataset.cardId));
+    }
+    for (const id of [...state.selection]) {
+      if (!rendered.has(id)) state.selection.delete(id);
+    }
+    if (state.selection.size === 0) {
+      state.bulkTarget = "";
+      state.bulkNotice = null;
+    }
+  }
+
+  /** Mirror the selection on checkboxes, tri-state column boxes and the bar. */
+  function syncSelectionUI() {
+    for (const element of els.board.querySelectorAll(".card")) {
+      const id = Number(element.dataset.cardId);
+      const selected = state.selection.has(id);
+      element.classList.toggle("selected", selected);
+      const box = element.querySelector(".card-select");
+      if (box) {
+        box.checked = selected;
+        box.disabled = state.bulkBusy;
+      }
+    }
+    for (const section of els.board.querySelectorAll(".column")) {
+      const ids = [...section.querySelectorAll(".card")].map((element) =>
+        Number(element.dataset.cardId),
+      );
+      const chosen = ids.filter((id) => state.selection.has(id)).length;
+      const box = section.querySelector(".column-select");
+      if (!box) continue;
+      box.checked = ids.length > 0 && chosen === ids.length;
+      box.indeterminate = chosen > 0 && chosen < ids.length;
+      box.disabled = state.bulkBusy || ids.length === 0;
+    }
+    renderBulkBar();
+  }
+
+  /** Build the action bar. Rebuilt whenever the selection or language changes. */
+  function renderBulkBar() {
+    const bar = els.boardBulk;
+    const count = state.selection.size;
+    bar.hidden = state.route !== "board" || count === 0;
+    bar.textContent = "";
+    if (bar.hidden) return;
+    bar.setAttribute("aria-label", t("bulk.region"));
+
+    const label = document.createElement("span");
+    label.className = "bulk-count";
+    label.setAttribute("role", "status");
+    label.setAttribute("aria-live", "polite");
+    label.textContent = t("bulk.selected", { n: count });
+
+    const select = document.createElement("select");
+    select.className = "bulk-target";
+    select.setAttribute("aria-label", t("bulk.moveTo"));
+    select.disabled = state.bulkBusy;
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = t("bulk.moveTo");
+    select.append(placeholder);
+    for (const column of COLUMNS) {
+      const option = document.createElement("option");
+      option.value = column.id;
+      option.textContent = t(`column.${column.id}`);
+      select.append(option);
+    }
+    select.value = COLUMNS.some((column) => column.id === state.bulkTarget)
+      ? state.bulkTarget
+      : "";
+
+    const move = document.createElement("button");
+    move.type = "button";
+    move.className = "secondary bulk-move";
+    move.textContent = t("bulk.move");
+    move.disabled = state.bulkBusy || select.value === "";
+    select.addEventListener("change", () => {
+      state.bulkTarget = select.value;
+      move.disabled = state.bulkBusy || select.value === "";
+    });
+    move.addEventListener("click", () => {
+      if (!select.value || state.bulkBusy) return;
+      void bulkMove([...state.selection], select.value);
+    });
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "secondary bulk-delete";
+    del.textContent = t("bulk.delete");
+    del.disabled = state.bulkBusy;
+    del.addEventListener("click", () => void bulkDelete([...state.selection]));
+
+    const clear = document.createElement("button");
+    clear.type = "button";
+    clear.className = "bulk-clear";
+    clear.textContent = t("bulk.clear");
+    clear.disabled = state.bulkBusy;
+    clear.addEventListener("click", () => {
+      state.selection.clear();
+      state.bulkTarget = "";
+      state.bulkNotice = null;
+      syncSelectionUI();
+    });
+
+    bar.append(label, select, move, del, clear);
+
+    if (state.bulkNotice) {
+      const notice = document.createElement("div");
+      notice.className = `bulk-notice ${state.bulkNotice.kind}`;
+      notice.setAttribute(
+        "role",
+        state.bulkNotice.kind === "error" ? "alert" : "status",
+      );
+      notice.textContent = bulkFailureText(
+        state.bulkNotice.done,
+        state.bulkNotice.failures,
+        state.bulkNotice.key,
+      );
+      bar.append(notice);
+    }
+  }
+
+  /**
+   * Format the failure detail once for bar and toast. The first three keep the
+   * message readable; the count makes clear how many sit behind the ellipsis.
+   */
+  function bulkFailureText(done, failures, key) {
+    const listed = failures
+      .slice(0, 3)
+      .map((failure) => `#${failure.id}: ${failure.message}`)
+      .join(" · ");
+    const more = failures.length > 3 ? " …" : "";
+    return `${t(key, { done, failed: failures.length })} — ${listed}${more}`;
+  }
+
+  async function bulkMove(ids, column) {
+    if (state.bulkBusy) return;
+    const targets = [...new Set(ids)].filter((id) => findCard(id));
+    if (targets.length === 0) return;
+    const endpoint = actionForColumn(column);
+    const body = column === "someday" ? { to: "someday" } : {};
+    state.bulkBusy = true;
+    state.bulkNotice = null;
+    syncSelectionUI();
+    const succeeded = [];
+    const failures = [];
+    let moved = 0;
+    for (const id of targets) {
+      const card = findCard(id);
+      if (card?.state === column) {
+        succeeded.push(id);
+        continue;
+      }
+      try {
+        await api(`/api/cards/${id}/${endpoint}`, { method: "POST", body });
+        succeeded.push(id);
+        moved += 1;
+      } catch (error) {
+        failures.push({
+          id,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    for (const id of succeeded) state.selection.delete(id);
+    try {
+      await refresh();
+    } finally {
+      state.bulkBusy = false;
+    }
+
+    if (failures.length > 0) {
+      state.bulkNotice = {
+        kind: "error",
+        key: "bulk.partialMoved",
+        done: moved,
+        failures,
+      };
+      toast(bulkFailureText(moved, failures, state.bulkNotice.key), "error");
+      state.bulkTarget = column;
+    } else {
+      state.bulkNotice = null;
+      state.bulkTarget = "";
+      if (moved > 0) {
+        toast(
+          moved === 1 ? t("bulk.movedOne") : t("bulk.movedMany", { n: moved }),
+        );
+      } else {
+        toast(t("bulk.alreadyThere"));
+      }
+    }
+    syncSelectionUI();
+  }
+
+  async function bulkDelete(ids) {
+    if (state.bulkBusy) return;
+    const targets = [...new Set(ids)].filter((id) => findCard(id));
+    if (targets.length === 0) return;
+    const prompt =
+      targets.length === 1
+        ? t("bulk.confirmDeleteOne")
+        : t("bulk.confirmDeleteMany", { n: targets.length });
+    if (!window.confirm(prompt)) return;
+    state.bulkBusy = true;
+    state.bulkNotice = null;
+    syncSelectionUI();
+    const succeeded = [];
+    const failures = [];
+    for (const id of targets) {
+      try {
+        await api(`/api/cards/${id}`, { method: "DELETE" });
+        succeeded.push(id);
+      } catch (error) {
+        failures.push({
+          id,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    for (const id of succeeded) state.selection.delete(id);
+    try {
+      await refresh();
+    } finally {
+      state.bulkBusy = false;
+    }
+
+    if (failures.length > 0) {
+      state.bulkNotice = {
+        kind: "error",
+        key: "bulk.partialDeleted",
+        done: succeeded.length,
+        failures,
+      };
+      toast(
+        bulkFailureText(succeeded.length, failures, state.bulkNotice.key),
+        "error",
+      );
+    } else {
+      state.bulkNotice = null;
+      state.bulkTarget = "";
+      if (succeeded.length > 0) {
+        toast(
+          succeeded.length === 1
+            ? t("bulk.deletedOne")
+            : t("bulk.deletedMany", { n: succeeded.length }),
+        );
+      }
+    }
+    syncSelectionUI();
   }
 
   /* ------------------------------ card page --------------------------- */
