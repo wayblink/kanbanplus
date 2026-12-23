@@ -221,10 +221,13 @@ export function apply(ctx, rowConfig = {}) {
     agents: ctx.agents,
     logger: ctx.logger,
   });
-  runtimeReporter.start();
   // The reporter unrefs its own interval so it cannot keep the process alive;
   // this effect cleans up the timer and clears only this Host's own writer.
+  // Register it before start(): the initial synchronous report() runs host
+  // code that can re-enter unload, and a later effect registration failure
+  // must not orphan the reporter.
   ctx.effect(() => () => runtimeReporter.dispose());
+  runtimeReporter.start();
 
   /** @param {readonly string[]} argv @param {AbortSignal | undefined} signal */
   const invoke = async (argv, signal) => {

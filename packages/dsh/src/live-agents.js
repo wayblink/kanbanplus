@@ -275,6 +275,8 @@ export function createDshRuntimeReporter(options = {}) {
   let hasPublished = false;
   let disposed = false;
   let warned = false;
+  let inFlightWrite = false;
+  let cleared = false;
 
   /** @param {unknown} error */
   const warn = (error) => {
@@ -305,12 +307,30 @@ export function createDshRuntimeReporter(options = {}) {
   };
 
   /**
+   * Write this writer's empty snapshot once, after a non-empty snapshot may
+   * already be on disk. The latch makes repeated dispose() calls and late
+   * polls harmless.
+   */
+  const clearOwnSnapshot = () => {
+    if (cleared) return;
+    cleared = true;
+    try {
+      // Empty agents is the shared "writer cleared" protocol; never delete or
+      // rewrite another harness's or another DSH instance's writer.
+      write(dirOf(), runtimeAgentsSnapshot(writerId, [], now()));
+    } catch (error) {
+      warn(error);
+    }
+  };
+
+  /**
    * Poll once and replace this writer's snapshot. Returns whether a snapshot
    * was written. Missing Host API is silently skipped (there is nothing to
    * report); real list/write failures are contained and warned once.
    */
   const report = () => {
     if (disposed) return false;
+    let writeStarted = false;
     try {
       const service = options.agents;
       if (
@@ -321,12 +341,32 @@ export function createDshRuntimeReporter(options = {}) {
         return false;
       }
       const snapshot = runtimeAgentsSnapshot(writerId, service.list(), now());
-      write(dirOf(), snapshot);
+      // service.list() and now() are host callbacks: they may synchronously
+      // unload the plugin (dispose()). Never publish a sample collected across
+      // that boundary, and never mark a disposed writer as published.
+      if (disposed) return false;
+      inFlightWrite = true;
+      writeStarted = true;
+      try {
+        write(dirOf(), snapshot);
+      } finally {
+        inFlightWrite = false;
+      }
+      if (disposed) {
+        // dispose() re-entered inside write(): it could not clear while this
+        // write owned the file, and the write may just have put non-empty
+        // agents on disk. Clear now that the write has returned.
+        clearOwnSnapshot();
+        return false;
+      }
       hasPublished = true;
       warned = false;
       return true;
     } catch (error) {
+      // A write that threw after re-entering dispose() may still have reached
+      // disk; its report() must not leave non-empty agents behind either.
       warn(error);
+      if (disposed && writeStarted) clearOwnSnapshot();
       return false;
     }
   };
@@ -339,6 +379,13 @@ export function createDshRuntimeReporter(options = {}) {
     report();
     if (disposed || timer !== null) return;
     timer = schedule(report, intervalMs);
+    // A host-provided scheduler may synchronously unload the plugin while
+    // scheduling; never leave that just-created timer behind.
+    if (disposed) {
+      unschedule(timer);
+      timer = null;
+      return;
+    }
     timer?.unref?.();
   };
 
@@ -349,14 +396,11 @@ export function createDshRuntimeReporter(options = {}) {
       unschedule(timer);
       timer = null;
     }
+    // A write in flight owns the file until it returns; report() clears the
+    // writer as soon as that write settles.
+    if (inFlightWrite) return;
     if (!hasPublished) return;
-    try {
-      // Empty agents is the shared "writer cleared" protocol; never delete or
-      // rewrite another harness's or another DSH instance's writer.
-      write(dirOf(), runtimeAgentsSnapshot(writerId, [], now()));
-    } catch (error) {
-      warn(error);
-    }
+    clearOwnSnapshot();
   };
 
   return { writerId, start, report, dispose };

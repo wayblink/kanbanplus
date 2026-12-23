@@ -8,8 +8,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
 import test from "node:test";
 
 import {
@@ -34,6 +35,22 @@ import {
   runtimeSnapshotPath as sharedRuntimeSnapshotPath,
   writeRuntimeAgentSnapshot as writeSharedRuntimeAgentSnapshot,
 } from "../../telemetry/src/index.ts";
+
+// index.js imports the Host's tools package for `defineTool`; the wiring test
+// below only needs `apply()` to run, so a tiny stub is enough.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "@deepseek-ai/dsh-tools") {
+      return {
+        url: `data:text/javascript,${encodeURIComponent("export function defineTool(value) { return value; }")}`,
+        shortCircuit: true,
+      };
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+const { apply } = await import("../index.js");
 
 const T0 = new Date("2026-12-23T08:00:00.000Z");
 
@@ -389,6 +406,61 @@ test("the local writer is byte-for-byte identical to the shared telemetry writer
   }
 });
 
+test("boundary writer ids resolve to the same contained path in both writers", () => {
+  const localDir = mkdtempSync(join(tmpdir(), "kp-dsh-boundary-"));
+  const sharedDir = mkdtempSync(join(tmpdir(), "kp-dsh-boundary-"));
+  const writerIds = [
+    "DSH:4242:MiXeD-Case",
+    "dsh:1:slash/and\\backslash",
+    "../../etc/passwd",
+    "dsh:2:中文-😀-é",
+    "..%2F..%2Fsecret",
+    "dsh:3:--..--",
+  ];
+  try {
+    for (const writerId of writerIds) {
+      const localPath = runtimeSnapshotPath(localDir, writerId);
+      const sharedPath = sharedRuntimeSnapshotPath(sharedDir, writerId);
+      assert.equal(basename(localPath), basename(sharedPath), writerId);
+      assert.equal(
+        relative(localDir, localPath),
+        relative(sharedDir, sharedPath),
+        writerId,
+      );
+      // Traversal characters in the id can never escape runtime-agents/.
+      assert.equal(
+        relative(join(localDir, ".ukb", "runtime-agents"), localPath),
+        basename(localPath),
+        writerId,
+      );
+      const snapshot = runtimeSnapshot(writerId, "dsh", [
+        runtimeAgent("main-1"),
+      ]);
+      const writtenLocal = writeLocalRuntimeAgentSnapshot(localDir, snapshot);
+      const writtenShared = writeSharedRuntimeAgentSnapshot(
+        sharedDir,
+        snapshot,
+      );
+      assert.equal(writtenLocal, localPath, writerId);
+      assert.equal(writtenShared, sharedPath, writerId);
+      assert.equal(
+        readFileSync(writtenLocal, "utf8"),
+        readFileSync(writtenShared, "utf8"),
+        writerId,
+      );
+    }
+    assert.deepEqual(readdirSync(localDir), [".ukb"]);
+    assert.deepEqual(readdirSync(sharedDir), [".ukb"]);
+    assert.equal(
+      readdirSync(join(localDir, ".ukb", "runtime-agents")).length,
+      writerIds.length,
+    );
+  } finally {
+    rmSync(localDir, { recursive: true, force: true });
+    rmSync(sharedDir, { recursive: true, force: true });
+  }
+});
+
 test("the reporter writes only its own neutral writer and never the legacy file", () => {
   const dir = mkdtempSync(join(tmpdir(), "kp-live-"));
   try {
@@ -513,6 +585,194 @@ test("dispose stops the heartbeat and clears only this writer", () => {
     reporter.dispose();
     assert.equal(clears, 1);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("report aborts without writing when dispose re-enters during list", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kp-live-"));
+  try {
+    const writes = [];
+    let reporter;
+    reporter = createDshRuntimeReporter({
+      dir,
+      writerId: "dsh:11:reenter-list",
+      agents: {
+        list: () => {
+          reporter.dispose();
+          return [fakeAgent({ id: "main-1" })];
+        },
+      },
+      write(target, snapshot) {
+        writes.push(snapshot);
+        return writeLocalRuntimeAgentSnapshot(target, snapshot);
+      },
+    });
+    try {
+      // The late list() result must not be written after the writer was
+      // disposed inside the host callback.
+      assert.equal(reporter.report(), false);
+      assert.deepEqual(writes, []);
+      assert.equal(
+        existsSync(runtimeSnapshotPath(dir, reporter.writerId)),
+        false,
+      );
+      // A second poll after disposal is still a no-op.
+      assert.equal(reporter.report(), false);
+      assert.deepEqual(writes, []);
+    } finally {
+      reporter.dispose();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("dispose during the first write leaves an empty writer snapshot", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kp-live-"));
+  try {
+    const writtenAgentCounts = [];
+    let reporter;
+    reporter = createDshRuntimeReporter({
+      dir,
+      writerId: "dsh:12:reenter-write",
+      agents: { list: () => [fakeAgent({ id: "main-1" })] },
+      write(target, snapshot) {
+        writtenAgentCounts.push(snapshot.agents.length);
+        if (writtenAgentCounts.length === 1) {
+          // The in-flight write already owns the file, so dispose() cannot
+          // clear it synchronously; report() must clear once write() returns.
+          reporter.dispose();
+        }
+        return writeLocalRuntimeAgentSnapshot(target, snapshot);
+      },
+    });
+    try {
+      assert.equal(reporter.report(), false);
+      assert.deepEqual(writtenAgentCounts, [1, 0]);
+      const onDisk = JSON.parse(
+        readFileSync(runtimeSnapshotPath(dir, reporter.writerId), "utf8"),
+      );
+      assert.equal(onDisk.writerId, reporter.writerId);
+      assert.deepEqual(onDisk.agents, []);
+      assert.equal(reporter.report(), false);
+      assert.deepEqual(writtenAgentCounts, [1, 0]);
+    } finally {
+      reporter.dispose();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("index.js apply registers cleanup before starting the reporter and keeps the cockpit route", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kp-dsh-apply-"));
+  const previousDir = process.env.UKB_DIR;
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+  const intervals = [];
+  const cleared = [];
+  let unrefs = 0;
+  let effectsCount = 0;
+  let firstListEffectCount = null;
+  const events = [];
+  const disposers = [];
+  const routes = new Map();
+  const tools = [];
+  const ctx = {
+    logger: { info() {}, warn() {} },
+    agents: {
+      list: () => {
+        events.push("list");
+        if (firstListEffectCount === null) firstListEffectCount = effectsCount;
+        return [fakeAgent({ id: "main-1" })];
+      },
+    },
+    effect(fn) {
+      effectsCount += 1;
+      events.push("effect");
+      const dispose = fn();
+      if (typeof dispose === "function") disposers.push(dispose);
+      return dispose;
+    },
+    tools: {
+      register(tool) {
+        tools.push(tool);
+        return () => {};
+      },
+    },
+    get() {
+      return undefined;
+    },
+    inject(_names, callback) {
+      callback({
+        webServer: {
+          register(route) {
+            routes.set(route.path, route);
+            return () => {};
+          },
+        },
+      });
+    },
+  };
+
+  process.env.UKB_DIR = dir;
+  globalThis.setInterval = (callback, ms) => {
+    const handle = {
+      callback,
+      ms,
+      unref: () => {
+        unrefs += 1;
+      },
+    };
+    intervals.push(handle);
+    return handle;
+  };
+  globalThis.clearInterval = (handle) => {
+    cleared.push(handle);
+  };
+  try {
+    apply(ctx, { ukb_path: process.execPath });
+
+    // The runtime cleanup effect must already exist when start() triggers its
+    // first synchronous list: an unload or effect error during startup can
+    // then never leave an orphaned timer/writer.
+    assert.equal(firstListEffectCount, 1, events.join(","));
+    assert.equal(events[0], "effect");
+    assert.equal(intervals.length, 1);
+    assert.equal(intervals[0].ms, LIVE_AGENTS_INTERVAL_MS);
+    assert.equal(unrefs, 1);
+
+    const snapshotDir = join(dir, ".ukb", "runtime-agents");
+    const files = readdirSync(snapshotDir);
+    assert.equal(files.length, 1);
+    const path = join(snapshotDir, files[0]);
+    const live = JSON.parse(readFileSync(path, "utf8"));
+    assert.equal(live.source, "dsh");
+    assert.deepEqual(
+      live.agents.map((agent) => agent.agentId),
+      ["main-1"],
+    );
+
+    assert.ok(routes.has("/api/ukb/cockpit"));
+    assert.ok(routes.has("/api/ukb/board"));
+    assert.ok(routes.has("/api/ukb/card"));
+    assert.ok(routes.has("/api/ukb/web"));
+    assert.equal(tools.length, 1);
+    assert.equal(tools[0].name, "ukb");
+
+    // The first registered effect owns the reporter: unloading stops its
+    // interval and clears only this Host's writer.
+    assert.equal(typeof disposers[0], "function");
+    disposers[0]();
+    assert.deepEqual(cleared, [intervals[0]]);
+    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).agents, []);
+  } finally {
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+    if (previousDir === undefined) delete process.env.UKB_DIR;
+    else process.env.UKB_DIR = previousDir;
+    for (const dispose of disposers) dispose();
     rmSync(dir, { recursive: true, force: true });
   }
 });
