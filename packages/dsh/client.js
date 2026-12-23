@@ -3801,7 +3801,7 @@ window.__ModuleLoader__.load({
   background: var(--kp-tip-surface, var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.95))));
   box-shadow: 0 14px 36px rgba(15, 23, 42, 0.24);
   color: var(--kp-tip-text, var(--dsw-alias-label-primary, #f8fafc));
-  pointer-events: none;
+  pointer-events: auto;
 }
 .kp-cockpit .kp-tip-top {
   display: flex;
@@ -4440,6 +4440,9 @@ window.__ModuleLoader__.load({
       setHiddenActions,
       tip,
       setTip,
+      keepScatterTipOpen,
+      closeScatterTipSoon,
+      closeScatterTip,
       rangeControls,
       collapsed = false,
       setCollapsed,
@@ -4501,7 +4504,7 @@ window.__ModuleLoader__.load({
       const timeZone = localTimeZone();
 
       const toggleAction = (key) => {
-        setTip(null);
+        closeScatterTip();
         setHiddenActions((current) => {
           const next = new Set(current instanceof Set ? current : []);
           if (next.has(key)) next.delete(key);
@@ -4886,6 +4889,7 @@ window.__ModuleLoader__.load({
          * above, and it clamps horizontally to the visible scroll area.
          */
         const showTip = (event, entry) => {
+          keepScatterTipOpen();
           const TIP_WIDTH = 300;
           const TIP_GAP = 10;
           const TIP_EDGE = 8;
@@ -5196,21 +5200,27 @@ window.__ModuleLoader__.load({
                 role: "button",
                 "aria-label": label,
                 style: hiddenDot ? { display: "none" } : undefined,
-                onMouseEnter: (event) => showTip(event, entry),
-                onMouseLeave: () => setTip(null),
-                onFocus: (event) => showTip(event, entry),
-                onBlur: () => setTip(null),
+                onMouseEnter: (event) => {
+                  keepScatterTipOpen();
+                  showTip(event, entry);
+                },
+                onMouseLeave: (event) => closeScatterTipSoon(event),
+                onFocus: (event) => {
+                  keepScatterTipOpen();
+                  showTip(event, entry);
+                },
+                onBlur: (event) => closeScatterTipSoon(event),
                 onKeyDown: (event) => {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault?.();
-                    setTip(null);
+                    closeScatterTip();
                     if (typeof onOpenCard === "function") {
                       onOpenCard(item.cardId);
                     }
                   }
                 },
                 onClick: () => {
-                  setTip(null);
+                  closeScatterTip();
                   if (typeof onOpenCard === "function") {
                     onOpenCard(item.cardId);
                   }
@@ -5276,7 +5286,12 @@ window.__ModuleLoader__.load({
             {
               className: "kp-scatter-tooltip",
               role: "tooltip",
+              tabIndex: 0,
               style: tipStyle,
+              onMouseEnter: () => keepScatterTipOpen(),
+              onMouseLeave: (event) => closeScatterTipSoon(event),
+              onFocus: () => keepScatterTipOpen(),
+              onBlur: (event) => closeScatterTipSoon(event),
             },
             h(
               "div",
@@ -5590,6 +5605,50 @@ window.__ModuleLoader__.load({
       // existing hook slots keep their order.
       const [hiddenActions, setHiddenActions] = useState(() => new Set());
       const [tip, setTip] = useState(null);
+      // A tooltip capped to a short viewport has to be reachable by the
+      // pointer so its overflow can be scrolled. Leaving the dot keeps the tip
+      // open for a short grace period; entering the tip (or moving focus into
+      // it) cancels the close, and scrolling the board closes it at once.
+      const scatterTipTimer = useRef(null);
+      const cancelScatterTipClose = useCallback(() => {
+        if (scatterTipTimer.current !== null) {
+          clearTimeout(scatterTipTimer.current);
+          scatterTipTimer.current = null;
+        }
+      }, []);
+      const closeScatterTip = useCallback(() => {
+        cancelScatterTipClose();
+        setTip(null);
+      }, [cancelScatterTipClose]);
+      const keepScatterTipOpen = useCallback(() => {
+        cancelScatterTipClose();
+      }, [cancelScatterTipClose]);
+      const closeScatterTipSoon = useCallback(
+        (event) => {
+          const related = event?.relatedTarget;
+          if (
+            related &&
+            typeof related.closest === "function" &&
+            (related.closest(".kp-scatter-tooltip") ||
+              related.closest("[data-dot]"))
+          ) {
+            cancelScatterTipClose();
+            return;
+          }
+          cancelScatterTipClose();
+          scatterTipTimer.current = setTimeout(() => {
+            scatterTipTimer.current = null;
+            setTip(null);
+          }, 140);
+        },
+        [cancelScatterTipClose],
+      );
+      useEffect(
+        () => () => {
+          cancelScatterTipClose();
+        },
+        [cancelScatterTipClose],
+      );
       const [cockpitCollapsed, setCockpitCollapsed] =
         useState(readCockpitCollapsed);
       const { mode: themeMode, dark, cycleMode: cycleTheme } = usePanelTheme();
@@ -5919,7 +5978,7 @@ window.__ModuleLoader__.load({
               padding: "10px 12px 16px",
               scrollbarWidth: "thin",
             },
-            onScroll: () => setTip(null),
+            onScroll: closeScatterTip,
           },
           showCockpit
             ? renderCockpit({
@@ -5938,6 +5997,9 @@ window.__ModuleLoader__.load({
                 setHiddenActions,
                 tip,
                 setTip,
+                keepScatterTipOpen,
+                closeScatterTipSoon,
+                closeScatterTip,
                 rangeControls,
                 collapsed: Boolean(cockpitCollapsed),
                 setCollapsed: toggleCockpit,

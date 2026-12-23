@@ -1435,6 +1435,7 @@ function loadClient(hookValues, state, options = {}) {
   const fetched = [];
   const openTabCalls = [];
   const intervals = [];
+  const timers = [];
   const themeListeners = new Map();
   const storage = options.storage ?? new Map();
   const themeService =
@@ -1562,6 +1563,16 @@ function loadClient(hookValues, state, options = {}) {
       const entry = intervals[id - 1];
       if (entry) entry.cleared = true;
     },
+    // Capture timeouts instead of firing them: the scatter tooltip's close
+    // delay is driven by the test, so a cleared timer can be proven inert.
+    setTimeout: (fn, ms) => {
+      timers.push({ fn, ms, cleared: false });
+      return timers.length;
+    },
+    clearTimeout: (id) => {
+      const entry = timers[id - 1];
+      if (entry) entry.cleared = true;
+    },
     location: { origin: "http://example", href: "http://example/" },
     ...(options.noLocalStorage === true
       ? {}
@@ -1597,6 +1608,7 @@ function loadClient(hookValues, state, options = {}) {
   registered.fetched = fetched;
   registered.openTabCalls = openTabCalls;
   registered.intervals = intervals;
+  registered.timers = timers;
   registered.emitTheme = (snapshot) => {
     for (const listener of themeListeners.get("theme/change") ?? []) {
       listener(snapshot);
@@ -1742,6 +1754,7 @@ function interactivePanel(options = {}) {
     storage: registered.storage,
     fetched: registered.fetched,
     intervals: registered.intervals,
+    timers: registered.timers,
     props,
   };
 }
@@ -4493,6 +4506,177 @@ test("scrolling the board hides the scatter tooltip", () => {
     tooltipOf(panel.render()),
     undefined,
     "the stale tooltip is gone after scrolling",
+  );
+});
+
+/** Run every timeout that is still pending, as the event loop would. */
+function flushTimers(panel) {
+  for (const timer of panel.timers) {
+    if (timer.cleared) continue;
+    timer.cleared = true;
+    timer.fn();
+  }
+}
+
+/** Fire the hovered dot's mouse-leave handler so its close delay starts. */
+function leaveScatterDot(tree) {
+  const dot = elementNodes(tree).find(
+    (node) => node.props?.["data-dot"] === true,
+  );
+  assert.ok(dot, "a scatter dot is rendered");
+  dot.props.onMouseLeave({});
+}
+
+test("a capped scatter tooltip allows pointer interaction for scrolling", () => {
+  const css = loadClient([], board()).internals.cockpitCss;
+  const block = cssRuleBlock(css, ".kp-cockpit .kp-scatter-tooltip");
+  assert.ok(
+    !/pointer-events:\s*none/.test(block),
+    "the capped tooltip no longer lets the pointer pass straight through",
+  );
+  assert.ok(
+    /pointer-events:\s*auto/.test(block),
+    "the tooltip itself receives wheel and scrollbar input",
+  );
+
+  const shortScroller = layoutBox(892, 120, 376, 180);
+  const panel = interactivePanel({ state: longTitleScatterBoard() });
+  const tree = hoverScatterTooltip(panel, {
+    dot: layoutBox(1050, 126, 10, 10),
+    scroller: shortScroller,
+  });
+  const tip = tooltipOf(tree);
+  assert.ok(tip, "hovering a dot shows its tooltip");
+  assert.equal(tip.props.style.overflowY, "auto", "the capped tooltip scrolls");
+  assert.ok(
+    Number.isFinite(tip.props.style.maxHeight),
+    "the tooltip stays capped to a short viewport",
+  );
+  assert.equal(tip.props.tabIndex, 0, "the tooltip can take keyboard focus");
+  for (const handler of ["onMouseEnter", "onMouseLeave", "onFocus", "onBlur"]) {
+    assert.equal(
+      typeof tip.props[handler],
+      "function",
+      `the tooltip wires ${handler}`,
+    );
+  }
+});
+
+test("leaving a scatter dot for its tooltip keeps the capped tooltip open", () => {
+  const shortScroller = layoutBox(892, 120, 376, 180);
+  const panel = interactivePanel({ state: longTitleScatterBoard() });
+  const tree = hoverScatterTooltip(panel, {
+    dot: layoutBox(1050, 126, 10, 10),
+    scroller: shortScroller,
+  });
+  assert.ok(tooltipOf(tree), "hovering a dot shows its tooltip");
+
+  leaveScatterDot(tree);
+  assert.equal(
+    panel.timers.length,
+    1,
+    "leaving the dot starts a short close delay instead of closing at once",
+  );
+  const delay = panel.timers[0].ms;
+  assert.ok(
+    delay >= 100 && delay <= 1000,
+    `close delay ${delay}ms is a short grace period`,
+  );
+  let tip = tooltipOf(panel.render());
+  assert.ok(tip, "the tooltip remains visible during the grace period");
+  tip.props.onMouseEnter({});
+  assert.equal(
+    panel.timers[0].cleared,
+    true,
+    "entering the tooltip cancels the close timer",
+  );
+  flushTimers(panel);
+  assert.ok(
+    tooltipOf(panel.render()),
+    "the tooltip stays open while the pointer is inside it",
+  );
+
+  tip = tooltipOf(panel.render());
+  tip.props.onMouseLeave({});
+  const leaveTimer = panel.timers.at(-1);
+  assert.ok(leaveTimer && !leaveTimer.cleared, "leaving the tooltip waits");
+  assert.ok(
+    tooltipOf(panel.render()),
+    "the tooltip stays visible during the leave grace period",
+  );
+  flushTimers(panel);
+  assert.equal(
+    tooltipOf(panel.render()),
+    undefined,
+    "the tooltip closes once the pointer stays outside",
+  );
+});
+
+test("focusing a scatter tooltip cancels the pending close from its dot", () => {
+  const shortScroller = layoutBox(892, 120, 376, 180);
+  const panel = interactivePanel({ state: longTitleScatterBoard() });
+  const tree = hoverScatterTooltip(panel, {
+    dot: layoutBox(1050, 126, 10, 10),
+    scroller: shortScroller,
+  });
+  leaveScatterDot(tree);
+  const tip = tooltipOf(panel.render());
+  assert.ok(tip, "the tooltip is still open during the close delay");
+  tip.props.onFocus({});
+  assert.equal(
+    panel.timers[0].cleared,
+    true,
+    "moving keyboard focus into the tooltip cancels the dot's close timer",
+  );
+  flushTimers(panel);
+  assert.ok(
+    tooltipOf(panel.render()),
+    "the focused tooltip remains open for keyboard scrolling",
+  );
+});
+
+test("scrolling the board cancels a pending scatter tooltip close timer", () => {
+  const shortScroller = layoutBox(892, 120, 376, 180);
+  const panel = interactivePanel({ state: longTitleScatterBoard() });
+  const tree = hoverScatterTooltip(panel, {
+    dot: layoutBox(1050, 126, 10, 10),
+    scroller: shortScroller,
+  });
+  leaveScatterDot(tree);
+  assert.equal(panel.timers.length, 1, "the dot's close delay is pending");
+  const scroller = nodeWithClass(panel.render(), "kp-board-scroll");
+  scroller.props.onScroll();
+  assert.equal(
+    panel.timers[0].cleared,
+    true,
+    "scrolling the board cancels the pending timer",
+  );
+  assert.equal(
+    tooltipOf(panel.render()),
+    undefined,
+    "scrolling closes the tooltip immediately",
+  );
+});
+
+test("unmounting the board clears a pending scatter tooltip timer", () => {
+  const shortScroller = layoutBox(892, 120, 376, 180);
+  const panel = interactivePanel({ state: longTitleScatterBoard() });
+  const tree = hoverScatterTooltip(panel, {
+    dot: layoutBox(1050, 126, 10, 10),
+    scroller: shortScroller,
+  });
+  leaveScatterDot(tree);
+  const timer = panel.timers.at(-1);
+  assert.ok(
+    timer && !timer.cleared,
+    "the close timer is pending before unmount",
+  );
+  const dispose = panel.flushEffects();
+  dispose();
+  assert.equal(
+    timer.cleared,
+    true,
+    "unmount cleanup clears the pending close timer",
   );
 });
 
