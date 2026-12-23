@@ -34,6 +34,7 @@ interface FrameworkSpec {
 interface WriteContext {
   projectDir: string;
   home: string;
+  env: NodeJS.ProcessEnv;
   entry: Record<string, unknown>;
   /** Second MCP server written when `--browser` is passed. */
   browserEntry?: Record<string, unknown> | undefined;
@@ -190,6 +191,7 @@ const FRAMEWORKS: Record<string, FrameworkSpec> = {
     ],
     write: ({
       home,
+      env,
       projectDir,
       entry,
       browserEntry,
@@ -197,12 +199,13 @@ const FRAMEWORKS: Record<string, FrameworkSpec> = {
       dryRun,
       local,
     }) => {
-      const config = join(home, ".codex", "config.toml");
+      const codexHome = resolveCodexHome(home, env);
+      const config = join(codexHome, "config.toml");
       upsertToml(config, "using-kanban", entry, dryRun);
       if (browserEntry) upsertToml(config, "playwright", browserEntry, dryRun);
       installRuntimeHookScript(home, local, dryRun);
       mergeRuntimeHookConfig(
-        join(home, ".codex", "hooks.json"),
+        join(codexHome, "hooks.json"),
         runtimeHookCommand(home, "codex"),
         dryRun,
       );
@@ -344,6 +347,7 @@ export async function runInit(
   spec.write({
     projectDir,
     home,
+    env: io.env,
     entry,
     browserEntry,
     docsPath: join(
@@ -354,8 +358,16 @@ export async function runInit(
     local,
   });
 
+  const customCodexHome =
+    key === "codex" && io.env.CODEX_HOME?.trim()
+      ? resolveCodexHome(home, io.env)
+      : undefined;
   for (const file of spec.files) {
-    io.stdout(`  wrote    ${file}`);
+    const shown =
+      customCodexHome && file.startsWith("~/.codex/")
+        ? join(customCodexHome, file.slice("~/.codex/".length))
+        : file;
+    io.stdout(`  wrote    ${shown}`);
   }
   if (browserEntry) {
     io.stdout("  wrote    playwright MCP server (agents can drive a browser)");
@@ -382,6 +394,201 @@ function mergeJson(
   writeText(path, `${JSON.stringify(existing, null, 2)}\n`, dryRun);
 }
 
+/** `CODEX_HOME` overrides `~/.codex`; accept a leading `~` like a shell would. */
+function resolveCodexHome(home: string, env: NodeJS.ProcessEnv): string {
+  const configured = env.CODEX_HOME?.trim();
+  if (!configured) return join(home, ".codex");
+  if (configured === "~") return home;
+  if (configured.startsWith("~/") || configured.startsWith("~\\")) {
+    return join(home, configured.slice(2));
+  }
+  return resolve(configured);
+}
+
+interface TomlTable {
+  readonly line: number;
+  readonly path: string[];
+  readonly array: boolean;
+}
+
+type TomlMultiline = '"""' | "'''";
+
+/** Split `mcp_servers."using-kanban"` into its decoded key path. */
+function tomlKeyPath(content: string): string[] | undefined {
+  const segments: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | undefined;
+  for (let index = 0; index < content.length; index += 1) {
+    const char = content[index]!;
+    if (quote === '"') {
+      if (char === "\\") {
+        const escaped = content[index + 1];
+        if (escaped === undefined) return undefined;
+        current += escaped;
+        index += 1;
+        continue;
+      }
+      if (char === '"') {
+        quote = undefined;
+        continue;
+      }
+      current += char;
+      continue;
+    }
+    if (quote === "'") {
+      if (char === "'") {
+        quote = undefined;
+        continue;
+      }
+      current += char;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === ".") {
+      segments.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  if (quote !== undefined) return undefined;
+  segments.push(current.trim());
+  return segments.some((segment) => segment === "") ? undefined : segments;
+}
+
+/** Parse a single-bracket TOML table header, ignoring `[[array]]` tables. */
+function parseTomlTableHeader(
+  line: string,
+): { path: string[]; array: boolean } | undefined {
+  const trimmed = line.trimStart();
+  if (!trimmed.startsWith("[")) return undefined;
+  const array = trimmed.startsWith("[[");
+  const opening = array ? 2 : 1;
+  let quote: '"' | "'" | undefined;
+  let close = -1;
+  for (let index = opening; index < trimmed.length; index += 1) {
+    const char = trimmed[index]!;
+    if (quote === '"') {
+      if (char === "\\") {
+        index += 1;
+        continue;
+      }
+      if (char === '"') quote = undefined;
+      continue;
+    }
+    if (quote === "'") {
+      if (char === "'") quote = undefined;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === "]") {
+      if (array && trimmed[index + 1] !== "]") continue;
+      close = index;
+      break;
+    }
+  }
+  if (close === -1) return undefined;
+  const rest = trimmed.slice(close + (array ? 2 : 1));
+  if (rest.trim() !== "" && !rest.trimStart().startsWith("#")) return undefined;
+  const path = tomlKeyPath(trimmed.slice(opening, close));
+  return path ? { path, array } : undefined;
+}
+
+function closingTripleQuote(line: string, from: number): number {
+  for (let index = from; index + 2 < line.length; index += 1) {
+    if (
+      line[index] !== '"' ||
+      line[index + 1] !== '"' ||
+      line[index + 2] !== '"'
+    ) {
+      continue;
+    }
+    let backslashes = 0;
+    for (let back = index - 1; back >= from && line[back] === "\\"; back -= 1) {
+      backslashes += 1;
+    }
+    if (backslashes % 2 === 0) return index;
+  }
+  return -1;
+}
+
+/** Track multiline strings so a `[table]` line inside one is not a header. */
+function advanceTomlMultiline(
+  line: string,
+  initial: TomlMultiline | undefined,
+): TomlMultiline | undefined {
+  let state = initial;
+  let index = 0;
+  while (index < line.length) {
+    if (state === '"""') {
+      const close = closingTripleQuote(line, index);
+      if (close === -1) return state;
+      state = undefined;
+      index = close + 3;
+      continue;
+    }
+    if (state === "'''") {
+      const close = line.indexOf("'''", index);
+      if (close === -1) return state;
+      state = undefined;
+      index = close + 3;
+      continue;
+    }
+    const char = line[index]!;
+    if (char === "#") return state;
+    if (char === '"') {
+      if (line.startsWith('"""', index)) {
+        state = '"""';
+        index += 3;
+        continue;
+      }
+      index += 1;
+      while (index < line.length) {
+        if (line[index] === "\\") {
+          index += 2;
+          continue;
+        }
+        const inner = line[index]!;
+        index += 1;
+        if (inner === '"') break;
+      }
+      continue;
+    }
+    if (char === "'") {
+      if (line.startsWith("'''", index)) {
+        state = "'''";
+        index += 3;
+        continue;
+      }
+      const close = line.indexOf("'", index + 1);
+      index = close === -1 ? line.length : close + 1;
+      continue;
+    }
+    index += 1;
+  }
+  return state;
+}
+
+function scanTomlTables(lines: string[]): TomlTable[] {
+  const tables: TomlTable[] = [];
+  let multiline: TomlMultiline | undefined;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    if (multiline === undefined) {
+      const header = parseTomlTableHeader(line);
+      if (header) tables.push({ line: index, ...header });
+    }
+    multiline = advanceTomlMultiline(line, multiline);
+  }
+  return tables;
+}
+
 function upsertToml(
   path: string,
   key: string,
@@ -390,30 +597,108 @@ function upsertToml(
 ): void {
   const { start: startMarker, end: endMarker } = tomlMarkers(key);
   const args = (entry.args as string[]).map((arg) => `"${arg}"`).join(", ");
-  const block = [
+  const blockLines = [
     startMarker,
     `[mcp_servers.${key}]`,
     `command = "${String(entry.command)}"`,
     `args = [${args}]`,
     endMarker,
-  ].join("\n");
+  ];
 
   const current = readText(path);
-  let next: string;
-  if (current.includes(startMarker) && current.includes(endMarker)) {
-    const start = current.indexOf(startMarker);
-    const end = current.indexOf(endMarker) + endMarker.length;
-    next = `${current.slice(0, start)}${block}${current.slice(end)}`;
-  } else {
-    const separator =
-      current.length === 0 || current.endsWith("\n\n")
-        ? ""
-        : current.endsWith("\n")
-          ? "\n"
-          : "\n\n";
-    next = `${current}${separator}${block}\n`;
+  const lines = current.split("\n");
+  const tables = scanTomlTables(lines);
+
+  // Pair marker lines first. A config that the old installer broke (one marked
+  // block plus one handwritten table) is healed down to the single block.
+  const blocks: Array<{ start: number; end: number }> = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    if (lines[index]?.trim() !== startMarker) continue;
+    let end = index + 1;
+    while (end < lines.length && lines[end]?.trim() !== endMarker) end += 1;
+    if (end >= lines.length) continue;
+    blocks.push({ start: index, end });
+    index = end;
   }
-  writeText(path, next, dryRun);
+
+  const isTarget = (table: TomlTable): boolean =>
+    !table.array &&
+    table.path.length === 2 &&
+    table.path[0] === "mcp_servers" &&
+    table.path[1] === key;
+  const insideBlock = (line: number): boolean =>
+    blocks.some((block) => line >= block.start && line <= block.end);
+
+  // A table section runs until the next header or marker. Trailing blank lines
+  // and comments stay put, so comments meant for the next table survive.
+  const boundaries = [
+    ...tables.map((table) => table.line),
+    ...blocks.flatMap((block) => [block.start, block.end]),
+    lines.length,
+  ].sort((left, right) => left - right);
+  const sectionEnd = (headerLine: number): number => {
+    const nextBoundary =
+      boundaries.find((boundary) => boundary > headerLine) ?? lines.length;
+    let end = nextBoundary;
+    while (end > headerLine + 1) {
+      const candidate = lines[end - 1] ?? "";
+      if (candidate.trim() === "" || candidate.trimStart().startsWith("#")) {
+        end -= 1;
+      } else {
+        break;
+      }
+    }
+    return end;
+  };
+
+  const edits: Array<{
+    start: number;
+    end: number;
+    replacement: string[];
+  }> = [];
+  if (blocks.length > 0) {
+    const canonical = blocks[0]!;
+    edits.push({
+      start: canonical.start,
+      end: canonical.end + 1,
+      replacement: blockLines,
+    });
+    for (const block of blocks.slice(1)) {
+      edits.push({ start: block.start, end: block.end + 1, replacement: [] });
+    }
+  }
+  // A handwritten `[mcp_servers.using-kanban]` (bare or quoted, any indent) is
+  // the same table; appending another declaration would make the file invalid.
+  // Replace the first one in place and drop any extras. Subtables such as
+  // `[mcp_servers.using-kanban.env]` are deeper paths and stay untouched.
+  const targets = tables.filter(
+    (table) => isTarget(table) && !insideBlock(table.line),
+  );
+  for (const [index, table] of targets.entries()) {
+    const end = sectionEnd(table.line);
+    if (blocks.length === 0 && index === 0) {
+      edits.push({ start: table.line, end, replacement: blockLines });
+    } else {
+      edits.push({ start: table.line, end, replacement: [] });
+    }
+  }
+
+  if (edits.length > 0) {
+    const nextLines = [...lines];
+    for (const edit of edits.sort((left, right) => right.start - left.start)) {
+      nextLines.splice(edit.start, edit.end - edit.start, ...edit.replacement);
+    }
+    writeText(path, nextLines.join("\n"), dryRun);
+    return;
+  }
+
+  const separator =
+    current.length === 0 || current.endsWith("\n\n")
+      ? ""
+      : current.endsWith("\n")
+        ? "\n"
+        : "\n\n";
+  writeText(path, `${current}${separator}${blockLines.join("\n")}\n`, dryRun);
 }
 
 /**

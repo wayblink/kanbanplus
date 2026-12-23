@@ -27,11 +27,15 @@ afterAll(() => {
   }
 });
 
-function makeIo(dir: string, home: string): Io & { out: string[] } {
+function makeIo(
+  dir: string,
+  home: string,
+  env: NodeJS.ProcessEnv = {},
+): Io & { out: string[] } {
   const out: string[] = [];
   return {
     cwd: dir,
-    env: { USER: "tester" },
+    env: { USER: "tester", ...env },
     stdout: (text) => out.push(text),
     stderr: (text) => out.push(text),
     home,
@@ -48,6 +52,7 @@ async function init(
     files?: Record<string, string>;
     homeFiles?: Record<string, string>;
     local?: boolean;
+    env?: NodeJS.ProcessEnv;
   } = {},
 ): Promise<{ project: string; home: string; out: string[] }> {
   const project = tempDir();
@@ -55,7 +60,7 @@ async function init(
   writeFiles(project, options.files ?? {});
   writeFiles(home, options.homeFiles ?? {});
 
-  const io = makeIo(project, home);
+  const io = makeIo(project, home, options.env);
   const argv = [
     "init",
     "--project",
@@ -77,6 +82,31 @@ function writeFiles(root: string, files: Record<string, string>): void {
     mkdirSync(join(path, ".."), { recursive: true });
     writeFileSync(path, contents, "utf8");
   }
+}
+
+/** Minimal TOML table-header parser: enough to prove there are no duplicates. */
+function tableHeaderKey(line: string): string | undefined {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("[") || trimmed.startsWith("[[")) return undefined;
+  const match = /^\[\s*([^\]]+?)\s*\](?:\s*#.*)?$/u.exec(trimmed);
+  if (!match) return undefined;
+  return match[1]!
+    .split(".")
+    .map((part) => part.trim().replace(/^["']|["']$/gu, ""))
+    .join(".");
+}
+
+function duplicateTableHeaders(toml: string): string[] {
+  const counts = new Map<string, number>();
+  for (const line of toml.split("\n")) {
+    const key = tableHeaderKey(line);
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts].filter(([, count]) => count > 1).map(([key]) => key);
+}
+
+function countTableHeaders(toml: string, key: string): number {
+  return toml.split("\n").filter((line) => tableHeaderKey(line) === key).length;
 }
 
 describe("ukb init", () => {
@@ -227,6 +257,117 @@ describe("ukb init", () => {
       expect(spec.notes.length).toBeGreaterThan(0);
       expect(key).toBe(spec.agent);
     }
+  });
+});
+
+describe("ukb init Codex TOML safety", () => {
+  it.each([
+    ["bare", "  [mcp_servers.using-kanban]"],
+    ["double-quoted", '  [mcp_servers."using-kanban"]'],
+    ["literal-quoted", "  [mcp_servers.'using-kanban']"],
+  ])(
+    "replaces a handwritten %s table in place instead of adding a duplicate",
+    async (_label, header) => {
+      const original = [
+        "# my codex config",
+        'model = "gpt-5"',
+        "",
+        header,
+        '  command = "my-custom-mcp"',
+        '  args = ["old"]',
+        "",
+        "  [mcp_servers.using-kanban.env]",
+        '  FOO = "bar"',
+        "",
+        "[mcp_servers.other]",
+        'command = "other"',
+        "",
+      ].join("\n");
+      const { project, home } = await init("codex", {
+        homeFiles: { ".codex/config.toml": original },
+      });
+      const configPath = join(home, ".codex", "config.toml");
+      const contents = readFileSync(configPath, "utf8");
+
+      expect(duplicateTableHeaders(contents)).toEqual([]);
+      expect(countTableHeaders(contents, "mcp_servers.using-kanban")).toBe(1);
+      expect(
+        contents.split("# >>> using-kanban:using-kanban >>>"),
+      ).toHaveLength(2);
+      expect(contents).toContain('model = "gpt-5"');
+      expect(contents).toContain('"codex"');
+      expect(contents).not.toContain("my-custom-mcp");
+      // A deeper table is not a second declaration of the parent.
+      expect(contents).toContain("[mcp_servers.using-kanban.env]");
+      expect(contents).toContain('FOO = "bar"');
+      expect(contents).toContain("[mcp_servers.other]");
+      expect(contents).toContain('command = "other"');
+
+      expect(
+        await runCommand(["init", "--for", "codex"], makeIo(project, home)),
+      ).toBe(0);
+      expect(readFileSync(configPath, "utf8")).toBe(contents);
+    },
+  );
+
+  it("repairs a config that already has both a marked and a handwritten declaration", async () => {
+    const broken = [
+      "# >>> using-kanban:using-kanban >>>",
+      "[mcp_servers.using-kanban]",
+      'command = "generated-version"',
+      "args = []",
+      "# <<< using-kanban:using-kanban <<<",
+      "",
+      "[mcp_servers.using-kanban]",
+      'command = "handwritten-version"',
+      "",
+    ].join("\n");
+    const { project, home } = await init("codex", {
+      homeFiles: { ".codex/config.toml": broken },
+    });
+    const configPath = join(home, ".codex", "config.toml");
+    const contents = readFileSync(configPath, "utf8");
+
+    expect(duplicateTableHeaders(contents)).toEqual([]);
+    expect(countTableHeaders(contents, "mcp_servers.using-kanban")).toBe(1);
+    expect(contents).not.toContain("handwritten-version");
+    expect(contents).not.toContain("generated-version");
+    expect(contents).toContain('"codex"');
+    expect(contents.split("# >>> using-kanban:using-kanban >>>")).toHaveLength(
+      2,
+    );
+
+    expect(
+      await runCommand(["init", "--for", "codex"], makeIo(project, home)),
+    ).toBe(0);
+    expect(readFileSync(configPath, "utf8")).toBe(contents);
+  });
+
+  it("uses CODEX_HOME (absolute or ~-expanded) instead of ~/.codex", async () => {
+    const absoluteCodexHome = join(tempDir(), "codex-absolute");
+    const absoluteRun = await init("codex", {
+      env: { CODEX_HOME: absoluteCodexHome },
+    });
+    expect(existsSync(join(absoluteCodexHome, "config.toml"))).toBe(true);
+    expect(existsSync(join(absoluteCodexHome, "hooks.json"))).toBe(true);
+    expect(existsSync(join(absoluteRun.home, ".codex", "config.toml"))).toBe(
+      false,
+    );
+
+    const tildeRun = await init("codex", {
+      env: { CODEX_HOME: "~/.codex-work" },
+      homeFiles: { ".codex-work/config.toml": 'model = "work"\n' },
+    });
+    const tildeConfig = join(tildeRun.home, ".codex-work", "config.toml");
+    const contents = readFileSync(tildeConfig, "utf8");
+    expect(contents).toContain('model = "work"');
+    expect(contents).toContain("[mcp_servers.using-kanban]");
+    expect(existsSync(join(tildeRun.home, ".codex-work", "hooks.json"))).toBe(
+      true,
+    );
+    expect(existsSync(join(tildeRun.home, ".codex", "config.toml"))).toBe(
+      false,
+    );
   });
 });
 

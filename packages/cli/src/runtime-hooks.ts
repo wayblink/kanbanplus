@@ -5,6 +5,11 @@
  *   https://github.com/openai/codex/blob/rust-v0.155.1/codex-rs/hooks/src/schema.rs
  * Both deliver one JSON object on stdin. Codex subagent hooks carry the parent
  * session_id plus the child agent_id, so the writer id must include both.
+ * Claude Code command hooks and Codex 0.155.1's command hook handler
+ * (codex-rs/config/src/hook_config.rs) both accept `async: true`. Tool hooks
+ * fire on every call and only report telemetry, so they run in the background;
+ * lifecycle and clear events stay synchronous so state transitions keep their
+ * order and SessionEnd/SubagentStop clears are not cut off at teardown.
  */
 import {
   chmodSync,
@@ -56,6 +61,11 @@ export function mapRuntimeHookEvent(
       return null;
   }
 }
+
+const ASYNC_RUNTIME_HOOK_EVENTS: ReadonlySet<string> = new Set([
+  "PreToolUse",
+  "PostToolUse",
+]);
 
 export function runtimeHookWriterId(
   source: RuntimeHookSource,
@@ -223,7 +233,14 @@ export function mergeRuntimeHookConfig(
       ...(event === "PreToolUse" || event === "PostToolUse"
         ? { matcher: "*" }
         : {}),
-      hooks: [{ type: "command", command, timeout: 2 }],
+      hooks: [
+        {
+          type: "command",
+          command,
+          timeout: 2,
+          ...(ASYNC_RUNTIME_HOOK_EVENTS.has(event) ? { async: true } : {}),
+        },
+      ],
     });
     hooks[event] = preserved;
   }

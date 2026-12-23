@@ -4,6 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -11,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const STATE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -102,6 +103,41 @@ function readCliInvocation(path) {
   return { command: value.command, args: value.args };
 }
 
+function recordedScriptIsGone(cli) {
+  const script = cli.args[0];
+  return (
+    typeof script === "string" && isAbsolute(script) && !existsSync(script)
+  );
+}
+
+function cliCandidates(cli) {
+  const candidates = [];
+  if (!recordedScriptIsGone(cli)) candidates.push(cli);
+  for (const name of ["kb", "ukb"]) {
+    const alreadyListed = candidates.some(
+      (candidate) => candidate.command === name && candidate.args.length === 0,
+    );
+    if (!alreadyListed) candidates.push({ command: name, args: [] });
+  }
+  return candidates;
+}
+
+function runHeartbeat(cli, args) {
+  for (const candidate of cliCandidates(cli)) {
+    const result = spawnSync(candidate.command, [...candidate.args, ...args], {
+      stdio: "ignore",
+      timeout: CLI_TIMEOUT_MS,
+      windowsHide: true,
+    });
+    if (!result.error && result.status === 0) return true;
+    // ENOENT means this install path is gone, so a newer kb/ukb on PATH may
+    // work. A binary that did start and exited non-zero is a real failure; do
+    // not fan out to another installation with a different version.
+    if (result.error?.code !== "ENOENT") return false;
+  }
+  return false;
+}
+
 function main() {
   const source = argument("--source");
   if (source !== "claude-code" && source !== "codex") return;
@@ -128,6 +164,11 @@ function main() {
 
   const dir = process.env.UKB_DIR || homedir();
   const writerId = `${source}:${sessionId}${agentId ? `:${agentId}` : ""}`;
+  // Main sessions are keyed by their own session id, never the literal "main":
+  // telemetry merges by (source, agentId), so two live Claude Code or Codex
+  // sessions would otherwise overwrite each other. Subagents live in the same
+  // namespace and point at the main session so orchestrating status resolves.
+  const heartbeatAgentId = agentId ? `${sessionId}:${agentId}` : sessionId;
   const cachePath = statePath(dir, writerId);
   const previous = readState(cachePath);
   const model = text(input.model) ?? text(previous.model) ?? null;
@@ -135,7 +176,7 @@ function main() {
 
   try {
     const cli = readCliInvocation(cliConfig);
-    const args = [...cli.args, "heartbeat", "--dir", dir];
+    const args = ["heartbeat", "--dir", dir];
     if (action.clear) {
       args.push("--writer-id", writerId, "--source", source, "--clear=true");
     } else {
@@ -145,7 +186,7 @@ function main() {
         "--source",
         source,
         "--agent-id",
-        agentId ?? "main",
+        heartbeatAgentId,
         "--kind",
         agentId ? "subagent" : "main",
         "--status",
@@ -153,14 +194,10 @@ function main() {
         "--cwd",
         cwd,
       );
+      if (agentId) args.push("--parent-id", sessionId);
       if (model) args.push("--model", model);
     }
-    const result = spawnSync(cli.command, args, {
-      stdio: "ignore",
-      timeout: CLI_TIMEOUT_MS,
-      windowsHide: true,
-    });
-    if (result.error || result.status !== 0) return;
+    if (!runHeartbeat(cli, args)) return;
   } catch {
     return;
   }

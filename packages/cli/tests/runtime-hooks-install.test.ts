@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { runCommand, type Io } from "../src/commands.js";
 
@@ -23,10 +24,14 @@ afterAll(() => {
   for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
 });
 
-function makeIo(project: string, home: string): Io {
+function makeIo(
+  project: string,
+  home: string,
+  env: NodeJS.ProcessEnv = {},
+): Io {
   return {
     cwd: project,
-    env: { USER: "tester" },
+    env: { USER: "tester", ...env },
     home,
     stdout: () => {},
     stderr: () => {},
@@ -72,7 +77,9 @@ describe("runtime hook installers", () => {
       permissions: { allow: string[] };
       hooks: Record<
         string,
-        Array<{ hooks: Array<{ command: string; timeout?: number }> }>
+        Array<{
+          hooks: Array<{ command: string; timeout?: number; async?: boolean }>;
+        }>
       >;
     };
     expect(settings.permissions.allow).toEqual(["Read"]);
@@ -88,6 +95,10 @@ describe("runtime hook installers", () => {
       "--source claude-code",
     );
     expect(settings.hooks.SessionStart?.[0]?.hooks[0]?.timeout).toBe(2);
+    expect(settings.hooks.PreToolUse?.[0]?.hooks[0]?.async).toBe(true);
+    expect(settings.hooks.PostToolUse?.[0]?.hooks[0]?.async).toBe(true);
+    expect(settings.hooks.Stop?.[0]?.hooks[0]?.async).toBeUndefined();
+    expect(settings.hooks.SessionEnd?.[0]?.hooks[0]?.async).toBeUndefined();
     expect(existsSync(installedScript(home))).toBe(true);
     expect(existsSync(installedCli(home))).toBe(true);
 
@@ -122,7 +133,9 @@ describe("runtime hook installers", () => {
     const payload = JSON.parse(first) as {
       hooks: Record<
         string,
-        Array<{ hooks: Array<{ command: string; timeout?: number }> }>
+        Array<{
+          hooks: Array<{ command: string; timeout?: number; async?: boolean }>;
+        }>
       >;
     };
     expect(
@@ -134,6 +147,11 @@ describe("runtime hook installers", () => {
       "--source codex",
     );
     expect(payload.hooks.SessionEnd?.[0]?.hooks[0]?.timeout).toBe(2);
+    // Codex 0.155.1's command handler has an async field too (config/src/hook_config.rs).
+    expect(payload.hooks.PreToolUse?.[0]?.hooks[0]?.async).toBe(true);
+    expect(payload.hooks.PostToolUse?.[0]?.hooks[0]?.async).toBe(true);
+    expect(payload.hooks.Stop?.[0]?.hooks[0]?.async).toBeUndefined();
+    expect(payload.hooks.SubagentStop?.[0]?.hooks[0]?.async).toBeUndefined();
 
     expect(
       await runCommand(["init", "--for", "codex"], makeIo(project, home)),
@@ -153,6 +171,64 @@ describe("runtime hook installers", () => {
     expect(existsSync(join(project, ".claude", "settings.json"))).toBe(false);
     expect(existsSync(installedScript(home))).toBe(false);
     expect(existsSync(installedCli(home))).toBe(false);
+  });
+
+  it("honors CODEX_HOME for both Codex MCP config and hooks, expanding ~", async () => {
+    const project = tempDir();
+    const home = tempDir();
+    expect(
+      await runCommand(
+        ["init", "--for", "codex"],
+        makeIo(project, home, { CODEX_HOME: "~/.codex-work" }),
+      ),
+    ).toBe(0);
+    const hooksPath = join(home, ".codex-work", "hooks.json");
+    const configPath = join(home, ".codex-work", "config.toml");
+    expect(existsSync(hooksPath)).toBe(true);
+    expect(existsSync(configPath)).toBe(true);
+    const payload = JSON.parse(readFileSync(hooksPath, "utf8")) as {
+      hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>>;
+    };
+    expect(payload.hooks.SessionStart?.[0]?.hooks[0]?.command).toContain(
+      "--source codex",
+    );
+    expect(readFileSync(configPath, "utf8")).toContain(
+      "[mcp_servers.using-kanban]",
+    );
+    expect(existsSync(join(home, ".codex", "hooks.json"))).toBe(false);
+    expect(existsSync(join(home, ".codex", "config.toml"))).toBe(false);
+  });
+
+  it("honors an absolute CODEX_HOME", async () => {
+    const project = tempDir();
+    const home = tempDir();
+    const codexHome = join(tempDir(), "codex-absolute");
+    expect(
+      await runCommand(
+        ["init", "--for", "codex"],
+        makeIo(project, home, { CODEX_HOME: codexHome }),
+      ),
+    ).toBe(0);
+    expect(existsSync(join(codexHome, "hooks.json"))).toBe(true);
+    expect(existsSync(join(codexHome, "config.toml"))).toBe(true);
+    expect(existsSync(join(home, ".codex", "hooks.json"))).toBe(false);
+  });
+
+  it("ships the standalone heartbeat hook in the published package", () => {
+    const manifest = JSON.parse(
+      readFileSync(
+        fileURLToPath(new URL("../package.json", import.meta.url)),
+        "utf8",
+      ),
+    ) as { files?: string[] };
+    expect(manifest.files).toContain("hooks");
+    expect(
+      existsSync(
+        fileURLToPath(
+          new URL("../hooks/runtime-heartbeat.mjs", import.meta.url),
+        ),
+      ),
+    ).toBe(true);
   });
 
   it("refuses to clobber malformed hook settings", async () => {
