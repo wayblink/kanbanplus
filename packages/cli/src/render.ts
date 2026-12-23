@@ -250,9 +250,26 @@ function commandPrefix(hints: CommandHints | undefined): string {
   return parts.length === 0 ? "" : `${parts.join(" ")} `;
 }
 
+/**
+ * ASCII control characters cannot survive a shell-ready flag. Sanitizing them
+ * to spaces would print an executable command aimed at a different path, so
+ * hints containing any of them fall back to prose guidance.
+ */
+function hasControlCharacters(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 /** Whether hints may name executable `ukb` commands at all. */
 function canRepeatCommands(hints: CommandHints | undefined): boolean {
-  return hints?.secretConnection !== true;
+  if (hints?.secretConnection === true) return false;
+  return ![hints?.dir, hints?.server, hints?.storage].some(
+    hasControlCharacters,
+  );
 }
 
 /**

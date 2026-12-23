@@ -198,6 +198,64 @@ describe("command hints", () => {
       expect(output).toContain("current connection options");
     }
   });
+
+  it("withholds commands for selector values containing ASCII control characters", () => {
+    const card = makeCard({ state: "todo", assignee: null });
+    const hints = { dir: "/tmp/board\tcopy" } as const;
+    const outputs = [
+      formatProjects([], hints),
+      formatProjects(
+        [
+          {
+            project: "web",
+            someday: 0,
+            todo: 1,
+            doing: 0,
+            review: 0,
+            done: 0,
+          },
+        ],
+        hints,
+      ),
+      formatMine(
+        [],
+        "codex",
+        undefined,
+        { allCards: [card], project: "web" },
+        hints,
+      ),
+      formatMine([card], "codex", undefined, undefined, hints),
+      formatProjectOpen({ project: "web", allCards: [card], hints }),
+      formatProjectOpen({ project: "web", allCards: [], hints }),
+    ];
+    for (const output of outputs) {
+      // A tab would otherwise be rewritten to a space, producing a command
+      // that silently targets a different directory than the one selected.
+      expect(output).not.toContain("ukb ");
+      expect(output).not.toContain("--dir");
+      expect(output).not.toContain("/tmp/board copy");
+      expect(output).toContain("current connection options");
+    }
+
+    for (const value of [
+      "/tmp/board\ncopy",
+      "/tmp/board\rcopy",
+      "/tmp/board\u007fcopy",
+      "/tmp/board\u0000copy",
+    ]) {
+      expect(
+        formatMine([], "codex", undefined, undefined, { dir: value }),
+      ).not.toContain("ukb ");
+    }
+    expect(
+      formatMine([], "codex", undefined, undefined, {
+        server: "https://board.example\t",
+      }),
+    ).not.toContain("ukb ");
+    expect(
+      formatMine([], "codex", undefined, undefined, { storage: "jsonl\n" }),
+    ).not.toContain("ukb ");
+  });
 });
 
 describe("formatCard", () => {

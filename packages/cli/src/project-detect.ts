@@ -277,7 +277,15 @@ function gitRepoOutOfBounds(
   const homePath = home === undefined ? null : canonicalPath(home);
   const boardPath = boardDir === undefined ? null : canonicalPath(boardDir);
   const storePath = storePathFor(boardPath);
-  for (const path of [repo.topLevel, repo.commonDir]) {
+  const paths = [repo.topLevel, repo.commonDir];
+  const common = canonicalPath(repo.commonDir);
+  if (basename(common) === ".git") {
+    // The `.git` dir's physical parent is the main repository root: that is
+    // the directory a linked worktree would name itself after, so it needs
+    // the same boundary checks as the worktree's own topLevel.
+    paths.push(dirname(common));
+  }
+  for (const path of paths) {
     const canonical = canonicalPath(path);
     // The repo is home itself or an ancestor of home: every checkout under
     // home would otherwise inherit the user's household repo as its project.

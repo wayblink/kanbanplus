@@ -194,6 +194,70 @@ describe("detectProject", () => {
     expect(detectProject(underBoard, options)).toBeNull();
   });
 
+  it("rejects linked worktrees whose main repository is home or the board dir", () => {
+    const root = tempDir();
+    const home = join(root, "home");
+    initGit(home);
+    git(home, [
+      "-c",
+      "user.name=tester",
+      "-c",
+      "user.email=tester@example.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "init",
+    ]);
+    // A dotfiles repo at home: its linked worktree's topLevel is beneath home,
+    // but the common dir's physical parent is home itself.
+    const homeWorktree = join(home, "dotfiles-wt");
+    git(home, ["worktree", "add", "-q", "-b", "card/dotfiles", homeWorktree]);
+    expect(detectProject(homeWorktree, { home, boardDir: home })).toBeNull();
+
+    // A repository at a custom board dir: its linked worktree lives elsewhere,
+    // yet names the board dir through the common dir's parent.
+    const board = join(root, "board");
+    initGit(board);
+    git(board, [
+      "-c",
+      "user.name=tester",
+      "-c",
+      "user.email=tester@example.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "init",
+    ]);
+    const boardWorktree = join(root, "board-wt");
+    git(board, ["worktree", "add", "-q", "-b", "card/board", boardWorktree]);
+    expect(
+      detectProject(boardWorktree, {
+        home: join(root, "home"),
+        boardDir: board,
+      }),
+    ).toBeNull();
+
+    // An ordinary business repository beneath home keeps naming its main repo.
+    const app = join(home, "repos", "my-app");
+    initGit(app);
+    git(app, [
+      "-c",
+      "user.name=tester",
+      "-c",
+      "user.email=tester@example.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "init",
+    ]);
+    const appWorktree = join(home, "repos", "my-app-wt", "card-1");
+    git(app, ["worktree", "add", "-q", "-b", "card/1", appWorktree]);
+    expect(detectProject(appWorktree, { home, boardDir: home })).toEqual({
+      name: "my-app",
+      source: "git",
+    });
+  });
+
   it("does not fall through to git when the cwd is inside the shared store", () => {
     const root = tempDir();
     // The board dir itself lives inside an unrelated outer checkout; a cwd in
