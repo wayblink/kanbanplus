@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require("react");
     const h = React.createElement;
-    const { useCallback, useEffect, useMemo, useState } = React;
+    const { useCallback, useEffect, useMemo, useRef, useState } = React;
     /** Latest client context, for the chip's click handler. */
     const ctxRef = { current: null };
 
@@ -2572,6 +2572,51 @@ window.__ModuleLoader__.load({
 
     /* ------------------------------- full board ------------------------------- */
 
+    /**
+     * The only board URLs this panel may navigate to or render as a link: an
+     * absolute http(s) URL. `new URL` without a base rejects relative values,
+     * and the protocol check rejects `mailto:` / `javascript:` from a remote
+     * board configuration before they can reach `location.href` or an anchor.
+     */
+    function validateFullBoardUrl(raw) {
+      if (typeof raw !== "string" || raw.trim() === "") {
+        return { ok: false, error: "the full board URL is missing" };
+      }
+      const url = raw.trim();
+      let parsed;
+      try {
+        parsed = new URL(url);
+      } catch {
+        return {
+          ok: false,
+          error: "the full board URL is not an absolute http(s) URL",
+        };
+      }
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return {
+          ok: false,
+          error: `the full board URL must be an absolute http(s) URL (got ${parsed.protocol})`,
+        };
+      }
+      if (parsed.hostname === "") {
+        return {
+          ok: false,
+          error: "the full board URL has no host",
+        };
+      }
+      return { ok: true, url };
+    }
+
+    /** Whether the tab opened at click time can still be navigated. */
+    function tabUsable(tab) {
+      if (tab === null || tab === undefined) return false;
+      try {
+        return tab.closed !== true;
+      } catch {
+        return false;
+      }
+    }
+
     /** A blank tab opened inside the click handler, or null when blocked. */
     function openBlankTab() {
       try {
@@ -2584,26 +2629,39 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** Whether this window is DSH Desktop's preload-marked shell. */
+    function isDshDesktop() {
+      return (
+        typeof window !== "undefined" &&
+        window.dshDesktop !== null &&
+        typeof window.dshDesktop === "object" &&
+        window.dshDesktop.protocolVersion === 1
+      );
+    }
+
     /**
      * Open an already-resolved board URL directly.
      *
      * DSH Desktop's Electron window denies `window.open("about:blank")`, so the
-     * old pre-opened-tab path always ended at the fallback link. For an http(s)
-     * URL the Desktop host instead hands it to the system browser and still
-     * returns null; its preload marks the shell so that dispatch is not mistaken
-     * for a popup block. Ordinary browsers keep the synchronous blank-tab path
-     * above and only reach this fallback when that tab was blocked.
+     * pre-opened-tab path cannot rely on a blank tab there. For an http(s) URL
+     * the Desktop host instead hands it to the system browser and still returns
+     * null; its preload marks the shell so that dispatch is not mistaken for a
+     * popup block. Because null is never a block signal there, Desktop opens
+     * with `noopener,noreferrer`. An ordinary browser returns a WindowProxy on
+     * success and null only when blocked: `noopener` (and `noreferrer`, which
+     * implies it) would turn success into null as well, so that path opens
+     * without them and clears `opener` immediately afterwards instead.
      */
     function openUrlTab(url) {
-      if (
-        typeof window === "undefined" ||
-        typeof window.open !== "function" ||
-        !/^https?:\/\//i.test(String(url))
-      )
+      if (typeof window === "undefined" || typeof window.open !== "function")
         return false;
+      if (!validateFullBoardUrl(url).ok) return false;
+      const desktop = isDshDesktop();
       let tab = null;
       try {
-        tab = window.open(url, "_blank");
+        tab = desktop
+          ? window.open(url, "_blank", "noopener,noreferrer")
+          : window.open(url, "_blank");
       } catch {
         return false;
       }
@@ -2615,11 +2673,7 @@ window.__ModuleLoader__.load({
         }
         return true;
       }
-      return (
-        window.dshDesktop !== null &&
-        typeof window.dshDesktop === "object" &&
-        window.dshDesktop.protocolVersion === 1
-      );
+      return desktop;
     }
 
     /**
@@ -2630,17 +2684,33 @@ window.__ModuleLoader__.load({
      * navigate, the caller shows a real link for the user to click instead.
      */
     function openInTab(tab, url) {
-      if (tab === null || tab === undefined) return false;
+      if (!tabUsable(tab)) return false;
+      if (!validateFullBoardUrl(url).ok) return false;
       try {
         tab.opener = null;
         tab.location.href = url;
         return true;
       } catch {
-        // A tab the host closed, or a navigation the browser refused: close
-        // what is left and let the caller offer the clickable fallback link.
+        // A navigation the browser refused: close what is left and let the
+        // caller try the direct open before offering a clickable fallback.
         closeTab(tab);
         return false;
       }
+    }
+
+    /**
+     * Use the pre-opened tab when it is still usable, otherwise try one direct
+     * open of the resolved URL. A tab closed while the request was in flight, a
+     * failed navigation and a missing tab all take the same direct retry; only
+     * when that is blocked too does the caller offer the fallback link.
+     */
+    function openBoardTab(tab, url) {
+      if (tabUsable(tab)) {
+        if (openInTab(tab, url)) return true;
+      } else {
+        closeTab(tab);
+      }
+      return openUrlTab(url);
     }
 
     function closeTab(tab) {
@@ -4779,6 +4849,25 @@ window.__ModuleLoader__.load({
       const [pages, setPages] = useState({});
       const [expandedStates, setExpandedStates] = useState(() => new Set());
       const [fullBoard, setFullBoard] = useState({ status: "idle" });
+      // The synchronous in-flight lock and the blank tab opened at click time
+      // are refs, not state: two clicks in one render frame must see the first
+      // one immediately, and unmount cleanup must close that exact tab.
+      const fullBoardLaunch = useRef({
+        opening: false,
+        mounted: true,
+        tab: null,
+      });
+
+      useEffect(() => {
+        const launch = fullBoardLaunch.current;
+        launch.mounted = true;
+        return () => {
+          launch.mounted = false;
+          closeTab(launch.tab);
+          launch.tab = null;
+          launch.opening = false;
+        };
+      }, []);
 
       const toggleCard = useCallback(
         (id) => {
@@ -4826,28 +4915,53 @@ window.__ModuleLoader__.load({
 
       /** Open the full KanbanPlus Web board in a new tab. */
       const openFullBoard = useCallback(() => {
-        if (fullBoard.status === "opening") return;
+        const launch = fullBoardLaunch.current;
+        if (launch.opening || fullBoard.status === "opening") return;
+        launch.opening = true;
         const tab = openBlankTab();
+        launch.tab = tab;
         setFullBoard({ status: "opening" });
         void startFullBoard().then((result) => {
+          if (!launch.mounted) {
+            // The panel is gone: close the blank tab if unmount did not, and
+            // ignore the late answer instead of navigating or setting state.
+            if (launch.tab === tab) {
+              closeTab(tab);
+              launch.tab = null;
+            }
+            return;
+          }
+          const releaseTab = () => {
+            if (launch.tab === tab) launch.tab = null;
+          };
           if (!result.ok) {
             closeTab(tab);
+            releaseTab();
+            launch.opening = false;
             setFullBoard({ status: "error", error: result.error });
             return;
           }
-          if (openInTab(tab, result.url)) {
-            setFullBoard({ status: "idle" });
+          const validated = validateFullBoardUrl(result.url);
+          if (!validated.ok) {
+            // Do not let a bad scheme reach location.href or the fallback link.
+            closeTab(tab);
+            releaseTab();
+            launch.opening = false;
+            setFullBoard({ status: "error", error: validated.error });
             return;
           }
-          if (tab === null && openUrlTab(result.url)) {
-            setFullBoard({ status: "idle" });
-            return;
-          }
-          setFullBoard({
-            status: "ready",
-            url: result.url,
-            mode: result.mode,
-          });
+          const opened = openBoardTab(tab, validated.url);
+          releaseTab();
+          launch.opening = false;
+          setFullBoard(
+            opened
+              ? { status: "idle" }
+              : {
+                  status: "ready",
+                  url: validated.url,
+                  mode: result.mode,
+                },
+          );
         });
       }, [fullBoard.status]);
 

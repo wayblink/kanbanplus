@@ -51,6 +51,30 @@ export function extractServerUrl(text) {
 }
 
 /**
+ * An absolute http(s) URL, trimmed, or null.
+ *
+ * The panel navigates only to http(s) URLs, so the Host applies the same rule
+ * before handing a remote-board or launched-server URL to it. Without a base,
+ * `new URL` rejects relative values; the protocol check rejects `javascript:`
+ * and `mailto:` from a remote-board configuration before they can be clicked.
+ */
+export function httpBoardUrl(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    if (parsed.hostname === "") return null;
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The full board when the CLI is pointed at a shared server.
  *
  * `ukb web` is a local-mode verb (the server lives on the machine that owns the
@@ -63,10 +87,19 @@ export function extractServerUrl(text) {
  */
 export function remoteWebUrl(env, config) {
   const fromEnv = env.UKB_SERVER?.trim();
-  if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
+  if (fromEnv !== undefined && fromEnv !== "") {
+    if (httpBoardUrl(fromEnv) === null) {
+      throw new Error("UKB_SERVER must be an absolute http(s) URL");
+    }
+    return fromEnv;
+  }
   const fromConfig =
     typeof config?.server === "string" ? config.server.trim() : "";
-  return fromConfig === "" ? null : fromConfig;
+  if (fromConfig === "") return null;
+  if (httpBoardUrl(fromConfig) === null) {
+    throw new Error('ukb config "server" must be an absolute http(s) URL');
+  }
+  return fromConfig;
 }
 
 /** The codes a stopped launch uses to explain why `start()` rejected. */
@@ -123,11 +156,27 @@ export function createWebController({ remote = () => null, launch } = {}) {
       return Promise.reject(error);
     }
     if (remoteUrl !== null) {
-      return Promise.resolve({ url: remoteUrl, mode: "remote", reused: true });
+      const checked = httpBoardUrl(remoteUrl);
+      if (checked === null) {
+        return Promise.reject(
+          new Error(
+            "ukb web: the remote board URL must be an absolute http(s) URL",
+          ),
+        );
+      }
+      return Promise.resolve({ url: checked, mode: "remote", reused: true });
     }
     if (server !== null && !server.exited) {
+      const checked = httpBoardUrl(server.url);
+      if (checked === null) {
+        return Promise.reject(
+          new Error(
+            "ukb web: the running board URL must be an absolute http(s) URL",
+          ),
+        );
+      }
       return Promise.resolve({
-        url: server.url,
+        url: checked,
         mode: "local",
         reused: true,
       });
@@ -146,8 +195,19 @@ export function createWebController({ remote = () => null, launch } = {}) {
           }
           throw cancellationError(launched);
         }
+        const checked = httpBoardUrl(launched.url);
+        if (checked === null) {
+          try {
+            await launched.stop();
+          } catch {
+            // The process may already be gone; the URL is still unusable.
+          }
+          throw new Error(
+            "ukb web: the started server reported a URL that is not an absolute http(s) URL",
+          );
+        }
         server = launched;
-        return { url: launched.url, mode: "local", reused: false };
+        return { url: checked, mode: "local", reused: false };
       })
       .finally(() => {
         starting = null;

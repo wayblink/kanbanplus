@@ -47,15 +47,38 @@ override the Host only inside the KanbanPlus panel and persist across reloads.
 The Tool view and composer chip always keep the Host theme.
 
 The panel header's **Full board ↗** button is the way out of the narrow panel:
-it asks `GET /api/ukb/web`, the Host starts `ukb web` detached (or reuses the
-server it already started), and the page opens the URL the CLI printed — port
-and token included — in a new tab. On DSH Desktop, where Electron denies popup
-tabs, the header button hands the resolved http(s) URL to the system browser
-directly instead of requiring a second click on the fallback link. That link
-appears only when both opening attempts are blocked. With a remote board
-configured (`server` in the ukb config, or `$UKB_SERVER`), the button opens that
-server instead: `ukb web` is a local-mode verb. A server this bundle started is
-stopped when the bundle unloads; one started by hand is left alone.
+it opens an `about:blank` tab synchronously in the click handler (popup
+blockers only allow that inside the gesture), asks `GET /api/ukb/web`, and the
+Host starts `ukb web` detached (or reuses the server it already started). The
+answer's URL — port and token included, or a configured remote board — must
+parse with `new URL()` as an absolute `http:` or `https:` URL before any tab is
+navigated or any link is rendered; the Host applies the same rule to
+`$UKB_SERVER` and `server` and rejects anything else. A value such as
+`mailto:board@example.test` or `javascript:alert(1)` therefore closes the
+blank tab and shows an error, never reaches `location.href`, and never becomes
+a clickable fallback link.
+
+If the pre-opened tab is missing, was closed while the request was in flight,
+or refuses navigation, the panel tries the resolved URL once via `window.open`
+before offering the fallback link; the link appears only when that direct
+attempt is blocked too. On DSH Desktop, where Electron denies popup tabs, the
+header button hands the resolved http(s) URL to the system browser directly
+instead of requiring a second click on the fallback link. That direct attempt
+passes `noopener,noreferrer`: Desktop returns null even on a successful
+handoff, and its preload marker (`dshDesktop.protocolVersion === 1`) is the
+only reason a null result is read as dispatched. An ordinary browser returns a
+WindowProxy on success and null only when the popup is blocked, so its direct
+attempt opens without `noopener`/`noreferrer` and clears `tab.opener`
+immediately afterwards instead; `noreferrer` cannot be added later because it
+implies `noopener` and would hide a successful open from the block check. Only
+one launch is in flight at a time: extra clicks in the same render frame are
+ignored, and unmounting closes the pending blank tab and discards a late
+response.
+
+With a remote board configured (`server` in the ukb config, or `$UKB_SERVER`),
+the button opens that server instead: `ukb web` is a local-mode verb. A server
+this bundle started is stopped when the bundle unloads; one started by hand is
+left alone.
 
 ## Tests
 

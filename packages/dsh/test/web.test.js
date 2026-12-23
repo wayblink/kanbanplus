@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { extractServerUrl, launchWebServer, remoteWebUrl } from "../src/web.js";
+import {
+  createWebController,
+  extractServerUrl,
+  launchWebServer,
+  remoteWebUrl,
+} from "../src/web.js";
 
 /**
  * The launcher is the one place the bundle does something other than await a
@@ -40,6 +45,64 @@ test("a remote board is opened, not started", () => {
   // No configured server: a local board, so there is nothing to open.
   assert.equal(remoteWebUrl({}, { owner: "me" }), null);
   assert.equal(remoteWebUrl({ UKB_SERVER: "  " }, {}), null);
+});
+
+test("a remote board URL must be an absolute http(s) URL", () => {
+  for (const bad of [
+    "mailto:board@example.test",
+    "javascript:alert(1)",
+    "/relative/board",
+    "ftp://kb.example.test",
+  ]) {
+    assert.throws(
+      () => remoteWebUrl({ UKB_SERVER: bad }, {}),
+      /absolute http\(s\) URL/,
+    );
+    assert.throws(
+      () => remoteWebUrl({}, { server: bad }),
+      /absolute http\(s\) URL/,
+    );
+  }
+});
+
+test("the controller refuses a remote URL that is not http(s) before launching", async () => {
+  let launches = 0;
+  const controller = createWebController({
+    remote: () => "javascript:alert(1)",
+    launch: async () => {
+      launches += 1;
+      return {
+        url: "http://127.0.0.1:7000/?token=x",
+        exited: false,
+        async stop() {},
+      };
+    },
+  });
+
+  await assert.rejects(controller.start(), /absolute http\(s\) URL/);
+  assert.equal(
+    launches,
+    0,
+    "a bad remote URL must not silently fall through to a local launch",
+  );
+  await controller.dispose();
+});
+
+test("the controller stops a launched server that reports a non-http(s) URL", async () => {
+  let stops = 0;
+  const server = {
+    url: "mailto:board@example.test",
+    exited: false,
+    async stop() {
+      stops += 1;
+      this.exited = true;
+    },
+  };
+  const controller = createWebController({ launch: async () => server });
+
+  await assert.rejects(controller.start(), /absolute http\(s\) URL/);
+  assert.equal(stops, 1, "a server with an unusable URL is not kept running");
+  await controller.dispose();
 });
 
 /** A child process stand-in: the launcher only touches these members. */

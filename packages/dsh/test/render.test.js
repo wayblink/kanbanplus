@@ -1242,6 +1242,8 @@ function loadClient(hookValues, state, options = {}) {
   }
 
   let hookIndex = 0;
+  let refIndex = 0;
+  const refs = [];
   const React = {
     createElement: (type, props, ...children) => ({ type, props, children }),
     // Hooks read the caller's array by position, and the setter writes it
@@ -1268,6 +1270,14 @@ function loadClient(hookValues, state, options = {}) {
     },
     useCallback: (fn) => fn,
     useMemo: (fn) => fn(),
+    // Refs survive re-renders like React's, but live in their own cursor so
+    // the positional useState slots the fixtures pre-fill stay untouched.
+    useRef: (initial) => {
+      const index = refIndex;
+      refIndex += 1;
+      if (!(index in refs)) refs[index] = { current: initial };
+      return refs[index];
+    },
   };
 
   const sandbox = {
@@ -1319,6 +1329,7 @@ function loadClient(hookValues, state, options = {}) {
   // Re-calling the panel resets the hook cursor: one rendered pass per call.
   registered.render = (component, props) => {
     hookIndex = 0;
+    refIndex = 0;
     return component(props);
   };
   // React runs effects after a render; tests opt in by flushing them once.
@@ -2452,6 +2463,33 @@ function fullBoardResponse(url) {
   };
 }
 
+/** A Full board answer held open so a test can act before it arrives. */
+function pendingFullBoardResponse(url) {
+  let release = null;
+  return {
+    fetch: (request) => {
+      if (!String(request).endsWith("/api/ukb/web")) {
+        return Promise.resolve({
+          ok: true,
+          text: async () => JSON.stringify(board()),
+        });
+      }
+      return new Promise((resolve) => {
+        release = () =>
+          resolve({
+            ok: true,
+            text: async () =>
+              JSON.stringify({ url, mode: "local", reused: false }),
+          });
+      });
+    },
+    release: () => {
+      assert.ok(release, "the Full board request is in flight");
+      release();
+    },
+  };
+}
+
 /** Click the header's Full board button once. */
 function clickFullBoard(tree) {
   const button = elementNodes(tree).find(
@@ -2464,8 +2502,12 @@ function clickFullBoard(tree) {
 test("a blocked popup shows the Full board URL as a real clickable link", async () => {
   const url = "http://127.0.0.1:7321/?token=abc";
   let anchorClicks = 0;
+  const opened = [];
   const panel = interactivePanel({
-    windowOpen: () => null,
+    windowOpen: (...args) => {
+      opened.push(args);
+      return null;
+    },
     // A synthetic anchor click cannot tell whether the browser allowed it.
     createElement: () => ({
       click: () => {
@@ -2483,6 +2525,14 @@ test("a blocked popup shows the Full board URL as a real clickable link", async 
   );
   assert.ok(link, "the fallback link carries the real URL");
   assert.equal(link.props.target, "_blank");
+  assert.deepEqual(
+    opened,
+    [
+      ["about:blank", "_blank"],
+      [url, "_blank"],
+    ],
+    "the blank tab and the direct URL were both attempted and blocked",
+  );
   assert.equal(
     anchorClicks,
     0,
@@ -2513,9 +2563,9 @@ test("DSH Desktop opens the full board from the top button in one click", async 
     opened,
     [
       ["about:blank", "_blank"],
-      [url, "_blank"],
+      [url, "_blank", "noopener,noreferrer"],
     ],
-    "after the denied blank tab, the top button opens the real URL itself",
+    "after the denied blank tab, the top button opens the real URL itself without an opener or referrer",
   );
   assert.ok(
     !elementNodes(tree).some(
@@ -2557,6 +2607,11 @@ test("a direct URL tab opens successfully when the blank tab was denied", async 
     ["about:blank", "_blank"],
     [url, "_blank"],
   ]);
+  assert.equal(
+    directTab.opener,
+    null,
+    "the regular-browser direct tab clears its opener after opening",
+  );
   assert.ok(
     !elementNodes(tree).some(
       (node) => node.type === "a" && node.props?.href === url,
@@ -2565,9 +2620,10 @@ test("a direct URL tab opens successfully when the blank tab was denied", async 
   );
 });
 
-test("a blank tab that fails to navigate is closed and the fallback link appears", async () => {
+test("a blank tab that fails to navigate is closed and, when the retry is blocked, the link appears", async () => {
   const url = "http://127.0.0.1:7321/?token=abc";
   let anchorClicks = 0;
+  let attempts = 0;
   const tab = {
     closed: 0,
     location: {
@@ -2583,7 +2639,10 @@ test("a blank tab that fails to navigate is closed and the fallback link appears
     },
   };
   const panel = interactivePanel({
-    windowOpen: () => tab,
+    windowOpen: () => {
+      attempts += 1;
+      return attempts === 1 ? tab : null;
+    },
     createElement: () => ({
       click: () => {
         anchorClicks += 1;
@@ -2596,12 +2655,262 @@ test("a blank tab that fails to navigate is closed and the fallback link appears
   await flushPromises();
   const tree = panel.render();
   assert.equal(tab.closed, 1, "the tab that could not navigate is closed");
+  assert.equal(
+    attempts,
+    2,
+    "the failed blank tab is followed by one direct attempt",
+  );
   assert.equal(anchorClicks, 0);
   assert.ok(
     elementNodes(tree).some(
       (node) => node.type === "a" && node.props?.href === url,
     ),
-    "the fallback link appears after a navigation failure",
+    "the fallback link appears after the direct retry is also blocked",
+  );
+});
+
+test("a blank tab whose navigation fails retries the real URL directly", async () => {
+  const url = "http://127.0.0.1:7321/?token=abc";
+  const opened = [];
+  let attempts = 0;
+  let navigationAttempts = 0;
+  const blank = {
+    closed: false,
+    location: {
+      set href(_value) {
+        navigationAttempts += 1;
+        throw new Error("navigation blocked");
+      },
+    },
+    close() {
+      this.closed = true;
+    },
+  };
+  const direct = {
+    location: {
+      set href(_value) {
+        throw new Error("the direct URL tab must not be navigated twice");
+      },
+    },
+  };
+  const panel = interactivePanel({
+    windowOpen: (...args) => {
+      opened.push(args);
+      attempts += 1;
+      return attempts === 1 ? blank : direct;
+    },
+    fetch: fullBoardResponse(url),
+  });
+
+  clickFullBoard(panel.render());
+  await flushPromises();
+  const tree = panel.render();
+
+  assert.deepEqual(opened, [
+    ["about:blank", "_blank"],
+    [url, "_blank"],
+  ]);
+  assert.equal(navigationAttempts, 1, "navigation is tried before the retry");
+  assert.equal(blank.closed, true, "the unusable blank tab is closed");
+  assert.equal(direct.opener, null);
+  assert.ok(
+    !elementNodes(tree).some(
+      (node) => node.type === "a" && node.props?.href === url,
+    ),
+    "a successful direct retry does not leave the fallback link",
+  );
+});
+
+test("a pre-opened tab closed before the response falls back to a direct URL attempt", async () => {
+  const url = "http://127.0.0.1:7321/?token=abc";
+  const opened = [];
+  let attempts = 0;
+  let blankNavigated = false;
+  const blank = {
+    closed: false,
+    closeCalls: 0,
+    location: {
+      set href(_value) {
+        blankNavigated = true;
+      },
+    },
+    close() {
+      this.closeCalls += 1;
+      this.closed = true;
+    },
+  };
+  const pending = pendingFullBoardResponse(url);
+  const panel = interactivePanel({
+    windowOpen: (...args) => {
+      opened.push(args);
+      attempts += 1;
+      return attempts === 1
+        ? blank
+        : {
+            location: {
+              set href(_value) {
+                throw new Error(
+                  "the direct URL tab must not be navigated twice",
+                );
+              },
+            },
+          };
+    },
+    fetch: pending.fetch,
+  });
+
+  clickFullBoard(panel.render());
+  await flushPromises(1);
+  blank.closed = true;
+  pending.release();
+  await flushPromises();
+  const tree = panel.render();
+
+  assert.deepEqual(opened, [
+    ["about:blank", "_blank"],
+    [url, "_blank"],
+  ]);
+  assert.equal(blankNavigated, false, "a closed tab must not be navigated");
+  assert.ok(
+    !elementNodes(tree).some(
+      (node) => node.type === "a" && node.props?.href === url,
+    ),
+    "the direct retry succeeds without a second click on a link",
+  );
+});
+
+test("a non-http(s) Full board URL is closed and reported without navigating or linking", async () => {
+  for (const bad of ["mailto:board@example.test", "javascript:alert(1)"]) {
+    for (const hasBlankTab of [true, false]) {
+      const opened = [];
+      let navigated = false;
+      const blank = {
+        closed: false,
+        location: {
+          set href(_value) {
+            navigated = true;
+          },
+        },
+        close() {
+          this.closed = true;
+        },
+      };
+      const panel = interactivePanel({
+        windowOpen: (...args) => {
+          opened.push(args);
+          return hasBlankTab ? blank : null;
+        },
+        fetch: fullBoardResponse(bad),
+      });
+
+      clickFullBoard(panel.render());
+      await flushPromises();
+      const tree = panel.render();
+
+      assert.deepEqual(
+        opened,
+        [["about:blank", "_blank"]],
+        `${bad} must not trigger a direct window.open`,
+      );
+      assert.equal(navigated, false, `${bad} must not reach location.href`);
+      if (hasBlankTab) {
+        assert.equal(blank.closed, true, `${bad} closes the pre-opened tab`);
+      }
+      assert.ok(
+        !elementNodes(tree).some((node) => node.type === "a"),
+        `${bad} must not render a fallback anchor`,
+      );
+      const text = textOf(tree);
+      assert.match(text, /Could not start the full board: /u);
+      assert.match(text, /absolute http\(s\) URL|must use http/u);
+    }
+  }
+});
+
+test("two Full board clicks in the same render frame make one request and one blank tab", async () => {
+  const url = "http://127.0.0.1:7321/?token=abc";
+  const pending = pendingFullBoardResponse(url);
+  const opened = [];
+  const panel = interactivePanel({
+    windowOpen: (...args) => {
+      opened.push(args);
+      return {
+        location: {
+          set href(_value) {
+            throw new Error("the blank tab must not be navigated by this test");
+          },
+        },
+        close() {},
+      };
+    },
+    fetch: pending.fetch,
+  });
+
+  const tree = panel.render();
+  const button = elementNodes(tree).find(
+    (node) => node.type === "button" && textOf(node) === "Full board ↗",
+  );
+  assert.ok(button, "the Full board button renders");
+  button.props.onClick();
+  button.props.onClick();
+
+  assert.equal(opened.length, 1, "the second same-frame click is ignored");
+  assert.equal(
+    panel.fetched.filter((url) => String(url).endsWith("/api/ukb/web")).length,
+    1,
+    "only one start request is sent",
+  );
+
+  pending.release();
+  await flushPromises();
+});
+
+test("unmounting closes a pending blank tab and ignores the late response", async () => {
+  const url = "http://127.0.0.1:7321/?token=abc";
+  const pending = pendingFullBoardResponse(url);
+  const opened = [];
+  const blank = {
+    closed: false,
+    closeCalls: 0,
+    location: {
+      set href(_value) {
+        throw new Error("a pending tab must not be navigated after unmount");
+      },
+    },
+    close() {
+      this.closeCalls += 1;
+      this.closed = true;
+    },
+  };
+  const panel = interactivePanel({
+    windowOpen: (...args) => {
+      opened.push(args);
+      return blank;
+    },
+    fetch: pending.fetch,
+  });
+
+  clickFullBoard(panel.render());
+  const dispose = panel.flushEffects();
+  dispose();
+  assert.equal(blank.closed, true, "unmount closes the pre-opened blank tab");
+  assert.equal(blank.closeCalls, 1);
+
+  pending.release();
+  await flushPromises();
+  assert.deepEqual(
+    opened,
+    [["about:blank", "_blank"]],
+    "a late response must not open another tab",
+  );
+  const tree = panel.render();
+  assert.ok(
+    !elementNodes(tree).some((node) => node.type === "a"),
+    "a late response must not render a fallback anchor",
+  );
+  assert.ok(
+    !textOf(tree).includes("Could not start the full board"),
+    "a late response must not set an error state",
   );
 });
 
