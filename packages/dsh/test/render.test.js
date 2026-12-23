@@ -4532,6 +4532,17 @@ function scatterDots(tree) {
   return elementNodes(tree).filter((node) => node.props?.["data-dot"] === true);
 }
 
+/** Board rows that are expanded, read from the row's expanded background. */
+function expandedScatterCards(tree) {
+  return elementNodes(tree)
+    .filter(
+      (node) =>
+        node.props?.["data-card"] !== undefined &&
+        String(node.props?.style?.background ?? "").startsWith("color-mix("),
+    )
+    .map((node) => node.props["data-card"]);
+}
+
 /** A focusable scatter dot stand-in with the geometry `showTip` measures. */
 function scatterDotTarget({
   dot = layoutBox(1050, 126, 10, 10),
@@ -4704,69 +4715,204 @@ test("unmounting the board clears a pending scatter tooltip timer", () => {
   );
 });
 
-test("Enter, Space or ArrowDown on a scatter dot focuses that dot's own tooltip", () => {
-  for (const key of ["Enter", " ", "ArrowDown"]) {
-    const panel = interactivePanel({ state: scatterBoard() });
-    let tree = panel.render();
-    const dots = scatterDots(tree);
-    assert.equal(
-      dots.length,
-      2,
-      "the regression needs two dots so a Tab would reach the wrong tip",
-    );
+test("Enter and Space on a scatter dot open its card instead of its tooltip", () => {
+  for (const key of ["Enter", " "]) {
+    for (const index of [0, 1]) {
+      const panel = interactivePanel({ state: scatterBoard() });
+      let tree = panel.render();
+      const dots = scatterDots(tree);
+      assert.equal(dots.length, 2, "the regression needs two dots");
+      const cardId = dots[index].props["data-card-id"];
 
-    let active = null;
-    const dotTarget = scatterDotTarget();
-    const tipTarget = {
-      focus() {
-        active = tipTarget;
-        tooltipOf(panel.render()).props.onFocus({ currentTarget: tipTarget });
-      },
-    };
-    dotTarget.focus = () => {
-      active = dotTarget;
-      scatterDots(panel.render())[0].props.onFocus({
+      let active = null;
+      const dotTarget = scatterDotTarget();
+      const tipTarget = {
+        focus() {
+          active = tipTarget;
+          tooltipOf(panel.render()).props.onFocus({ currentTarget: tipTarget });
+        },
+      };
+      dotTarget.focus = () => {
+        active = dotTarget;
+        scatterDots(panel.render())[index].props.onFocus({
+          currentTarget: dotTarget,
+        });
+      };
+
+      dotTarget.focus();
+      tree = panel.render();
+      let tip = tooltipOf(tree);
+      assert.ok(tip, `${key}: focusing the dot shows a tooltip`);
+      assert.ok(
+        textOf(tip).includes(
+          index === 0 ? "claim transition 1" : "review transition 2",
+        ),
+        `${key}: the focused dot's tooltip is open`,
+      );
+      tip.props.ref.current = tipTarget;
+
+      let prevented = false;
+      scatterDots(tree)[index].props.onKeyDown({
+        key,
         currentTarget: dotTarget,
+        preventDefault: () => {
+          prevented = true;
+        },
       });
-    };
-
-    dotTarget.focus();
-    tree = panel.render();
-    let tip = tooltipOf(tree);
-    assert.ok(tip, `${key}: focusing the first dot shows a tooltip`);
-    assert.ok(
-      textOf(tip).includes("claim transition 1"),
-      `${key}: the first dot's tooltip is open`,
-    );
-    tip.props.ref.current = tipTarget;
-
-    let prevented = false;
-    scatterDots(tree)[0].props.onKeyDown({
-      key,
-      currentTarget: dotTarget,
-      preventDefault: () => {
-        prevented = true;
-      },
-    });
-    assert.equal(prevented, true, `${key} keeps its default browser action`);
-    tree = panel.render();
-    tip = tooltipOf(tree);
-    assert.ok(tip, `${key}: the tooltip stays open`);
-    assert.ok(
-      textOf(tip).includes("claim transition 1"),
-      `${key}: the tooltip still belongs to the first dot`,
-    );
-    assert.ok(
-      !textOf(tip).includes("review transition 2"),
-      `${key}: the second dot must not replace the first dot's tooltip`,
-    );
-    panel.flushEffects();
-    assert.equal(
-      active,
-      tipTarget,
-      `${key}: focus moves from the dot into its tooltip`,
-    );
+      assert.equal(prevented, true, `${key} keeps its default browser action`);
+      assert.equal(
+        active,
+        dotTarget,
+        `${key} leaves focus on the dot instead of moving it into the tip`,
+      );
+      tree = panel.render();
+      assert.equal(
+        tooltipOf(tree),
+        undefined,
+        `${key}: opening the card closes the tooltip`,
+      );
+      assert.deepEqual(
+        expandedScatterCards(tree),
+        [cardId],
+        `${key}: only the focused dot's card opens`,
+      );
+      assert.ok(
+        nodeWithClass(tree, "kp-card-detail") !== undefined,
+        `${key}: the card detail actually starts loading`,
+      );
+    }
   }
+});
+
+test("ArrowDown on a scatter dot focuses that dot's own tooltip", () => {
+  const panel = interactivePanel({ state: scatterBoard() });
+  let tree = panel.render();
+  const dots = scatterDots(tree);
+  assert.equal(
+    dots.length,
+    2,
+    "the regression needs two dots so a Tab would reach the wrong tip",
+  );
+
+  let active = null;
+  const dotTarget = scatterDotTarget();
+  const tipTarget = {
+    focus() {
+      active = tipTarget;
+      tooltipOf(panel.render()).props.onFocus({ currentTarget: tipTarget });
+    },
+  };
+  dotTarget.focus = () => {
+    active = dotTarget;
+    scatterDots(panel.render())[0].props.onFocus({
+      currentTarget: dotTarget,
+    });
+  };
+
+  dotTarget.focus();
+  tree = panel.render();
+  let tip = tooltipOf(tree);
+  assert.ok(tip, "focusing the first dot shows a tooltip");
+  assert.ok(
+    textOf(tip).includes("claim transition 1"),
+    "the first dot's tooltip is open",
+  );
+  tip.props.ref.current = tipTarget;
+
+  let prevented = false;
+  scatterDots(tree)[0].props.onKeyDown({
+    key: "ArrowDown",
+    currentTarget: dotTarget,
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true, "ArrowDown keeps its default browser action");
+  tree = panel.render();
+  tip = tooltipOf(tree);
+  assert.ok(tip, "the tooltip stays open");
+  assert.ok(
+    textOf(tip).includes("claim transition 1"),
+    "the tooltip still belongs to the first dot",
+  );
+  assert.ok(
+    !textOf(tip).includes("review transition 2"),
+    "the second dot must not replace the first dot's tooltip",
+  );
+  assert.deepEqual(
+    expandedScatterCards(tree),
+    [],
+    "ArrowDown does not open a card",
+  );
+  panel.flushEffects();
+  assert.equal(active, tipTarget, "focus moves from the dot into its tooltip");
+});
+
+test("hovering another scatter dot does not replace a keyboard-focused tooltip", () => {
+  const panel = interactivePanel({ state: scatterBoard() });
+  let tree = panel.render();
+  let active = null;
+  const dotTarget = scatterDotTarget();
+  const tipTarget = {
+    focus() {
+      active = tipTarget;
+      tooltipOf(panel.render()).props.onFocus({ currentTarget: tipTarget });
+    },
+  };
+  dotTarget.focus = () => {
+    active = dotTarget;
+    scatterDots(panel.render())[0].props.onFocus({ currentTarget: dotTarget });
+  };
+
+  dotTarget.focus();
+  tree = panel.render();
+  const firstTip = tooltipOf(tree);
+  assert.ok(firstTip, "the first dot's tooltip is open");
+  firstTip.props.ref.current = tipTarget;
+  scatterDots(tree)[0].props.onKeyDown({
+    key: "ArrowDown",
+    currentTarget: dotTarget,
+    preventDefault() {},
+  });
+  panel.render();
+  panel.flushEffects();
+  assert.equal(active, tipTarget, "keyboard focus is inside the tooltip");
+
+  tree = panel.render();
+  const dots = scatterDots(tree);
+  dots[1].props.onMouseEnter({ currentTarget: scatterDotTarget() });
+  tree = panel.render();
+  const kept = tooltipOf(tree);
+  assert.ok(kept, "the keyboard-focused tooltip stays open");
+  assert.ok(
+    textOf(kept).includes("claim transition 1"),
+    "hovering the second dot keeps the first dot's tooltip content",
+  );
+  assert.ok(
+    !textOf(kept).includes("review transition 2"),
+    "the hovered second dot must not replace the tip being read",
+  );
+
+  let prevented = false;
+  kept.props.onKeyDown({
+    key: "Escape",
+    preventDefault: () => {
+      prevented = true;
+    },
+    stopPropagation() {},
+  });
+  assert.equal(prevented, true, "Escape is still handled by the tooltip");
+  assert.equal(
+    active,
+    dotTarget,
+    "Escape returns focus to the dot matching the tooltip that was read",
+  );
+  tree = panel.render();
+  assert.equal(
+    tooltipOf(tree),
+    undefined,
+    "Escape closes the tooltip it was showing",
+  );
 });
 
 test("Escape in a scatter tooltip closes it and returns focus to its dot", () => {
@@ -4793,7 +4939,7 @@ test("Escape in a scatter tooltip closes it and returns focus to its dot", () =>
   assert.ok(tip, "the first dot's tooltip is open");
   tip.props.ref.current = tipTarget;
   scatterDots(tree)[0].props.onKeyDown({
-    key: "Enter",
+    key: "ArrowDown",
     currentTarget: dotTarget,
     preventDefault() {},
   });

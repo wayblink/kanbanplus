@@ -5209,6 +5209,7 @@ window.__ModuleLoader__.load({
                   tip?.item?.id === item.id ? "kp-scatter-tip" : undefined,
                 style: hiddenDot ? { display: "none" } : undefined,
                 onMouseEnter: (event) => {
+                  if (scatterTipUi.tooltipFocused.current) return;
                   scatterTipUi.pointerInside.current = true;
                   showTip(event, entry);
                 },
@@ -5232,20 +5233,26 @@ window.__ModuleLoader__.load({
                   closeScatterTipSoon(event);
                 },
                 onKeyDown: (event) => {
-                  if (
-                    event.key !== "Enter" &&
-                    event.key !== " " &&
-                    event.key !== "Spacebar" &&
-                    event.key !== "ArrowDown"
-                  ) {
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault?.();
+                    scatterTipUi.triggerRef.current =
+                      event?.currentTarget ?? null;
+                    scatterTipUi.focusInside.current = true;
+                    scatterTipUi.focusPending.current = true;
+                    showTip(event, entry);
                     return;
                   }
-                  event.preventDefault?.();
-                  scatterTipUi.triggerRef.current =
-                    event?.currentTarget ?? null;
-                  scatterTipUi.focusInside.current = true;
-                  scatterTipUi.focusPending.current = true;
-                  showTip(event, entry);
+                  if (
+                    event.key === "Enter" ||
+                    event.key === " " ||
+                    event.key === "Spacebar"
+                  ) {
+                    event.preventDefault?.();
+                    closeScatterTip();
+                    if (typeof onOpenCard === "function") {
+                      onOpenCard(item.cardId);
+                    }
+                  }
                 },
                 onClick: () => {
                   closeScatterTip();
@@ -5327,10 +5334,12 @@ window.__ModuleLoader__.load({
                 closeScatterTipSoon(event);
               },
               onFocus: () => {
+                scatterTipUi.tooltipFocused.current = true;
                 scatterTipUi.focusInside.current = true;
                 keepScatterTipOpen();
               },
               onBlur: (event) => {
+                scatterTipUi.tooltipFocused.current = false;
                 scatterTipUi.focusInside.current = false;
                 closeScatterTipSoon(event);
               },
@@ -5672,8 +5681,10 @@ window.__ModuleLoader__.load({
       // open for a short grace period; entering the tip (or moving focus into
       // it) cancels the close, and scrolling the board closes it at once. The
       // pointer and keyboard focus each keep the tip alive independently; it
-      // only starts closing once both have left. A dot handles Enter, Space
-      // and ArrowDown by moving focus into its own tooltip after it mounts.
+      // only starts closing once both have left. Enter and Space open the
+      // dot's card; ArrowDown moves focus into its own tooltip after it mounts.
+      // While that tooltip holds keyboard focus, hovering another dot must not
+      // swap the card being read (and Escape must still return to its dot).
       const scatterTipTimer = useRef(null);
       const scatterTooltipRef = useRef(null);
       const scatterTipTriggerRef = useRef(null);
@@ -5681,6 +5692,7 @@ window.__ModuleLoader__.load({
       const scatterFocusInside = useRef(false);
       const scatterFocusPending = useRef(false);
       const scatterSkipFocusOpen = useRef(false);
+      const scatterTooltipFocused = useRef(false);
       const scatterTipUi = {
         tooltipRef: scatterTooltipRef,
         triggerRef: scatterTipTriggerRef,
@@ -5688,6 +5700,7 @@ window.__ModuleLoader__.load({
         focusInside: scatterFocusInside,
         focusPending: scatterFocusPending,
         skipFocusOpen: scatterSkipFocusOpen,
+        tooltipFocused: scatterTooltipFocused,
       };
       const cancelScatterTipClose = useCallback(() => {
         if (scatterTipTimer.current !== null) {
@@ -5702,6 +5715,7 @@ window.__ModuleLoader__.load({
         scatterFocusPending.current = false;
         scatterTipTriggerRef.current = null;
         scatterSkipFocusOpen.current = false;
+        scatterTooltipFocused.current = false;
         setTip(null);
       }, [cancelScatterTipClose]);
       const keepScatterTipOpen = useCallback(() => {
@@ -5725,6 +5739,7 @@ window.__ModuleLoader__.load({
           }
           scatterTipTimer.current = setTimeout(() => {
             scatterTipTimer.current = null;
+            scatterTooltipFocused.current = false;
             setTip(null);
           }, 140);
         },
