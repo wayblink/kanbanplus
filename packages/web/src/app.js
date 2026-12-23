@@ -335,6 +335,10 @@ export function formatRelativeTime(iso, now = Date.now()) {
   return `${Math.round(months / 12)}y ago`;
 }
 
+export function isRuntimeLiveSource(source) {
+  return source === "runtime" || source === "dsh";
+}
+
 const HTML_ESCAPES = {
   "&": "&amp;",
   "<": "&lt;",
@@ -4298,7 +4302,7 @@ function startApp() {
       source: "board",
       models: [],
     };
-    const liveFromRuntime = live.source === "runtime";
+    const liveFromRuntime = isRuntimeLiveSource(live.source);
 
     const wrapper = insightEl("div", "cockpit-wrap");
     const cockpit = insightEl("section", "panel panel-pulse24h cockpit");

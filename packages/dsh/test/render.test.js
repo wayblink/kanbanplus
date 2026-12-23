@@ -269,6 +269,25 @@ test("the cockpit collapses to its header and remembers the choice", () => {
   assert.ok(JSON.stringify(tree).includes("LIVE STATUS · NOW"));
 });
 
+test("the cockpit accepts the legacy dsh live source as runtime telemetry", () => {
+  const state = board();
+  state.live = {
+    doing: 0,
+    review: 0,
+    todo: 0,
+    activeAgents: 1,
+    mainAgents: 1,
+    subagents: 0,
+    runningAgents: 1,
+    source: "dsh",
+    models: [{ family: "deepseek", label: "DeepSeek", agents: 1, cards: 0 }],
+  };
+  state.last24h = pulse24h([]);
+  const text = JSON.stringify(renderPanel({ state }));
+  assert.ok(text.includes("LIVE · RUNTIME"));
+  assert.ok(!text.includes("LIVE · BOARD"));
+});
+
 test("a selected project gets its own cockpit telemetry, not the global totals", async () => {
   const state = board();
   state.live = {

@@ -59,4 +59,84 @@ describe("GET /api/insights runtime snapshots", () => {
       runningAgents: 2,
     });
   });
+
+  it("keeps same-id agents from different sources through the API", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kp-insights-runtime-"));
+    dirs.push(dir);
+    const now = new Date();
+    for (const [writerId, source, model] of [
+      ["codex-session", "codex", "openai/gpt-5"],
+      ["claude-session", "claude-code", "anthropic/claude"],
+    ] as const) {
+      writeRuntimeAgentSnapshot(dir, {
+        schemaVersion: 1,
+        source,
+        writerId,
+        updatedAt: now.toISOString(),
+        agents: [
+          {
+            agentId: "main",
+            model,
+            cwd: dir,
+            kind: "main",
+            status: "running",
+            updatedAt: now.toISOString(),
+          },
+        ],
+      });
+    }
+    const server = await startServer({ dir, token: "test-token" });
+    running.push(server);
+    const response = await fetch(
+      `http://127.0.0.1:${server.port}/api/insights?token=test-token`,
+    );
+    const body = (await response.json()) as {
+      live: { source: string; activeAgents: number; runningAgents: number };
+    };
+    expect(body.live).toMatchObject({
+      source: "runtime",
+      activeAgents: 2,
+      runningAgents: 2,
+    });
+  });
+
+  it("distinguishes a valid empty runtime snapshot from a missing snapshot", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kp-insights-runtime-"));
+    dirs.push(dir);
+    const server = await startServer({ dir, token: "test-token" });
+    running.push(server);
+    const created = await fetch(
+      `http://127.0.0.1:${server.port}/api/cards?token=test-token`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "fallback card" }),
+      },
+    );
+    expect(created.status).toBe(201);
+    const insights = async () => {
+      const response = await fetch(
+        `http://127.0.0.1:${server.port}/api/insights?token=test-token`,
+      );
+      return (await response.json()) as {
+        live: { source: string; activeAgents: number; runningAgents: number };
+      };
+    };
+    expect((await insights()).live).toMatchObject({
+      source: "board",
+      activeAgents: 0,
+    });
+    writeRuntimeAgentSnapshot(dir, {
+      schemaVersion: 1,
+      source: "pi",
+      writerId: "empty-pi",
+      updatedAt: new Date().toISOString(),
+      agents: [],
+    });
+    expect((await insights()).live).toMatchObject({
+      source: "runtime",
+      activeAgents: 0,
+      runningAgents: 0,
+    });
+  });
 });

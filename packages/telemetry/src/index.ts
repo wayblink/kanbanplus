@@ -17,9 +17,11 @@
  * online but not currently executing. An idle main agent with a running descendant
  * is counted as orchestrating by Insights, not as idle.
  *
- * Duplicate `agentId`s collapse to one logical agent. The newest agent-level
+ * Duplicate `(source, agentId)` pairs collapse to one logical agent, so legacy
+ * and new writers from the same harness still deduplicate while unrelated
+ * harnesses may both use local ids such as `main`. The newest agent-level
  * `updatedAt` wins; ties use the newest snapshot, then lexicographically greater
- * `source` and `writerId` so the result is deterministic across filesystems.
+ * `writerId` so the result is deterministic across filesystems.
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -28,6 +30,7 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -69,6 +72,7 @@ export interface RuntimeAgentSnapshot {
 /** Structured shape consumed by core Insights. */
 export interface RuntimeAgentView {
   readonly id: string;
+  readonly source: string;
   readonly model: string | null;
   readonly cwd: string | null;
   readonly project: string | null;
@@ -110,21 +114,15 @@ function timestamp(value: unknown): number | null {
 }
 
 function safeWriterStem(writerId: string): string {
-  if (
-    /^[A-Za-z0-9._-]{1,80}$/u.test(writerId) &&
-    writerId !== "." &&
-    writerId !== ".."
-  ) {
-    return writerId;
-  }
-  const slug = writerId
-    .replace(/[^A-Za-z0-9._-]+/gu, "-")
-    .replace(/^-+|-+$/gu, "")
-    .slice(0, 48);
   const digest = createHash("sha256")
     .update(writerId)
     .digest("hex")
     .slice(0, 12);
+  const slug = writerId
+    .toLowerCase()
+    .replace(/[^A-Za-z0-9._-]+/gu, "-")
+    .replace(/^[^a-z0-9]+|[^a-z0-9]+$/gu, "")
+    .slice(0, 48);
   return `${slug || "writer"}-${digest}`;
 }
 
@@ -144,14 +142,30 @@ export function runtimeSnapshotPath(dir: string, writerId: string): string {
 function parseAgent(
   value: unknown,
   snapshotUpdatedAt: string,
+  strict = false,
 ): RuntimeAgentSample | null {
   if (!isRecord(value)) return null;
   if (!nonEmptyString(value.agentId)) return null;
   if (typeof value.cwd !== "string") return null;
   if (value.kind !== "main" && value.kind !== "subagent") return null;
   if (value.status !== "running" && value.status !== "idle") return null;
+  if (
+    strict &&
+    ((value.model !== null && typeof value.model !== "string") ||
+      (value.project !== undefined &&
+        value.project !== null &&
+        typeof value.project !== "string") ||
+      (value.parentId !== undefined &&
+        value.parentId !== null &&
+        typeof value.parentId !== "string"))
+  ) {
+    return null;
+  }
+  const snapshotTime = timestamp(snapshotUpdatedAt) ?? 0;
+  const agentTime = timestamp(value.updatedAt);
+  if (strict && agentTime === null) return null;
   const updatedAt =
-    timestamp(value.updatedAt) === null
+    agentTime === null || Math.abs(agentTime - snapshotTime) > CLOCK_SKEW_MS
       ? snapshotUpdatedAt
       : (value.updatedAt as string);
   return {
@@ -170,7 +184,10 @@ function parseAgent(
   };
 }
 
-function parseSnapshot(value: unknown): RuntimeAgentSnapshot | null {
+function parseSnapshot(
+  value: unknown,
+  strictAgents = false,
+): RuntimeAgentSnapshot | null {
   if (!isRecord(value)) return null;
   if (value.schemaVersion !== RUNTIME_SNAPSHOT_SCHEMA_VERSION) return null;
   if (!nonEmptyString(value.source) || !nonEmptyString(value.writerId)) {
@@ -182,7 +199,10 @@ function parseSnapshot(value: unknown): RuntimeAgentSnapshot | null {
   const updatedAt = value.updatedAt as string;
   const agents: RuntimeAgentSample[] = [];
   for (const entry of value.agents) {
-    const agent = parseAgent(entry, updatedAt);
+    const agent = parseAgent(entry, updatedAt, strictAgents);
+    if (strictAgents && !agent) {
+      throw new TypeError("invalid runtime agent snapshot agent");
+    }
     if (agent) agents.push(agent);
   }
   return {
@@ -230,9 +250,10 @@ function isFresh(updatedAt: string, now: Date, maxAgeMs: number): boolean {
   return age <= maxAgeMs && age >= -CLOCK_SKEW_MS;
 }
 
-function viewOf(agent: RuntimeAgentSample): RuntimeAgentView {
+function viewOf(agent: RuntimeAgentSample, source: string): RuntimeAgentView {
   return {
     id: agent.agentId,
+    source,
     model: agent.model,
     cwd: agent.cwd,
     project: agent.project ?? null,
@@ -264,6 +285,24 @@ function readJson(path: string): unknown {
   }
 }
 
+function isManagedSnapshotName(name: string): boolean {
+  // Accept the original unsuffixed spelling during migration, plus the
+  // collision-resistant spelling written by this version. Other JSON is not
+  // ours to remove merely because it lives in the runtime directory.
+  return (
+    /^[a-z0-9][a-z0-9._-]*-[a-f0-9]{12}\.json$/u.test(name) ||
+    /^[A-Za-z0-9._-]{1,80}\.json$/u.test(name)
+  );
+}
+
+function removeIfPresent(path: string): void {
+  try {
+    unlinkSync(path);
+  } catch {
+    // Another reader may have cleaned the same expired file first.
+  }
+}
+
 /**
  * Merge every fresh writer snapshot, plus the legacy single-file snapshot while
  * older harness versions are still deploying. Corrupt and expired files are
@@ -278,16 +317,56 @@ export function readRuntimeAgentsSnapshot(
   const runtimeDir = join(dir, RUNTIME_DIR, RUNTIME_FILES_DIR);
   let names: string[] = [];
   try {
-    names = readdirSync(runtimeDir)
-      .filter((name) => name.endsWith(".json"))
+    names = readdirSync(runtimeDir, { withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name)
       .sort();
   } catch {
     // A missing directory is the normal "no runtime" state.
   }
+  const oldestTemporaryFile =
+    now.getTime() - Math.max(0, maxAgeMs) - CLOCK_SKEW_MS;
   for (const name of names) {
-    const parsed = parseSnapshot(readJson(join(runtimeDir, name)));
-    if (parsed && isFresh(parsed.updatedAt, now, maxAgeMs)) {
-      snapshots.push(parsed);
+    if (!/^\..+\.json\.tmp-/u.test(name)) continue;
+    const path = join(runtimeDir, name);
+    try {
+      if (statSync(path).mtimeMs < oldestTemporaryFile) removeIfPresent(path);
+    } catch {
+      // A concurrent writer or reader already removed it.
+    }
+  }
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue;
+    const path = join(runtimeDir, name);
+    let before: ReturnType<typeof statSync>;
+    try {
+      before = statSync(path);
+    } catch {
+      continue;
+    }
+    const parsed = parseSnapshot(readJson(path));
+    if (parsed) {
+      if (isFresh(parsed.updatedAt, now, maxAgeMs)) {
+        snapshots.push(parsed);
+      } else if (
+        isManagedSnapshotName(name) &&
+        now.getTime() - (timestamp(parsed.updatedAt) ?? 0) > maxAgeMs
+      ) {
+        try {
+          const after = statSync(path);
+          // A writer may have atomically replaced an expired snapshot while we
+          // were reading it. Never unlink that newer, active document.
+          if (
+            after.ino === before.ino &&
+            after.mtimeMs === before.mtimeMs &&
+            after.size === before.size
+          ) {
+            removeIfPresent(path);
+          }
+        } catch {
+          // A concurrent writer or reader already replaced or removed it.
+        }
+      }
     }
   }
 
@@ -300,26 +379,31 @@ export function readRuntimeAgentsSnapshot(
 
   if (snapshots.length === 0) return { state: "missing", agents: [] };
 
-  const byId = new Map<string, Candidate>();
+  const bySourceAndId = new Map<string, Candidate>();
   for (const snapshot of snapshots) {
     for (const agent of snapshot.agents) {
       const candidate: Candidate = {
-        view: viewOf(agent),
+        view: viewOf(agent, snapshot.source),
         agentUpdatedAt: timestamp(agent.updatedAt) ?? 0,
         snapshotUpdatedAt: timestamp(snapshot.updatedAt) ?? 0,
         source: snapshot.source,
         writerId: snapshot.writerId,
       };
-      const current = byId.get(agent.agentId);
+      const key = JSON.stringify([snapshot.source, agent.agentId]);
+      const current = bySourceAndId.get(key);
       if (!current || compareCandidates(candidate, current) > 0) {
-        byId.set(agent.agentId, candidate);
+        bySourceAndId.set(key, candidate);
       }
     }
   }
 
-  const agents = [...byId.values()]
+  const agents = [...bySourceAndId.values()]
     .map((candidate) => candidate.view)
-    .sort((left, right) => compareText(left.id, right.id));
+    .sort(
+      (left, right) =>
+        compareText(left.source, right.source) ||
+        compareText(left.id, right.id),
+    );
   return { state: agents.length === 0 ? "empty" : "ok", agents };
 }
 
@@ -332,7 +416,7 @@ export function writeRuntimeAgentSnapshot(
   dir: string,
   snapshot: RuntimeAgentSnapshot,
 ): string {
-  const normalized = parseSnapshot(snapshot);
+  const normalized = parseSnapshot(snapshot, true);
   if (!normalized) {
     throw new TypeError("invalid runtime agent snapshot");
   }

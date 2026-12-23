@@ -2699,7 +2699,10 @@ window.__ModuleLoader__.load({
         pulse.actors && typeof pulse.actors === "object"
           ? pulse.actors
           : { humans: 0, agents: 0 };
-      const source = live.source === "runtime" ? "runtime" : "board";
+      const source =
+        live.source === "runtime" || live.source === "dsh"
+          ? "runtime"
+          : "board";
       const done = Number(pulse.done) || 0;
       const created = Number(pulse.created) || 0;
       const net = Number(pulse.net) || 0;

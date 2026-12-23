@@ -4,10 +4,12 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   RUNTIME_SNAPSHOT_SCHEMA_VERSION,
@@ -81,10 +83,14 @@ describe("runtime agent snapshots", () => {
       "codex-1",
     ]);
     const runtimeDir = join(dir, ".ukb", "runtime-agents");
-    expect(readdirSync(runtimeDir).sort()).toEqual([
-      "claude-session.json",
-      "codex-session.json",
-    ]);
+    expect(readdirSync(runtimeDir).sort()).toEqual(
+      [
+        runtimeSnapshotPath(dir, "codex-session"),
+        runtimeSnapshotPath(dir, "claude-session"),
+      ]
+        .map((path) => basename(path))
+        .sort(),
+    );
     expect(readdirSync(runtimeDir).some((name) => name.includes(".tmp-"))).toBe(
       false,
     );
@@ -112,6 +118,110 @@ describe("runtime agent snapshots", () => {
     );
     expect(result.state).toBe("ok");
     expect(result.agents.map((entry) => entry.id)).toEqual(["fresh-agent"]);
+    expect(exists(runtimeSnapshotPath(dir, "old-writer"))).toBe(false);
+    expect(exists(runtimeSnapshotPath(dir, "fresh-writer"))).toBe(true);
+  });
+
+  it("keeps same agent ids from different sources but deduplicates within a source", () => {
+    const dir = tempDir();
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot("writer-a", "codex", [
+        agent("main", { model: "codex/older", updatedAt: T0.toISOString() }),
+      ]),
+    );
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot("writer-b", "claude-code", [
+        agent("main", {
+          model: "claude/newer",
+          updatedAt: new Date(T0.getTime() + 1_000).toISOString(),
+        }),
+      ]),
+    );
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot("writer-c", "codex", [
+        agent("main", {
+          model: "codex/newer",
+          updatedAt: new Date(T0.getTime() + 2_000).toISOString(),
+        }),
+      ]),
+    );
+
+    const result = readRuntimeAgentsSnapshot(dir, T0);
+    expect(result.agents).toHaveLength(2);
+    expect(result.agents).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "main", model: "codex/newer" }),
+        expect.objectContaining({ id: "main", model: "claude/newer" }),
+      ]),
+    );
+  });
+
+  it("deduplicates the legacy DSH file against a new DSH writer", () => {
+    const dir = tempDir();
+    mkdirSync(join(dir, ".ukb"), { recursive: true });
+    writeFileSync(
+      join(dir, ".ukb", "live-agents.json"),
+      JSON.stringify({
+        updatedAt: T0.toISOString(),
+        agents: [
+          {
+            id: "main",
+            model: "legacy/model",
+            cwd: "/work/legacy",
+            kind: "main",
+            status: "idle",
+          },
+        ],
+      }),
+      "utf8",
+    );
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot("dsh-new", "dsh", [
+        agent("main", {
+          model: "new/model",
+          updatedAt: new Date(T0.getTime() + 1_000).toISOString(),
+        }),
+      ]),
+    );
+
+    expect(readRuntimeAgentsSnapshot(dir, T0).agents).toEqual([
+      expect.objectContaining({ id: "main", model: "new/model" }),
+    ]);
+  });
+
+  it("removes expired managed snapshots without growing the directory", () => {
+    const dir = tempDir();
+    const runtimeDir = join(dir, ".ukb", "runtime-agents");
+    mkdirSync(runtimeDir, { recursive: true });
+    const unknown = join(runtimeDir, "operator-notes.json");
+    const corrupt = join(runtimeDir, "broken.json");
+    writeFileSync(unknown, "do not delete", "utf8");
+    writeFileSync(corrupt, "{not json", "utf8");
+    const staleTmp = join(runtimeDir, ".writer.json.tmp-old");
+    writeFileSync(staleTmp, "partial", "utf8");
+    const old = new Date(Date.now() - 10 * 60_000);
+    utimesSync(unknown, old, old);
+    utimesSync(corrupt, old, old);
+    utimesSync(staleTmp, old, old);
+
+    for (let index = 0; index < 3; index += 1) {
+      const writerId = `expired-${index}`;
+      writeRuntimeAgentSnapshot(
+        dir,
+        snapshot(writerId, "pi", [agent(`agent-${index}`)]),
+      );
+    }
+    expect(readRuntimeAgentsSnapshot(dir).state).toBe("missing");
+    expect(readdirSync(runtimeDir).sort()).toEqual(
+      ["broken.json", "operator-notes.json"].sort(),
+    );
+
+    writeRuntimeAgentSnapshot(dir, snapshot("fresh", "pi", [agent("fresh")]));
+    expect(readdirSync(runtimeDir)).toHaveLength(3);
   });
 
   it("ignores a corrupt writer without hiding a valid writer", () => {
@@ -160,12 +270,13 @@ describe("runtime agent snapshots", () => {
           kind: "main",
           status: "idle",
           parentId: null,
+          source: "dsh",
         },
       ],
     });
   });
 
-  it("deduplicates agent ids by newest agent update with deterministic ties", () => {
+  it("deduplicates same-source ids by newest update with deterministic ties", () => {
     const dir = tempDir();
     writeRuntimeAgentSnapshot(
       dir,
@@ -178,7 +289,7 @@ describe("runtime agent snapshots", () => {
     );
     writeRuntimeAgentSnapshot(
       dir,
-      snapshot("writer-b", "claude-code", [
+      snapshot("writer-b", "codex", [
         agent("same-id", {
           model: "newer/model",
           updatedAt: new Date(T0.getTime() + 1_000).toISOString(),
@@ -197,13 +308,11 @@ describe("runtime agent snapshots", () => {
     );
     writeRuntimeAgentSnapshot(
       dir,
-      snapshot("writer-d", "codex", [
-        agent("tie-id", { model: "codex/model" }),
-      ]),
+      snapshot("writer-d", "pi", [agent("tie-id", { model: "codex/model" })]),
     );
     const tied = readRuntimeAgentsSnapshot(dir, T0);
     expect(tied.agents.filter((entry) => entry.id === "tie-id")).toEqual([
-      expect.objectContaining({ model: "pi/model" }),
+      expect.objectContaining({ model: "codex/model" }),
     ]);
   });
 
@@ -241,7 +350,140 @@ describe("runtime agent snapshots", () => {
     const raw = JSON.parse(readFileSync(path, "utf8")) as RuntimeAgentSnapshot;
     expect(raw.agents.map((entry) => entry.agentId)).toEqual(["after"]);
     expect(readdirSync(join(dir, ".ukb", "runtime-agents"))).toEqual([
-      "writer.json",
+      basename(runtimeSnapshotPath(dir, "writer")),
+    ]);
+  });
+
+  it("uses collision-resistant lowercase writer filenames on every filesystem", () => {
+    const dir = tempDir();
+    const ids = [
+      "Session",
+      "session",
+      "session.",
+      "session ",
+      "CON",
+      "con",
+      "../escape",
+      "a/b",
+      "a\\b",
+    ];
+    const paths = ids.map((writerId) => runtimeSnapshotPath(dir, writerId));
+    expect(
+      new Set(paths.map((path) => basename(path).toLowerCase())).size,
+    ).toBe(ids.length);
+    for (const path of paths) {
+      expect(basename(path)).toBe(basename(path).toLowerCase());
+      expect(basename(path)).toMatch(/-[a-f0-9]{12}\.json$/u);
+      expect(basename(path)).not.toMatch(/[. ]\.json$/u);
+    }
+    const now = new Date();
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot(
+        "Session",
+        "pi",
+        [agent("upper", { updatedAt: now.toISOString() })],
+        now,
+      ),
+    );
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot(
+        "session",
+        "pi",
+        [agent("lower", { updatedAt: now.toISOString() })],
+        now,
+      ),
+    );
+    expect(
+      readRuntimeAgentsSnapshot(dir).agents.map((entry) => entry.id),
+    ).toEqual(["lower", "upper"]);
+  });
+
+  it("rejects invalid agent entries instead of silently writing an empty snapshot", () => {
+    const dir = tempDir();
+    const target = runtimeSnapshotPath(dir, "strict");
+    writeRuntimeAgentSnapshot(dir, snapshot("strict", "pi", [agent("before")]));
+    const before = readFileSync(target, "utf8");
+    const invalidEntries = [
+      null,
+      {},
+      { ...agent("bad"), status: "paused" },
+      { ...agent("bad"), updatedAt: "not-a-date" },
+      { ...agent("bad"), model: 42 },
+    ];
+    for (const entry of invalidEntries) {
+      expect(() =>
+        writeRuntimeAgentSnapshot(dir, {
+          ...snapshot("strict", "pi", []),
+          agents: [entry],
+        } as unknown as RuntimeAgentSnapshot),
+      ).toThrow(TypeError);
+      expect(readFileSync(target, "utf8")).toBe(before);
+    }
+  });
+
+  it("normalizes agent timestamps outside the snapshot clock-skew window", () => {
+    const dir = tempDir();
+    const future = new Date(T0.getTime() + 365 * 24 * 60 * 60_000);
+    const ancient = new Date(T0.getTime() - 365 * 24 * 60 * 60_000);
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot("clock", "pi", [
+        agent("future", { updatedAt: future.toISOString() }),
+        agent("ancient", { updatedAt: ancient.toISOString() }),
+        agent("within", {
+          updatedAt: new Date(T0.getTime() + 30_000).toISOString(),
+        }),
+      ]),
+    );
+    const raw = JSON.parse(
+      readFileSync(runtimeSnapshotPath(dir, "clock"), "utf8"),
+    ) as RuntimeAgentSnapshot;
+    expect(raw.agents.map((entry) => entry.updatedAt)).toEqual([
+      T0.toISOString(),
+      T0.toISOString(),
+      new Date(T0.getTime() + 30_000).toISOString(),
+    ]);
+  });
+
+  it("normalizes out-of-window timestamps when reading untrusted snapshots", () => {
+    const dir = tempDir();
+    const path = runtimeSnapshotPath(dir, "raw-clock");
+    mkdirSync(join(dir, ".ukb", "runtime-agents"), { recursive: true });
+    writeFileSync(
+      path,
+      JSON.stringify(
+        snapshot("raw-clock", "pi", [
+          agent("future", {
+            updatedAt: new Date(T0.getTime() + 86_400_000).toISOString(),
+          }),
+        ]),
+      ),
+    );
+    const raw = JSON.parse(readFileSync(path, "utf8")) as RuntimeAgentSnapshot;
+    expect(raw.agents[0]?.updatedAt).not.toBe(T0.toISOString());
+    // The returned candidate is normalized, so it cannot permanently outrank a
+    // newer writer solely by claiming a far-future timestamp.
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot("real-clock", "pi", [
+        agent("future", {
+          model: "real/model",
+          updatedAt: new Date(T0.getTime() + 1_000).toISOString(),
+        }),
+      ]),
+    );
+    expect(readRuntimeAgentsSnapshot(dir, T0).agents).toEqual([
+      expect.objectContaining({ id: "future", model: "real/model" }),
     ]);
   });
 });
+
+function exists(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}

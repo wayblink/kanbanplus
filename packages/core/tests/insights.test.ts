@@ -380,6 +380,46 @@ describe("buildInsights", () => {
     ]);
   });
 
+  it("keeps same-id agents from different sources and scopes parent links by source", () => {
+    const insights = buildInsights({
+      events: [],
+      cards: [],
+      liveAgents: [
+        {
+          id: "main",
+          source: "codex",
+          model: "openai/gpt-5",
+          status: "idle",
+          kind: "main",
+        },
+        {
+          id: "worker",
+          source: "codex",
+          model: "openai/gpt-5",
+          status: "running",
+          kind: "subagent",
+          parentId: "main",
+        },
+        {
+          id: "main",
+          source: "claude-code",
+          model: "anthropic/claude",
+          status: "running",
+          kind: "main",
+        },
+      ],
+      now: NOW,
+    });
+    expect(insights.live).toMatchObject({
+      activeAgents: 3,
+      runningAgents: 2,
+      orchestratingAgents: 1,
+      mainAgents: 2,
+      subagents: 1,
+      source: "runtime",
+    });
+  });
+
   it("counts running agents in the hero total and idle agents separately", () => {
     const insights = buildInsights({
       events: [],

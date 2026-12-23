@@ -24,6 +24,7 @@ import {
   filterCards,
   fitPageSize,
   formatRelativeTime,
+  isRuntimeLiveSource,
   markdownToHtml,
   matchesEvent,
   mergeEvents,
@@ -57,6 +58,15 @@ const card = (overrides = {}) => ({
   updatedAt: "2026-01-01T00:00:00.000Z",
   revision: 1,
   ...overrides,
+});
+
+describe("live source compatibility", () => {
+  it("treats runtime and legacy dsh sources as runtime telemetry", () => {
+    expect(isRuntimeLiveSource("runtime")).toBe(true);
+    expect(isRuntimeLiveSource("dsh")).toBe(true);
+    expect(isRuntimeLiveSource("board")).toBe(false);
+    expect(isRuntimeLiveSource(undefined)).toBe(false);
+  });
 });
 
 describe("drag and drop maps to intent verbs", () => {

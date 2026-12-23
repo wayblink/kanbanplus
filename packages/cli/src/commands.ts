@@ -19,6 +19,7 @@ import {
 import {
   readRuntimeAgentsSnapshot,
   writeRuntimeAgentSnapshot,
+  type RuntimeAgentSample,
 } from "@wayblink/kanbanplus-telemetry";
 import {
   flagBoolean,
@@ -267,12 +268,13 @@ setup:
   kb migrate --to <url> [--token T] [--from <sqlite>] [--force] [--dry-run]
                                      upload the local log over HTTP, keeping
                                      event and card ids (or --to postgres)
-  kb heartbeat --writer-id <id> --source <harness> --agent-id <id>
+  kb heartbeat --writer-id <id> --source <harness> (--agent-id <id> | --clear | --agents-json '<JSON array>')
                                       [--model <id>] [--cwd <path>] [--project <slug>]
                                       [--kind main|subagent] [--status running|idle]
                                       [--parent-id <id>]
-                                      atomically publish one runtime agent; use a
-                                      distinct writer id per agent/session
+                                       atomically publish one, multiple, or zero
+                                       runtime agents; writer id identifies the
+                                       stable writer/session, not one agent
 
 priority:
   high | normal | low   normal is the default. Rows sort high → normal → low
@@ -797,10 +799,33 @@ function runHeartbeat(
   const writerId = flagString(flags, "writer-id")?.trim();
   const source = flagString(flags, "source")?.trim();
   const agentId = flagString(flags, "agent-id")?.trim();
-  if (!writerId || !source || !agentId) {
+  const clear = flags.clear === true;
+  const agentsJson = flagString(flags, "agents-json");
+  if (!writerId || !source) {
     throw new UsageError(
-      "ukb heartbeat needs --writer-id <id> --source <harness> --agent-id <id>",
+      "ukb heartbeat needs --writer-id <id> --source <harness> and one of --agent-id, --agents-json, --clear",
     );
+  }
+  const modes = [agentId !== undefined, agentsJson !== undefined, clear].filter(
+    Boolean,
+  ).length;
+  if (modes !== 1) {
+    throw new UsageError(
+      "ukb heartbeat accepts exactly one of --agent-id, --agents-json, --clear",
+    );
+  }
+  let batchAgents: RuntimeAgentSample[] = [];
+  if (agentsJson !== undefined) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(agentsJson) as unknown;
+    } catch {
+      throw new UsageError("--agents-json expects a valid JSON array");
+    }
+    if (!Array.isArray(parsed)) {
+      throw new UsageError("--agents-json expects a JSON array");
+    }
+    batchAgents = parsed as RuntimeAgentSample[];
   }
   const kind = flagString(flags, "kind") ?? "main";
   if (kind !== "main" && kind !== "subagent") {
@@ -816,22 +841,26 @@ function runHeartbeat(
     source,
     writerId,
     updatedAt: now.toISOString(),
-    agents: [
-      {
-        agentId,
-        model: flagString(flags, "model") ?? null,
-        cwd: flagString(flags, "cwd") ?? io.cwd,
-        ...(flagString(flags, "project") === undefined
-          ? {}
-          : { project: flagString(flags, "project") }),
-        kind,
-        status,
-        updatedAt: now.toISOString(),
-        ...(flagString(flags, "parent-id") === undefined
-          ? {}
-          : { parentId: flagString(flags, "parent-id") }),
-      },
-    ],
+    agents: clear
+      ? []
+      : agentsJson !== undefined
+        ? batchAgents
+        : [
+            {
+              agentId: agentId ?? "",
+              model: flagString(flags, "model") ?? null,
+              cwd: flagString(flags, "cwd") ?? io.cwd,
+              ...(flagString(flags, "project") === undefined
+                ? {}
+                : { project: flagString(flags, "project") }),
+              kind,
+              status,
+              updatedAt: now.toISOString(),
+              ...(flagString(flags, "parent-id") === undefined
+                ? {}
+                : { parentId: flagString(flags, "parent-id") }),
+            },
+          ],
   });
   io.stdout(path);
   return 0;

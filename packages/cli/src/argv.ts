@@ -27,6 +27,7 @@ const BOOLEAN_FLAGS = new Set([
   "json",
   "brief",
   "password-stdin",
+  "clear",
 ]);
 
 /**

@@ -111,6 +111,7 @@ export interface LiveModelCount {
 
 export interface LiveAgentSample {
   readonly id: string;
+  readonly source?: string;
   readonly model: string | null;
   readonly cwd?: string | null;
   readonly project?: string | null;
@@ -579,29 +580,37 @@ function buildLiveStatus(
       if (card.project) knownProjects.add(card.project.toLowerCase());
     }
     const byFamily = new Map<ModelFamily, number>();
-    const byId = new Map<string, LiveAgentSample>();
+    const bySourceAndId = new Map<string, LiveAgentSample>();
     const childrenByParent = new Map<string, string[]>();
+    const keyOf = (agent: LiveAgentSample) =>
+      JSON.stringify([agent.source ?? "", agent.id]);
+    const parentKeyFor = (parentId: string, source: string | undefined) =>
+      JSON.stringify([source ?? "", parentId]);
     for (const agent of liveAgents) {
-      if (byId.has(agent.id)) continue;
-      byId.set(agent.id, agent);
+      const key = keyOf(agent);
+      if (bySourceAndId.has(key)) continue;
+      bySourceAndId.set(key, agent);
     }
     // Parent links are ordered arbitrarily in snapshots, so index all ids first.
-    for (const agent of byId.values()) {
-      if (!agent.parentId || !byId.has(agent.parentId)) continue;
-      const siblings = childrenByParent.get(agent.parentId) ?? [];
-      siblings.push(agent.id);
-      childrenByParent.set(agent.parentId, siblings);
+    for (const agent of bySourceAndId.values()) {
+      if (!agent.parentId) continue;
+      const parentKey = parentKeyFor(agent.parentId, agent.source);
+      if (!bySourceAndId.has(parentKey)) continue;
+      const siblings = childrenByParent.get(parentKey) ?? [];
+      siblings.push(keyOf(agent));
+      childrenByParent.set(parentKey, siblings);
     }
     const hasRunningDescendant = new Set<string>();
-    for (const agent of byId.values()) {
+    for (const agent of bySourceAndId.values()) {
       if (agent.status === "idle") continue;
-      const visited = new Set<string>([agent.id]);
+      const visited = new Set<string>([keyOf(agent)]);
       let parentId = agent.parentId;
-      while (parentId && !visited.has(parentId)) {
-        visited.add(parentId);
-        if (!childrenByParent.has(parentId)) break;
-        hasRunningDescendant.add(parentId);
-        parentId = byId.get(parentId)?.parentId;
+      while (parentId) {
+        const parentKey = parentKeyFor(parentId, agent.source);
+        if (visited.has(parentKey) || !childrenByParent.has(parentKey)) break;
+        visited.add(parentKey);
+        hasRunningDescendant.add(parentKey);
+        parentId = bySourceAndId.get(parentKey)?.parentId;
       }
     }
     let mainAgents = 0;
@@ -609,7 +618,7 @@ function buildLiveStatus(
     let idleAgents = 0;
     let runningAgents = 0;
     let orchestratingAgents = 0;
-    for (const agent of byId.values()) {
+    for (const agent of bySourceAndId.values()) {
       const agentProject =
         agent.project?.trim().toLowerCase() ||
         projectFromPath(agent.cwd, knownProjects);
@@ -617,7 +626,7 @@ function buildLiveStatus(
       const idle = agent.status === "idle";
       if (
         idle &&
-        !(agent.kind === "main" && hasRunningDescendant.has(agent.id))
+        !(agent.kind === "main" && hasRunningDescendant.has(keyOf(agent)))
       ) {
         idleAgents += 1;
         continue;

@@ -1,4 +1,10 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +13,11 @@ import type { Card } from "@wayblink/kanbanplus-core";
 import { runCommand, type Io } from "../src/commands.js";
 import { resolveActor } from "../src/identity.js";
 import { UsageError } from "../src/argv.js";
+import {
+  readRuntimeAgentsSnapshot,
+  runtimeSnapshotPath,
+  type RuntimeAgentSnapshot,
+} from "@wayblink/kanbanplus-telemetry";
 import {
   formatBoard,
   formatCard,
@@ -589,6 +600,151 @@ describe("board commands", () => {
     expect(payload.live.models).toEqual([
       { family: "gpt", label: "GPT", agents: 1, cards: 0 },
     ]);
+  });
+
+  it("clears one writer with a valid empty snapshot", async () => {
+    const dir = tempDir();
+    await run(
+      [
+        "heartbeat",
+        "--writer-id",
+        "session",
+        "--source",
+        "pi",
+        "--agent-id",
+        "main",
+      ],
+      dir,
+    );
+    await run(
+      ["heartbeat", "--writer-id", "session", "--source", "pi", "--clear"],
+      dir,
+    );
+    expect(readRuntimeAgentsSnapshot(dir)).toEqual({
+      state: "empty",
+      agents: [],
+    });
+    const raw = JSON.parse(
+      readFileSync(runtimeSnapshotPath(dir, "session"), "utf8"),
+    ) as RuntimeAgentSnapshot;
+    expect(raw.agents).toEqual([]);
+  });
+
+  it("writes multiple agents from one JSON batch atomically", async () => {
+    const dir = tempDir();
+    const now = new Date().toISOString();
+    const agents = ["main", "worker"].map((agentId) => ({
+      agentId,
+      model: "openai/gpt-5",
+      cwd: dir,
+      kind: agentId === "main" ? "main" : "subagent",
+      status: "running",
+      updatedAt: now,
+      ...(agentId === "worker" ? { parentId: "main" } : {}),
+    }));
+    await run(
+      [
+        "heartbeat",
+        "--writer-id",
+        "batch",
+        "--source",
+        "codex",
+        "--agents-json",
+        JSON.stringify(agents),
+      ],
+      dir,
+    );
+    const result = readRuntimeAgentsSnapshot(dir);
+    expect(result.state).toBe("ok");
+    expect(result.agents.map((entry) => entry.id)).toEqual(["main", "worker"]);
+    expect(readdirSync(join(dir, ".ukb", "runtime-agents"))).toHaveLength(1);
+  });
+
+  it("rejects malformed, conflicting, and invalid heartbeat input", async () => {
+    const dir = tempDir();
+    const now = new Date().toISOString();
+    const validAgent = {
+      agentId: "main",
+      model: null,
+      cwd: dir,
+      kind: "main",
+      status: "running",
+      updatedAt: now,
+    };
+    const invalidCommands = [
+      ["heartbeat"],
+      ["heartbeat", "--writer-id", "w", "--source", "pi"],
+      [
+        "heartbeat",
+        "--writer-id",
+        "w",
+        "--source",
+        "pi",
+        "--agents-json",
+        "{not json",
+      ],
+      [
+        "heartbeat",
+        "--writer-id",
+        "w",
+        "--source",
+        "pi",
+        "--agents-json",
+        "{}",
+      ],
+      [
+        "heartbeat",
+        "--writer-id",
+        "w",
+        "--source",
+        "pi",
+        "--agents-json",
+        JSON.stringify([{ ...validAgent, status: "paused" }]),
+      ],
+      [
+        "heartbeat",
+        "--writer-id",
+        "w",
+        "--source",
+        "pi",
+        "--agent-id",
+        "main",
+        "--agents-json",
+        "[]",
+      ],
+      [
+        "heartbeat",
+        "--writer-id",
+        "w",
+        "--source",
+        "pi",
+        "--clear",
+        "--agent-id",
+        "main",
+      ],
+    ];
+    for (const command of invalidCommands) {
+      const result = await runCommand(command, makeIo(dir)).then(
+        () => ({ rejected: false }),
+        () => ({ rejected: true }),
+      );
+      expect(result.rejected, JSON.stringify(command)).toBe(true);
+    }
+    await expect(
+      runCommand(
+        [
+          "heartbeat",
+          "--writer-id",
+          "w",
+          "--source",
+          "pi",
+          "--clear",
+          "--server",
+          "https://remote.example",
+        ],
+        makeIo(dir),
+      ),
+    ).rejects.toThrow(/runs on the machine that owns the store/u);
   });
 
   it("keeps the gui section in step with the Pi extension's own help", async () => {
