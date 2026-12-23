@@ -32,7 +32,11 @@
  * USERPROFILE. The real ~/.ukb, ~/.config/ukb and harness config are never
  * used. Temporary `kb web` runs from an empty temp cwd behind random-token
  * auth. Cleanup is awaited before `[PASS]`; a cleanup (or interrupt) failure
- * makes the process exit non-zero.
+ * makes the process exit non-zero. Remote Selenium variables
+ * (`SELENIUM_REMOTE_URL` / `SELENIUM_REMOTE_HEADERS` /
+ * `SELENIUM_REMOTE_CAPABILITIES`) are refused before any temp directory is
+ * written: Playwright must launch a local isolated Chromium, never a remote
+ * browser session.
  *
  * Run: node scripts/smoke-multi-harness.mjs
  */
@@ -69,25 +73,38 @@ const PI_HEARTBEAT = join(
 const HOST_PATH = process.env.PATH ?? "";
 const PROJECT = "demo";
 const TTL_MS = 60_000;
+const REMOTE_SELENIUM_ENV_KEYS = [
+  "SELENIUM_REMOTE_URL",
+  "SELENIUM_REMOTE_HEADERS",
+  "SELENIUM_REMOTE_CAPABILITIES",
+];
 
 const HOST_HARNESSES = ["pi", "claude", "codex"];
 
 let workDir = null;
 let server = null;
 let browser = null;
+let browserLaunchPromise = null;
 let dshReporter = null;
 let piHeartbeat = null;
 let exitCode = 0;
 let interruptedBy = null;
+let interrupted = false;
 let cleanupPromise = null;
-/** Children whose process is known to be gone (including failed spawns). */
-const goneChildren = new WeakSet();
+/**
+ * Children observed leaving through `exit`/`close`, and children that never
+ * spawned at all (a pid-less `error`). Once spawn succeeded an `error` event
+ * — for example from a failed `kill()` — is never evidence of exit.
+ */
+const exitedChildren = new WeakSet();
+const spawnFailedChildren = new WeakSet();
 
 function log(message = "") {
   console.log(message);
 }
 
 function stage(name, title) {
+  assertNotInterrupted();
   log(`\n[${name}] ${title}`);
 }
 
@@ -96,7 +113,17 @@ function ok(message) {
 }
 
 function delay(ms) {
+  assertNotInterrupted();
   return new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
+}
+
+/** Called before every new resource; a signal must stop the main flow. */
+function assertNotInterrupted() {
+  if (interrupted) {
+    throw new Error(
+      `interrupted by ${interruptedBy ?? "signal"}; refusing to start more work`,
+    );
+  }
 }
 
 function isExecutableFile(path) {
@@ -128,7 +155,8 @@ function isChildGone(child) {
   return (
     child.exitCode !== null ||
     child.signalCode !== null ||
-    goneChildren.has(child)
+    exitedChildren.has(child) ||
+    (child.pid === undefined && spawnFailedChildren.has(child))
   );
 }
 
@@ -171,6 +199,9 @@ function readAppVersion(plistPath) {
  * Stop a spawned child and wait for its real `exit`/`close` event. SIGKILL is
  * a fallback, not a promise: we still wait for the process to be gone, and
  * reject cleanup if it does not exit — the caller then refuses to report PASS.
+ * Only a pid-less `error` (spawn never completed) means "no process"; after a
+ * successful spawn an `error` such as a failed `kill()` is recorded as a
+ * cleanup failure and never mistaken for proof that the child exited.
  */
 function stopServer(child) {
   if (!child || isChildGone(child)) return Promise.resolve();
@@ -178,9 +209,17 @@ function stopServer(child) {
     let settled = false;
     let graceTimer = null;
     let killTimer = null;
+    let stopError = null;
+    const recordError = (label, error) => {
+      const detail = error instanceof Error ? error.message : String(error);
+      const message = `${label}: ${detail}`;
+      stopError = stopError
+        ? new Error(`${stopError.message}; ${message}`)
+        : new Error(message);
+    };
     const onGone = () => {
-      goneChildren.add(child);
-      finish();
+      exitedChildren.add(child);
+      finish(stopError ?? undefined);
     };
     const finish = (error) => {
       if (settled) return;
@@ -189,18 +228,29 @@ function stopServer(child) {
       if (killTimer !== null) clearTimeout(killTimer);
       child.off("exit", onGone);
       child.off("close", onGone);
-      child.off("error", onGone);
+      child.off("error", onError);
       if (error) rejectStop(error);
       else resolveStop();
     };
+    const onError = (error) => {
+      if (child.pid === undefined) {
+        // The spawn itself failed, so there is no process to wait for.
+        spawnFailedChildren.add(child);
+        recordError("spawn", error);
+        finish(stopError);
+        return;
+      }
+      // A running child may emit `error` when a signal cannot be delivered
+      // (EPERM, for example). It is still alive: keep waiting for exit/close.
+      recordError("stop", error);
+    };
     child.once("exit", onGone);
     child.once("close", onGone);
-    child.once("error", onGone);
+    child.on("error", onError);
     try {
       child.kill("SIGTERM");
     } catch (error) {
-      finish(error instanceof Error ? error : new Error(String(error)));
-      return;
+      recordError("SIGTERM", error);
     }
     graceTimer = setTimeout(() => {
       if (settled) return;
@@ -211,14 +261,22 @@ function stopServer(child) {
       try {
         child.kill("SIGKILL");
       } catch (error) {
-        finish(error instanceof Error ? error : new Error(String(error)));
-        return;
+        recordError("SIGKILL", error);
       }
       killTimer = setTimeout(() => {
+        if (settled) return;
+        if (isChildGone(child)) {
+          onGone();
+          return;
+        }
         finish(
-          new Error(
-            `kb web (pid ${child.pid ?? "unknown"}) did not exit after SIGKILL`,
-          ),
+          stopError
+            ? new Error(
+                `kb web (pid ${child.pid ?? "unknown"}) did not exit after SIGKILL (${stopError.message})`,
+              )
+            : new Error(
+                `kb web (pid ${child.pid ?? "unknown"}) did not exit after SIGKILL`,
+              ),
         );
       }, 5_000);
     }, 5_000);
@@ -270,9 +328,33 @@ function runCleanup() {
     await step(
       "browser close",
       async () => {
+        // An interrupt can arrive after chromium.launch() started but before
+        // it resolved. Await that in-flight promise first so the browser it
+        // creates is closed instead of leaking past cleanup.
+        const pendingLaunch = browserLaunchPromise;
+        browserLaunchPromise = null;
+        let launchedFromPending = null;
+        let pendingError = null;
+        if (pendingLaunch) {
+          try {
+            launchedFromPending = await pendingLaunch;
+          } catch (error) {
+            pendingError = error;
+          }
+        }
         const current = browser;
         browser = null;
-        if (current) await current.close();
+        const target = current ?? launchedFromPending;
+        if (target) await target.close();
+        if (pendingError) {
+          throw new Error(
+            `chromium.launch() failed while cleanup awaited it: ${
+              pendingError instanceof Error
+                ? pendingError.message
+                : String(pendingError)
+            }`,
+          );
+        }
       },
       "browser closed",
     );
@@ -327,6 +409,7 @@ function handleSignal(signal) {
     // A second interrupt means the operator wants out immediately.
     process.exit(1);
   }
+  interrupted = true;
   interruptedBy = signal;
   exitCode = 1;
   log(`\n[interrupt] ${signal} received; cleaning up in order`);
@@ -341,6 +424,23 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 }
 
 async function main() {
+  // Playwright turns these variables into a remote Selenium session before
+  // launching Chromium. Refuse before any temp directory or file is created;
+  // this smoke must only ever start a local, isolated browser.
+  const remoteSeleniumKeys = REMOTE_SELENIUM_ENV_KEYS.filter((key) => {
+    const value = process.env[key];
+    return typeof value === "string" && value !== "";
+  });
+  if (remoteSeleniumKeys.length > 0) {
+    throw new Error(
+      `refusing to run the smoke: ${remoteSeleniumKeys.join(
+        ", ",
+      )} is set, so Playwright would connect to a remote Selenium browser instead of launching an isolated local Chromium. Unset ${
+        remoteSeleniumKeys.length === 1 ? "it" : "them"
+      } and rerun. No temporary directory or browser session was created.`,
+    );
+  }
+  assertNotInterrupted();
   if (process.platform === "win32") {
     // HOME/XDG do not isolate Windows; USERPROFILE/HOMEDRIVE/HOMEPATH and
     // APPDATA/LOCALAPPDATA would each need proof. Refuse before writing
@@ -406,6 +506,19 @@ async function main() {
     UKB_MACHINE_NAME: "smoke-3907",
     UKB_OWNER: "smoke-3907",
   });
+  // The browser gets its own isolated environment, with every remote-browser
+  // variable removed again in case something mutated process.env after the
+  // startup refusal above.
+  const browserEnv = { ...process.env };
+  for (const key of REMOTE_SELENIUM_ENV_KEYS) delete browserEnv[key];
+  Object.assign(browserEnv, {
+    HOME: homeDir,
+    USERPROFILE: homeDir,
+    XDG_CONFIG_HOME: join(homeDir, ".config"),
+    XDG_DATA_HOME: join(homeDir, ".local", "share"),
+    XDG_STATE_HOME: join(homeDir, ".local", "state"),
+    XDG_CACHE_HOME: join(homeDir, ".cache"),
+  });
 
   const telemetry = await import(pathToFileURL(TELEMETRY_DIST).href);
   const {
@@ -431,6 +544,7 @@ async function main() {
   }
 
   const runCli = (args, options = {}) => {
+    assertNotInterrupted();
     const result = spawnSync(process.execPath, [CLI, ...args], {
       cwd: projectDir,
       env: childEnv,
@@ -525,6 +639,7 @@ async function main() {
   };
 
   const runHook = (settingsPath, event, payload) => {
+    assertNotInterrupted();
     const command = hookCommandFor(settingsPath, event);
     const result = spawnSync(command, {
       shell: true,
@@ -667,6 +782,7 @@ async function main() {
       if (error) rejectUrl(error);
       else resolveUrl(url);
     };
+    assertNotInterrupted();
     server = spawn(
       process.execPath,
       [
@@ -685,16 +801,24 @@ async function main() {
       { cwd: webCwd, env: childEnv, stdio: ["ignore", "pipe", "pipe"] },
     );
     const child = server;
-    child.once("exit", () => goneChildren.add(child));
-    child.once("close", () => goneChildren.add(child));
+    child.once("exit", () => exitedChildren.add(child));
+    child.once("close", () => exitedChildren.add(child));
     child.on("error", (error) => {
-      goneChildren.add(child);
+      if (child.pid === undefined) {
+        // Spawn never completed: there is no process to wait for.
+        spawnFailedChildren.add(child);
+        serverRuntimeError = error;
+        finish(
+          new Error(
+            `kb web failed to spawn: ${error.message}\nstdout: ${serverStdout}\nstderr: ${serverStderr}`,
+          ),
+        );
+        return;
+      }
+      // Once spawned, an error (for example a failed kill during cleanup) is
+      // not evidence that the process exited. Cleanup records it and awaits
+      // exit/close; the URL wait stays governed by exit/close/timeout.
       serverRuntimeError = error;
-      finish(
-        new Error(
-          `kb web failed to spawn or reported an error: ${error.message}\nstdout: ${serverStdout}\nstderr: ${serverStderr}`,
-        ),
-      );
     });
     child.once("exit", (code, signal) => {
       finish(
@@ -750,24 +874,92 @@ async function main() {
   );
   assert.equal(serverRuntimeError, null, "kb web emitted an early error");
 
-  browser = await chromium.launch({
+  assertNotInterrupted();
+  browserLaunchPromise = chromium.launch({
     headless: true,
     // Playwright installs its own SIGINT handler that exits(130) before our
     // cleanup can finish. Keep signal ownership in this script only.
     handleSIGINT: false,
     handleSIGTERM: false,
     handleSIGHUP: false,
+    // Never inherit remote Selenium settings, and keep browser state in the
+    // same throwaway HOME/XDG tree as the rest of the smoke.
+    env: browserEnv,
   });
+  let launchedBrowser;
+  try {
+    launchedBrowser = await browserLaunchPromise;
+  } catch (error) {
+    browserLaunchPromise = null;
+    throw error;
+  }
+  // If a signal arrived while launch was in flight, cleanup owns closing the
+  // browser it just resolved; do not let the main flow acquire more resources.
+  assertNotInterrupted();
+  browser = launchedBrowser;
+  browserLaunchPromise = null;
+  assertNotInterrupted();
   const context = await browser.newContext({
     locale: "en-US",
     timezoneId: Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC",
   });
+  assertNotInterrupted();
   const page = await context.newPage();
+  assertNotInterrupted();
   const pageErrors = [];
   page.on("pageerror", (error) => pageErrors.push(String(error)));
+  // Evidence from the page's own wire, not from an independent Node fetch:
+  // every /api/insights response the browser actually received, its receive
+  // time and decoded body, plus any failed request.
+  const insightsResponses = [];
+  const insightsRequestFailures = [];
+  let nextInsightsResponseId = 1;
+  const isInsightsApiUrl = (rawUrl) => {
+    try {
+      return new URL(rawUrl).pathname === "/api/insights";
+    } catch {
+      return false;
+    }
+  };
+  page.on("response", (response) => {
+    if (!isInsightsApiUrl(response.url())) return;
+    const entry = {
+      id: nextInsightsResponseId++,
+      url: response.url(),
+      status: response.status(),
+      receivedAt: Date.now(),
+      body: null,
+      bodyError: null,
+      settled: null,
+    };
+    entry.settled = response
+      .json()
+      .then((body) => {
+        entry.body = body;
+      })
+      .catch((error) => {
+        entry.bodyError =
+          error instanceof Error ? error.message : String(error);
+      });
+    insightsResponses.push(entry);
+  });
+  page.on("requestfailed", (request) => {
+    if (!isInsightsApiUrl(request.url())) return;
+    insightsRequestFailures.push({
+      url: request.url(),
+      failedAt: Date.now(),
+      failure: request.failure()?.errorText ?? "unknown",
+    });
+  });
+  /** Wait until every captured response body has been decoded. */
+  const settledInsightsResponses = async () => {
+    await Promise.all(insightsResponses.map((entry) => entry.settled));
+    return insightsResponses;
+  };
   const insightsUrl = `${serverUrl}#/insights`;
 
   const fetchInsights = async () => {
+    assertNotInterrupted();
     const response = await fetch(
       `${serverOrigin}/api/insights?days=30&tz=Asia%2FShanghai`,
       { headers: { authorization: `Bearer ${token}` } },
@@ -780,8 +972,9 @@ async function main() {
     return response.json();
   };
 
-  const pulse = () =>
-    JSON.parse(
+  const pulse = () => {
+    assertNotInterrupted();
+    return JSON.parse(
       runCli([
         "board",
         "--json",
@@ -791,6 +984,7 @@ async function main() {
         "Asia/Shanghai",
       ]),
     );
+  };
 
   const readCockpit = async () =>
     page.evaluate(() => {
@@ -815,6 +1009,7 @@ async function main() {
         title: text(".hero-agents .pulse-stat-label"),
         active: text(".hero-agents .pulse-stat-value"),
         note: text(".hero-agents .pulse-stat-note"),
+        liveNote: text(".cockpit-live-note"),
         models: pills,
         runtimeLiveShown: (
           document.querySelector("#insights")?.innerText ?? ""
@@ -937,6 +1132,7 @@ async function main() {
   );
   // DSH: real Host reporter, polling every 2s while the test runs. Each agent
   // carries the session header shape the reporter reads.
+  assertNotInterrupted();
   dshReporter = createDshRuntimeReporter({
     dir: boardDir,
     writerId: dshWriter,
@@ -993,6 +1189,7 @@ async function main() {
     isIdle: () => true,
   };
   const piErrors = [];
+  assertNotInterrupted();
   piHeartbeat = createPiRuntimeHeartbeat({
     write: (snapshot) => writeRuntimeAgentSnapshot(boardDir, snapshot),
     onError: (error) => piErrors.push(String(error)),
@@ -1183,9 +1380,10 @@ async function main() {
   assert.match(cockpitB.updated ?? "", /^Updated \d{2}:\d{2}:\d{2}$/u);
   assert.equal(cockpitB.runtimeLiveShown, true);
   // The label must be the snapshot's own UTC instant rendered in local time,
-  // not the moment the page received the response. A live 2s writer may tick
-  // between the page fetch and our API read, so retry until both agree; also
-  // require the snapshot to be at least a full second old at read time.
+  // not the moment the page received the response. Compare it against the
+  // actual /api/insights response the page consumed (captured from its wire),
+  // not an independent Node fetch that could race a 2s writer; also require
+  // the snapshot to be at least a full second old when the page received it.
   let clockProof = null;
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if (attempt > 0) {
@@ -1197,42 +1395,60 @@ async function main() {
         harness: "Harness sources: claude-code, codex, dsh, pi",
       });
     }
-    const insightsClock = await fetchInsights();
-    if (
-      insightsClock.live.source !== "runtime" ||
-      typeof insightsClock.live.updatedAt !== "string"
-    ) {
-      continue;
-    }
     const shown = cockpitB.updated ?? "";
-    const expected = `Updated ${formatLocalClock(insightsClock.live.updatedAt)}`;
-    const ageMs = Date.now() - Date.parse(insightsClock.live.updatedAt);
-    if (shown === expected && ageMs >= 1_000) {
-      clockProof = {
-        shown,
-        updatedAt: insightsClock.live.updatedAt,
-        ageMs,
-      };
-      break;
-    }
+    const readAt = Date.now();
+    await settledInsightsResponses();
+    const matching = insightsResponses.filter(
+      (entry) =>
+        entry.receivedAt <= readAt &&
+        entry.status === 200 &&
+        entry.body?.live?.source === "runtime" &&
+        typeof entry.body.live.updatedAt === "string" &&
+        `Updated ${formatLocalClock(entry.body.live.updatedAt)}` === shown,
+    );
+    const pageResponse = matching.at(-1);
+    if (!pageResponse) continue;
+    const updatedAt = pageResponse.body.live.updatedAt;
+    const ageAtReceiptMs = pageResponse.receivedAt - Date.parse(updatedAt);
+    if (!(ageAtReceiptMs >= 1_000)) continue;
+    if ((await readCockpit()).updated !== shown) continue;
+    clockProof = {
+      shown,
+      updatedAt,
+      responseId: pageResponse.id,
+      responseStatus: pageResponse.status,
+      receivedAt: pageResponse.receivedAt,
+      ageAtReceiptMs,
+    };
+    break;
   }
   assert.ok(
     clockProof,
-    "Playwright Updated label never matched the API live.updatedAt formatted in local time with a >1s-old snapshot",
+    "Playwright Updated label never matched live.updatedAt from an actual /api/insights response received by the page (with a snapshot 1s+ old at receipt)",
   );
   assert.equal(
     clockProof.shown,
     `Updated ${formatLocalClock(clockProof.updatedAt)}`,
     "the cockpit clock must be the snapshot instant",
   );
+  assert.equal(
+    clockProof.responseStatus,
+    200,
+    "the clock proof must come from a successful /api/insights response the page consumed",
+  );
   assert.ok(
-    clockProof.ageMs >= 1_000,
-    "the cockpit clock proof needs a snapshot older than the page response",
+    clockProof.ageAtReceiptMs >= 1_000,
+    "the cockpit clock proof needs a snapshot older than the page's response receipt",
   );
   assert.notEqual(
     clockProof.shown,
-    `Updated ${formatLocalClock(Date.now())}`,
-    "the cockpit clock must not be the local receipt time",
+    `Updated ${formatLocalClock(clockProof.receivedAt)}`,
+    "the cockpit clock must not be the page's local receipt time",
+  );
+  assert.notEqual(
+    formatLocalClock(clockProof.receivedAt),
+    formatLocalClock(clockProof.updatedAt),
+    "a >=1s-old snapshot and the response receipt must render as different local seconds",
   );
   assert.equal(cockpitB.badge, "Runtime live");
   assert.equal(cockpitB.active, "6");
@@ -1244,7 +1460,7 @@ async function main() {
     )}`,
   );
   ok(
-    `Playwright clock: "${clockProof.shown}" equals live.updatedAt ${clockProof.updatedAt} in local time; snapshot was ${clockProof.ageMs}ms old when read (not the response clock)`,
+    `Playwright clock: /api/insights response #${clockProof.responseId} (HTTP ${clockProof.responseStatus}) arrived at ${new Date(clockProof.receivedAt).toISOString()} with live.updatedAt ${clockProof.updatedAt}; the page's "${clockProof.shown}" is that snapshot instant in local time (${clockProof.ageAtReceiptMs}ms before receipt), not the receipt clock ${formatLocalClock(clockProof.receivedAt)}`,
   );
 
   // expiresAt drives Stale, not updatedAt + ttlMs. Age ONLY the event-driven
@@ -1276,15 +1492,35 @@ async function main() {
         active: 6,
         harness: "Harness sources: claude-code, codex, dsh, pi",
       });
-      const insightsAged = await fetchInsights();
+      const readAt = Date.now();
+      await settledInsightsResponses();
+      const matching = insightsResponses.filter(
+        (entry) =>
+          entry.receivedAt <= readAt &&
+          entry.status === 200 &&
+          entry.body?.live?.expiresAt === expectedExpiry &&
+          typeof entry.body.live.updatedAt === "string" &&
+          cockpitAged.updated ===
+            `Updated ${formatLocalClock(entry.body.live.updatedAt)}`,
+      );
+      const pageResponse = matching.at(-1);
       if (
-        insightsAged.live.expiresAt === expectedExpiry &&
-        typeof insightsAged.live.updatedAt === "string" &&
-        Date.parse(insightsAged.live.updatedAt) - agedAtMs >= 20_000 &&
-        cockpitAged.updated ===
-          `Updated ${formatLocalClock(insightsAged.live.updatedAt)}`
+        pageResponse &&
+        Date.parse(pageResponse.body.live.updatedAt) - agedAtMs >= 20_000
       ) {
-        agedFrame = { cockpitAged, insightsAged };
+        const confirmed = await readCockpit();
+        if (
+          confirmed.state !== "runtime" ||
+          confirmed.updated !== cockpitAged.updated
+        ) {
+          await delay(80);
+          continue;
+        }
+        agedFrame = {
+          cockpitAged: confirmed,
+          response: pageResponse,
+          insightsAged: pageResponse.body,
+        };
         break;
       }
       await delay(80);
@@ -1293,8 +1529,17 @@ async function main() {
       agedFrame,
       `the page never loaded a multi-writer frame whose expiresAt was ${expectedExpiry} while its updatedAt was still fresh`,
     );
-    const { cockpitAged, insightsAged } = agedFrame;
+    const {
+      cockpitAged,
+      insightsAged,
+      response: expiryFrameResponse,
+    } = agedFrame;
     assert.equal(cockpitAged.badge, "Runtime live");
+    assert.equal(
+      cockpitAged.liveNote,
+      null,
+      "the aged frame must be Runtime live without a stale/error note before expiry",
+    );
     const newestMs = Date.parse(insightsAged.live.updatedAt);
     const expiresMs = Date.parse(insightsAged.live.expiresAt);
     assert.equal(
@@ -1329,11 +1574,78 @@ async function main() {
       staleAt < newestMs + TTL_MS - 10_000,
       "the page went Stale before the newest updatedAt + ttlMs, proving it used expiresAt",
     );
+    // Check the page's own /api/insights traffic in the expiry window. Stale
+    // must be the expiresAt-timer result, not the error branch of the cockpit
+    // caused by a 5xx, invalid JSON or a failed request.
+    await settledInsightsResponses();
+    const responsesWhileWaiting = insightsResponses.filter(
+      (entry) =>
+        entry.id > expiryFrameResponse.id &&
+        entry.receivedAt >= expiryFrameResponse.receivedAt &&
+        entry.receivedAt <= staleAt,
+    );
+    const badStatus = responsesWhileWaiting.filter(
+      (entry) => entry.status < 200 || entry.status >= 300,
+    );
+    assert.deepEqual(
+      badStatus.map((entry) => ({ id: entry.id, status: entry.status })),
+      [],
+      "no non-2xx /api/insights response may explain the Stale transition; it must be expiresAt",
+    );
+    const badBodies = responsesWhileWaiting.filter(
+      (entry) => entry.bodyError !== null,
+    );
+    assert.deepEqual(
+      badBodies.map((entry) => ({ id: entry.id, bodyError: entry.bodyError })),
+      [],
+      "every /api/insights response in the expiry window must decode as valid JSON",
+    );
+    const beforeExpiry = responsesWhileWaiting.filter(
+      (entry) => entry.receivedAt < expiresMs,
+    );
+    const unstableBeforeExpiry = beforeExpiry.filter(
+      (entry) => entry.body?.live?.expiresAt !== expectedExpiry,
+    );
+    assert.deepEqual(
+      unstableBeforeExpiry.map((entry) => ({
+        id: entry.id,
+        expiresAt: entry.body?.live?.expiresAt ?? null,
+      })),
+      [],
+      "every /api/insights response before expiresAt must carry the same earliest expiresAt (no refresh reset the deadline)",
+    );
+    const failuresWhileWaiting = insightsRequestFailures.filter(
+      (failure) =>
+        failure.failedAt >= expiryFrameResponse.receivedAt &&
+        failure.failedAt <= staleAt,
+    );
+    assert.deepEqual(
+      failuresWhileWaiting,
+      [],
+      "no /api/insights network failure may explain the Stale transition; it must be expiresAt",
+    );
+    ok(
+      `Playwright expiry wire: ${responsesWhileWaiting.length} /api/insights response(s) between the aged frame and Stale all returned 200 with valid JSON and no network failure; responses before expiresAt kept expiresAt=${expectedExpiry}`,
+    );
     const cockpitStale = await readCockpit();
     assert.equal(cockpitStale.state, "stale");
     assert.equal(cockpitStale.badge, "Stale");
     assert.equal(cockpitStale.rowTag, "Stale · last known");
     assert.equal(cockpitStale.active, "6");
+    // The error branch uses "Last successful update; refresh failed: …";
+    // the expiry branch uses the age notice. Seeing the age notice (and both
+    // rendered copies) proves this Stale came from the expiresAt deadline.
+    const staleAgeNote = "Snapshot no longer fresh; data may be out of date.";
+    assert.equal(
+      cockpitStale.note,
+      staleAgeNote,
+      "Stale must use the age notice, not the failed-refresh notice",
+    );
+    assert.equal(
+      cockpitStale.liveNote,
+      staleAgeNote,
+      "Stale must render the age notice in the cockpit, not a refresh error",
+    );
     // The SSE stream replays events on load, so the page may legitimately
     // refresh its snapshot once (~1.2s) before the expiry. Compare Stale
     // against the page's own displayed updatedAt instead of assuming the first

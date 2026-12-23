@@ -101,9 +101,13 @@ harness ids of every fresh valid writer, including a cleared empty writer),
 `updatedAt` (newest writer), `expiresAt` (earliest writer expiry; freshness
 uses this), and `ttlMs` (60000). The sidebar shows **Updated HH:mm:ss** from
 the snapshot time and falls back to **Fetched HH:mm:ss** when an older server
-omits `updatedAt`. Clearing a writer removes its agents from the counts
-immediately but leaves its name in `sources` until the 60s TTL expires and the
-reader removes the file. `missing` still means no fresh snapshot at all;
+omits `updatedAt`. Clearing a writer removes its agents from the counts on the
+next successful read but leaves its name in `sources` only while that snapshot
+is fresh (at most the 60s TTL). Once the writer is older than the TTL it is
+excluded from `sources` even if the expired file has not been removed: the
+reader reaps expired files on a best-effort basis, and exclusion does not
+depend on that removal succeeding. `missing` still means no fresh snapshot at
+all;
 `empty` is runtime telemetry with zero agents and never falls back to board
 estimates. See [docs/insights.md](../../docs/insights.md) for the full matrix
 and `scripts/smoke-multi-harness.mjs` for the end-to-end check.
