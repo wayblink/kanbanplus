@@ -2631,6 +2631,10 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // StepFun's official circular matrix mark (same path as the Web cockpit).
+    const STEPFUN_PATH =
+      "M12 0C5.372 0 0 5.372 0 12s5.372 12 12 12 12-5.372 12-12S18.628 0 12 0zM8.762 19.614H4.376v-4.386h4.386v4.386zm5.423 0H9.798v-4.386h4.387v4.386zm0-5.42H9.798V9.81h4.387v4.386zm0-5.418H9.798V4.39h4.387v4.386zm5.422-.004h-4.386V4.386h4.386v4.386z";
+
     /** The exact brand marks the Web cockpit draws next to each model. */
     function modelLogo(family) {
       const common = {
@@ -2720,19 +2724,8 @@ window.__ModuleLoader__.load({
       if (family === "step") {
         return h(
           "svg",
-          { ...common, fill: "none", stroke: "#22d3ee", strokeWidth: 2 },
-          h("path", {
-            d: "M4 18h5v-5h5V8h6V4",
-            strokeLinecap: "round",
-            strokeLinejoin: "round",
-          }),
-          h("circle", {
-            cx: 4,
-            cy: 18,
-            r: 1.5,
-            fill: "#22d3ee",
-            stroke: "none",
-          }),
+          { ...common, fill: "#00A9FF", fillRule: "evenodd" },
+          h("path", { d: STEPFUN_PATH }),
         );
       }
       return h(

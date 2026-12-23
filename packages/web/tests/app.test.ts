@@ -9,6 +9,7 @@ import {
   EVENT_MIN_PAGE_SIZE,
   I18N,
   LANGUAGES,
+  MODEL_LOGOS,
   actionForColumn,
   actorOptions,
   axisTicks,
@@ -1016,6 +1017,15 @@ describe("fitPageSize", () => {
 });
 
 describe("insight charts", () => {
+  it("uses the official StepFun matrix mark in the model pill", () => {
+    expect(MODEL_LOGOS.step).toContain(
+      'd="M12 0C5.372 0 0 5.372 0 12s5.372 12 12 12 12-5.372 12-12S18.628 0 12 0zM8.762 19.614H4.376v-4.386h4.386v4.386zm5.423 0H9.798v-4.386h4.387v4.386zm0-5.42H9.798V9.81h4.387v4.386zm0-5.418H9.798V4.39h4.387v4.386zm5.422-.004h-4.386V4.386h4.386v4.386z"',
+    );
+    expect(MODEL_LOGOS.step).toContain('fill="#00A9FF"');
+    expect(MODEL_LOGOS.step).toContain('fill-rule="evenodd"');
+    expect(MODEL_LOGOS.step).not.toContain("M4 18h5v-5h5V8h6V4");
+  });
+
   it("stacks bands bottom-up, in workflow order", () => {
     const rows = [
       { someday: 1, todo: 2, doing: 3, review: 4, done: 5 },

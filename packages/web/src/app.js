@@ -1974,6 +1974,21 @@ export const DOCS = { en: DOCS_EN, zh: DOCS_ZH };
 
 export const DOCS_SECTIONS = DOCS_EN;
 
+// StepFun's official circular matrix mark. Inline so the single-file UI has
+// no runtime asset dependency; brand color from platform.stepfun.com.
+export const MODEL_LOGOS = {
+  gemini:
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><defs><linearGradient id="kp-gm" x1="0" y1="0" x2="24" y2="24"><stop offset="0%" stop-color="#60a5fa"/><stop offset="50%" stop-color="#a78bfa"/><stop offset="100%" stop-color="#f472b6"/></linearGradient></defs><path d="M12 2C12 8.2 15.8 12 22 12C15.8 12 12 15.8 12 22C12 15.8 8.2 12 2 12C8.2 12 12 8.2 12 2Z" fill="url(#kp-gm)"/></svg>',
+  deepseek:
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19.8 9.2c-.8-.3-1.8-.1-2.5.4-.7-2.6-3-4.6-6-4.6-3.7 0-6.5 2.9-6.5 6.6 0 3.7 2.8 6.4 6.9 6.4 3.4 0 6.2-1.9 7.3-4.7.9-.3 1.8-1 2.2-2 .3-.8-.5-1.7-1.4-2.1Z" fill="#4d6bfe"/><circle cx="10.2" cy="10.6" r="1.35" fill="#fff"/><path d="M6.2 13.8c1.3 1.4 3.3 2 5.4 1.6" stroke="#93c5fd" stroke-width="1.4" stroke-linecap="round"/></svg>',
+  step: '<svg width="15" height="15" viewBox="0 0 24 24" fill="#00A9FF" fill-rule="evenodd" aria-hidden="true"><path d="M12 0C5.372 0 0 5.372 0 12s5.372 12 12 12 12-5.372 12-12S18.628 0 12 0zM8.762 19.614H4.376v-4.386h4.386v4.386zm5.423 0H9.798v-4.386h4.387v4.386zm0-5.42H9.798V9.81h4.387v4.386zm0-5.418H9.798V4.39h4.387v4.386zm5.422-.004h-4.386V4.386h4.386v4.386z"/></svg>',
+  gpt: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.2v5.2M19.6 7.6l-4.5 2.6M19.6 16.4l-4.5-2.6M12 20.8v-5.2M4.4 16.4l4.5-2.6M4.4 7.6l4.5 2.6"/><circle cx="12" cy="12" r="8.6" stroke-dasharray="6 4" opacity="0.65"/></svg>',
+  claude:
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg>',
+  other:
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="#94a3b8"/></svg>',
+};
+
 /* ------------------------------------------------------------------ *
  * Browser app
  * ------------------------------------------------------------------ */
@@ -4262,19 +4277,6 @@ function startApp() {
     panel.append(grid, summary);
     return panel;
   }
-
-  const MODEL_LOGOS = {
-    gemini:
-      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><defs><linearGradient id="kp-gm" x1="0" y1="0" x2="24" y2="24"><stop offset="0%" stop-color="#60a5fa"/><stop offset="50%" stop-color="#a78bfa"/><stop offset="100%" stop-color="#f472b6"/></linearGradient></defs><path d="M12 2C12 8.2 15.8 12 22 12C15.8 12 12 15.8 12 22C12 15.8 8.2 12 2 12C8.2 12 12 8.2 12 2Z" fill="url(#kp-gm)"/></svg>',
-    deepseek:
-      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19.8 9.2c-.8-.3-1.8-.1-2.5.4-.7-2.6-3-4.6-6-4.6-3.7 0-6.5 2.9-6.5 6.6 0 3.7 2.8 6.4 6.9 6.4 3.4 0 6.2-1.9 7.3-4.7.9-.3 1.8-1 2.2-2 .3-.8-.5-1.7-1.4-2.1Z" fill="#4d6bfe"/><circle cx="10.2" cy="10.6" r="1.35" fill="#fff"/><path d="M6.2 13.8c1.3 1.4 3.3 2 5.4 1.6" stroke="#93c5fd" stroke-width="1.4" stroke-linecap="round"/></svg>',
-    step: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#22d3ee" stroke-width="2" aria-hidden="true"><path d="M4 18h5v-5h5V8h6V4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="4" cy="18" r="1.5" fill="#22d3ee" stroke="none"/></svg>',
-    gpt: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.2v5.2M19.6 7.6l-4.5 2.6M19.6 16.4l-4.5-2.6M12 20.8v-5.2M4.4 16.4l4.5-2.6M4.4 7.6l4.5 2.6"/><circle cx="12" cy="12" r="8.6" stroke-dasharray="6 4" opacity="0.65"/></svg>',
-    claude:
-      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg>',
-    other:
-      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="#94a3b8"/></svg>',
-  };
 
   const SCATTER_ACTIONS = [
     { key: "claim", labelKey: "insights.actionClaim", color: "#38bdf8" },

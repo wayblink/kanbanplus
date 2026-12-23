@@ -158,6 +158,21 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
     assert.ok(text.includes(expected), `missing cockpit value ${expected}`);
   }
   const nodes = elementNodes(tree);
+  const stepLogo = nodes.find(
+    (node) =>
+      node.type === "svg" &&
+      node.props?.viewBox === "0 0 24 24" &&
+      node.props?.fill === "#00A9FF",
+  );
+  assert.ok(stepLogo, "Step uses the official StepFun brand color");
+  const stepPath = elementNodes(stepLogo).find((node) => node.type === "path");
+  assert.equal(
+    stepPath?.props.d,
+    "M12 0C5.372 0 0 5.372 0 12s5.372 12 12 12 12-5.372 12-12S18.628 0 12 0zM8.762 19.614H4.376v-4.386h4.386v4.386zm5.423 0H9.798v-4.386h4.387v4.386zm0-5.42H9.798V9.81h4.387v4.386zm0-5.418H9.798V4.39h4.387v4.386zm5.422-.004h-4.386V4.386h4.386v4.386z",
+    "the sidebar uses the official circular matrix path",
+  );
+  assert.equal(stepLogo.props.fillRule, "evenodd");
+  assert.ok(!text.includes("M4 18h5v-5h5V8h6V4"), "the placeholder is gone");
   assert.equal(
     nodes.filter((node) => node.props?.["data-dot"] === true).length,
     4,
