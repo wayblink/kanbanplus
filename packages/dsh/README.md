@@ -49,10 +49,13 @@ The Tool view and composer chip always keep the Host theme.
 The panel header's **Full board ↗** button is the way out of the narrow panel:
 it asks `GET /api/ukb/web`, the Host starts `ukb web` detached (or reuses the
 server it already started), and the page opens the URL the CLI printed — port
-and token included — in a new tab. With a remote board configured (`server` in
-the ukb config, or `$UKB_SERVER`), the button opens that server instead: `ukb web`
-is a local-mode verb. A server this bundle started is stopped when the bundle
-unloads; one started by hand is left alone.
+and token included — in a new tab. On DSH Desktop, where Electron denies popup
+tabs, the header button hands the resolved http(s) URL to the system browser
+directly instead of requiring a second click on the fallback link. That link
+appears only when both opening attempts are blocked. With a remote board
+configured (`server` in the ukb config, or `$UKB_SERVER`), the button opens that
+server instead: `ukb web` is a local-mode verb. A server this bundle started is
+stopped when the bundle unloads; one started by hand is left alone.
 
 ## Tests
 

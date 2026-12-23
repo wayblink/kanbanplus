@@ -2516,6 +2516,44 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Open an already-resolved board URL directly.
+     *
+     * DSH Desktop's Electron window denies `window.open("about:blank")`, so the
+     * old pre-opened-tab path always ended at the fallback link. For an http(s)
+     * URL the Desktop host instead hands it to the system browser and still
+     * returns null; its preload marks the shell so that dispatch is not mistaken
+     * for a popup block. Ordinary browsers keep the synchronous blank-tab path
+     * above and only reach this fallback when that tab was blocked.
+     */
+    function openUrlTab(url) {
+      if (
+        typeof window === "undefined" ||
+        typeof window.open !== "function" ||
+        !/^https?:\/\//i.test(String(url))
+      )
+        return false;
+      let tab = null;
+      try {
+        tab = window.open(url, "_blank");
+      } catch {
+        return false;
+      }
+      if (tab) {
+        try {
+          tab.opener = null;
+        } catch {
+          // Cross-origin WindowProxy may refuse this optional hardening.
+        }
+        return true;
+      }
+      return (
+        window.dshDesktop !== null &&
+        typeof window.dshDesktop === "object" &&
+        window.dshDesktop.protocolVersion === 1
+      );
+    }
+
+    /**
      * Send a synchronous blank tab to `url`.
      *
      * A programmatic `<a>.click()` cannot tell whether the browser actually
@@ -4729,6 +4767,10 @@ window.__ModuleLoader__.load({
             return;
           }
           if (openInTab(tab, result.url)) {
+            setFullBoard({ status: "idle" });
+            return;
+          }
+          if (tab === null && openUrlTab(result.url)) {
             setFullBoard({ status: "idle" });
             return;
           }

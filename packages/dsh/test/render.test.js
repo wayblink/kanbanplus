@@ -1273,6 +1273,9 @@ function loadClient(hookValues, state, options = {}) {
   const sandbox = {
     window: {
       open: options.windowOpen,
+      ...(options.desktop === true
+        ? { dshDesktop: { protocolVersion: 1 } }
+        : {}),
       __ModuleLoader__: {
         load({ factory }) {
           const module = factory((name) => {
@@ -1459,6 +1462,7 @@ function interactivePanel(options = {}) {
       localStorage: options.localStorage,
       noLocalStorage: options.noLocalStorage,
       windowOpen: options.windowOpen,
+      desktop: options.desktop,
       createElement: options.createElement,
     },
   );
@@ -2483,6 +2487,81 @@ test("a blocked popup shows the Full board URL as a real clickable link", async 
     anchorClicks,
     0,
     "a synthetic anchor click is not treated as a successful open",
+  );
+});
+
+test("DSH Desktop opens the full board from the top button in one click", async () => {
+  const url = "http://127.0.0.1:7321/?token=abc";
+  const opened = [];
+  const panel = interactivePanel({
+    desktop: true,
+    // DSH Desktop denies new Electron windows: about:blank opens nothing,
+    // while an http URL is handed to the system browser and still returns null.
+    windowOpen: (...args) => {
+      opened.push(args);
+      return null;
+    },
+    fetch: fullBoardResponse(url),
+  });
+
+  let tree = panel.render();
+  clickFullBoard(tree);
+  await flushPromises();
+  tree = panel.render();
+
+  assert.deepEqual(
+    opened,
+    [
+      ["about:blank", "_blank"],
+      [url, "_blank"],
+    ],
+    "after the denied blank tab, the top button opens the real URL itself",
+  );
+  assert.ok(
+    !elementNodes(tree).some(
+      (node) => node.type === "a" && node.props?.href === url,
+    ),
+    "the Desktop launch does not leave a second link to click",
+  );
+  assert.ok(
+    elementNodes(tree).some(
+      (node) => node.type === "button" && textOf(node) === "Full board ↗",
+    ),
+    "the header button returns to idle after dispatching the URL",
+  );
+});
+
+test("a direct URL tab opens successfully when the blank tab was denied", async () => {
+  const url = "http://127.0.0.1:7321/?token=abc";
+  const opened = [];
+  const directTab = {
+    location: {
+      set href(_value) {
+        throw new Error("the URL tab must not be navigated a second time");
+      },
+    },
+  };
+  const panel = interactivePanel({
+    windowOpen: (...args) => {
+      opened.push(args);
+      return opened.length === 1 ? null : directTab;
+    },
+    fetch: fullBoardResponse(url),
+  });
+
+  clickFullBoard(panel.render());
+  await flushPromises();
+  const tree = panel.render();
+
+  assert.deepEqual(opened, [
+    ["about:blank", "_blank"],
+    [url, "_blank"],
+  ]);
+  assert.ok(
+    !elementNodes(tree).some(
+      (node) => node.type === "a" && node.props?.href === url,
+    ),
+    "a real URL tab needs no fallback link",
   );
 });
 
