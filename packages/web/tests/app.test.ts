@@ -15,8 +15,10 @@ import {
   actorOptions,
   axisTicks,
   boardFilterHash,
+  cardHistoryState,
   cardIdFromHash,
   cardPath,
+  cardReturnHashFromHistory,
   blockedCardIds,
   bodyExcerpt,
   cardScope,
@@ -1556,6 +1558,52 @@ describe("card links", () => {
     expect(boardFilterHash({ project: "", subproject: "checkout" })).toBe(
       "#/board?subproject=checkout",
     );
+  });
+});
+
+describe("card return origins in history", () => {
+  it("writes the origin onto the card entry and keeps the state already there", () => {
+    const previous = { scrollY: 120, tab: "activity" };
+    const next = cardHistoryState(previous, "#/insights");
+
+    expect(next).toEqual({
+      scrollY: 120,
+      tab: "activity",
+      cardReturnHash: "#/insights",
+    });
+    expect(previous).toEqual({ scrollY: 120, tab: "activity" });
+    expect(cardHistoryState(null, "#/board")).toEqual({
+      cardReturnHash: "#/board",
+    });
+  });
+
+  it("restores the Insights origin on Forward after Back cleared live state", () => {
+    // Open from Insights: the origin is recorded on the card's entry. Back
+    // leaves the card and clears the page-level origin; Forward enters the
+    // card without openCard(), so only the entry state can explain the way out.
+    const cardEntry = cardHistoryState({}, "#/insights");
+    expect(cardReturnHashFromHistory(cardEntry, "#/board?project=web")).toBe(
+      "#/insights",
+    );
+  });
+
+  it("returns to the filtered board when the entry has no recorded origin", () => {
+    const fallback = "#/board?project=web&subproject=checkout";
+
+    expect(cardReturnHashFromHistory(null, fallback)).toBe(fallback);
+    expect(cardReturnHashFromHistory({}, fallback)).toBe(fallback);
+    expect(cardReturnHashFromHistory({ cardReturnHash: "" }, fallback)).toBe(
+      fallback,
+    );
+    expect(cardReturnHashFromHistory({ cardReturnHash: 42 }, fallback)).toBe(
+      fallback,
+    );
+    expect(
+      cardReturnHashFromHistory(
+        { cardReturnHash: "#/board?project=api" },
+        fallback,
+      ),
+    ).toBe("#/board?project=api");
   });
 });
 

@@ -140,6 +140,29 @@ export function cardPath(id) {
 }
 
 /**
+ * The history state for a card entry.
+ *
+ * A browser Back followed by Forward re-enters the card without calling
+ * `openCard()`, so the origin has to live on that history entry instead of in
+ * page state (which leaving the card clears). Existing state is kept.
+ */
+export function cardHistoryState(previous, origin) {
+  return { ...(previous ?? {}), cardReturnHash: origin };
+}
+
+/**
+ * Where closing the card in this history entry should go.
+ *
+ * A card opened by a link records its origin on its own entry. A cold link or
+ * an older entry has none, and then the current board filters are the only
+ * sensible place to land.
+ */
+export function cardReturnHashFromHistory(historyState, fallback) {
+  const origin = historyState?.cardReturnHash;
+  return typeof origin === "string" && origin !== "" ? origin : fallback;
+}
+
+/**
  * The board hash that carries every active filter.
  *
  * The hash is what makes a filtered board shareable, reloadable, and — more
@@ -3113,6 +3136,12 @@ function startApp() {
         window.location.hash = boardFilterHash(state.filter);
         return;
       }
+      // Back/Forward reaches a card without openCard(), so the entry's own
+      // state is the source of truth for where closing it should go.
+      state.cardReturnHash = cardReturnHashFromHistory(
+        window.history.state,
+        boardFilterHash(state.filter),
+      );
       state.openCardId = id;
       state.cardPageFor = null;
       state.cardPageRelated.clear();
@@ -4530,10 +4559,18 @@ function startApp() {
    * back button returns to whatever board filter the reader came from.
    */
   function openCard(id) {
+    let origin = state.cardReturnHash;
     if (state.route !== "card") {
-      state.cardReturnHash = window.location.hash || "#/board";
+      origin = window.location.hash || "#/board";
+      state.cardReturnHash = origin;
     }
     window.location.hash = cardPath(id);
+    // Setting the hash first creates the navigation's own history entry. The
+    // origin belongs to that new entry, not to the page we just left.
+    window.history.replaceState(
+      cardHistoryState(window.history.state, origin),
+      "",
+    );
   }
 
   /** Leave the card page for where the reader came from (or the board). */
@@ -7845,31 +7882,53 @@ function startApp() {
       )
     );
   }
-  let outerPress = false;
+  let backdropPointerId = null;
+  let backdropPressReady = false;
   document.addEventListener("pointerdown", (event) => {
-    outerPress =
+    backdropPressReady = false;
+    backdropPointerId =
       event.button === 0 &&
       event.isPrimary !== false &&
-      isCardBackdrop(event.target, event);
+      isCardBackdrop(event.target, event)
+        ? event.pointerId
+        : null;
   });
   // Releasing over the card is not a backdrop click, even if the browser
   // dispatches the following click on the press/release common ancestor. The
   // reverse drag never armed the press, because it started inside the card.
   document.addEventListener("pointerup", (event) => {
-    if (!outerPress) return;
-    if (event.button !== 0 || !isCardBackdrop(event.target, event)) {
-      outerPress = false;
+    if (backdropPointerId === null || event.pointerId !== backdropPointerId) {
+      return;
     }
+    if (event.button === 0 && isCardBackdrop(event.target, event)) {
+      backdropPressReady = true;
+      return;
+    }
+    backdropPointerId = null;
+    backdropPressReady = false;
   });
   document.addEventListener("pointercancel", () => {
-    outerPress = false;
+    backdropPointerId = null;
+    backdropPressReady = false;
   });
   window.addEventListener("blur", () => {
-    outerPress = false;
+    backdropPointerId = null;
+    backdropPressReady = false;
   });
   document.addEventListener("click", (event) => {
-    if (!outerPress) return;
-    outerPress = false;
+    if (!backdropPressReady) return;
+    const pressedPointerId = backdropPointerId;
+    backdropPointerId = null;
+    backdropPressReady = false;
+    // Only the pointer that pressed and released on the background may close
+    // the card. Some engines deliver click as a plain MouseEvent without a
+    // pointerId; there the completed press is the evidence.
+    if (
+      typeof event.pointerId === "number" &&
+      event.pointerId !== pressedPointerId
+    ) {
+      return;
+    }
     if (event.button !== 0 || !isCardBackdrop(event.target, event)) return;
     closeCardPage();
   });

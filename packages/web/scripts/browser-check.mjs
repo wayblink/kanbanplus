@@ -872,6 +872,23 @@ async function main() {
           clientY: ${guard.bgY},
         }));
       })()`);
+    // A press belongs to one pointer. Releasing or clicking with another
+    // pointer id must not turn it into a backdrop dismissal.
+    const otherPointerClick = async (downId, upId, clickId) =>
+      cdp.evaluate(`(() => {
+        const el = document.elementFromPoint(${guard.bgX}, ${guard.bgY});
+        const init = (pointerId) => ({
+          bubbles: true,
+          button: 0,
+          isPrimary: true,
+          pointerId,
+          clientX: ${guard.bgX},
+          clientY: ${guard.bgY},
+        });
+        el.dispatchEvent(new PointerEvent("pointerdown", init(${downId})));
+        el.dispatchEvent(new PointerEvent("pointerup", init(${upId})));
+        el.dispatchEvent(new PointerEvent("click", init(${clickId})));
+      })()`);
 
     await pointer("mousePressed", guard.bgX, guard.bgY);
     await cdp.evaluate(
@@ -911,6 +928,13 @@ async function main() {
     await pause(150);
     const afterCardToBackground = await cardStillOpen();
 
+    await otherPointerClick(7, 8, 8);
+    const afterOtherPointerUp = await cardStillOpen();
+
+    await otherPointerClick(7, 7, 8);
+    await pause(150);
+    const afterOtherPointerClick = await cardStillOpen();
+
     await cdp.clickPoint(guard.bgX, guard.bgY);
     let afterNormalClose = { onBoard: false, hash: "" };
     for (let attempt = 0; attempt < 40; attempt += 1) {
@@ -931,8 +955,10 @@ async function main() {
         afterRightClick &&
         afterBackgroundToCard &&
         afterCardToBackground &&
+        afterOtherPointerUp &&
+        afterOtherPointerClick &&
         afterNormalClose.onBoard,
-      `cancel=${afterCancel} · blur=${afterBlur} · right=${afterRightClick} · bg→card=${afterBackgroundToCard} · card→bg=${afterCardToBackground} · normalClose=${afterNormalClose.onBoard}`,
+      `cancel=${afterCancel} · blur=${afterBlur} · right=${afterRightClick} · bg→card=${afterBackgroundToCard} · card→bg=${afterCardToBackground} · otherUp=${afterOtherPointerUp} · otherClick=${afterOtherPointerClick} · normalClose=${afterNormalClose.onBoard}`,
     ]);
 
     // The browser's own Back button must restore the same filtered board.
@@ -974,9 +1000,10 @@ async function main() {
       `onBoard=${afterBack.onBoard} · project=${afterBack.project} · subproject=${afterBack.subproject} · hash=${afterBack.hash}`,
     ]);
 
-    // Backing out of the card drops its recorded return target. A Forward
-    // visit that does not call openCard() must return to the board as it is
-    // now, not to the filter from the earlier open.
+    // The origin lives on the card's own history entry. Changing the board
+    // while the card is in the past must not rewrite where Forward's card
+    // returns: Back → Forward still comes back to the filter it was opened
+    // from, even though Forward never calls openCard().
     await cdp.evaluate(`(() => {
       const s = document.getElementById("filter-project");
       s.value = "";
@@ -1000,13 +1027,18 @@ async function main() {
         `window.location.hash.startsWith("#/card/") && document.querySelector('#card-page .dialog-head h2') !== null`,
       ),
     );
+    const forwardReturnHash = await cdp.evaluate(
+      "window.history.state?.cardReturnHash ?? ''",
+    );
     await cdp.clickPoint(guard.bgX, guard.bgY);
     let afterForwardClose = await readFilterUi();
     for (let attempt = 0; attempt < 60; attempt += 1) {
       if (
         afterForwardClose.boardVisible &&
-        afterForwardClose.hash === "#/board" &&
-        afterForwardClose.cards.length === 12 &&
+        afterForwardClose.hash === "#/board?project=web&subproject=checkout" &&
+        afterForwardClose.project === "web" &&
+        afterForwardClose.subproject === "checkout" &&
+        afterForwardClose.cards.length === 1 &&
         !afterForwardClose.loading
       ) {
         break;
@@ -1015,15 +1047,18 @@ async function main() {
       afterForwardClose = await readFilterUi();
     }
     report.push([
-      "a forward-revisited card does not reuse the previous open's return filter",
+      "a forward-revisited card returns to the filter it was opened from",
       beforeForward.hash === "#/board" &&
         beforeForward.cards.length === 12 &&
         forwardCardReady &&
+        forwardReturnHash === "#/board?project=web&subproject=checkout" &&
         afterForwardClose.boardVisible &&
-        afterForwardClose.hash === "#/board" &&
-        afterForwardClose.project === "" &&
-        afterForwardClose.cards.length === 12,
-      `beforeForward=${beforeForward.hash} (${beforeForward.cards.length} cards) · forwardCard=${forwardCardReady} · returned=${afterForwardClose.hash} (${afterForwardClose.cards.length} cards) · project=${afterForwardClose.project}`,
+        afterForwardClose.hash === "#/board?project=web&subproject=checkout" &&
+        afterForwardClose.project === "web" &&
+        afterForwardClose.subproject === "checkout" &&
+        afterForwardClose.cards.length === 1 &&
+        afterForwardClose.cards[0] === "project: web card",
+      `beforeForward=${beforeForward.hash} (${beforeForward.cards.length} cards) · forwardCard=${forwardCardReady} · entryOrigin=${forwardReturnHash} · returned=${afterForwardClose.hash} (${afterForwardClose.cards.length} cards) · project=${afterForwardClose.project} · subproject=${afterForwardClose.subproject}`,
     ]);
 
     // clear it again so the rest of the check sees the whole board; changing
@@ -1060,7 +1095,8 @@ async function main() {
         reviewer: "bob",
       }),
     }).then((response) => response.json());
-    if (!filterTarget?.card?.id) {
+    const createdCardId = filterTarget?.card?.id;
+    if (!Number.isInteger(createdCardId)) {
       throw new Error(
         `could not seed the deep-link filter card: ${JSON.stringify(filterTarget)}`,
       );
@@ -1100,52 +1136,93 @@ async function main() {
 
     // Delete that only match through the card page. Its filters must survive
     // the empty result, with the four selects still showing the chosen values.
-    await cdp.clickCenter(".card");
+    // Open the card by its exact id, never by position in the column.
+    await cdp.clickCenter(`.card[data-card-id="${createdCardId}"]`);
+    const expectedCardHeading = `#${createdCardId} ${filterTargetTitle}`;
+    const expectedCardHash = `#/card/${createdCardId}`;
     const filterCardReady = await waitUntil(() =>
       cdp.evaluate(
-        `document.querySelector('#card-page .dialog-head h2')?.textContent?.includes(${JSON.stringify(filterTargetTitle)}) ?? false`,
+        `window.location.hash === ${JSON.stringify(expectedCardHash)} &&
+          document.querySelector('#card-page .dialog-head h2')?.textContent === ${JSON.stringify(expectedCardHeading)}`,
       ),
     );
-    await cdp.evaluate(`(() => {
-      window.__browserCheckConfirm = window.confirm;
-      window.confirm = () => true;
-    })()`);
-    await cdp.clickCenter("#card-page .actions button.danger");
-    await pause(400);
-    await cdp.evaluate(`(() => {
-      if (window.__browserCheckConfirm) window.confirm = window.__browserCheckConfirm;
-      delete window.__browserCheckConfirm;
-    })()`);
-    let emptiedFilters = await readFilterUi();
-    for (let attempt = 0; attempt < 60; attempt += 1) {
-      if (
-        emptiedFilters.boardVisible &&
-        !emptiedFilters.loading &&
-        emptiedFilters.cards.length === 0 &&
-        emptiedFilters.hash.startsWith("#/board")
-      ) {
-        break;
-      }
-      await pause(100);
-      emptiedFilters = await readFilterUi();
+    // HARD GUARD: before overriding confirm or clicking Delete, prove this is
+    // the card the script just created — exact route, exact id, exact title.
+    // On any mismatch abort; never fall back to deleting whatever is open.
+    const deleteTarget = JSON.parse(
+      await cdp.evaluate(`JSON.stringify({
+        hash: window.location.hash,
+        heading: document.querySelector('#card-page .dialog-head h2')?.textContent ?? '',
+      })`),
+    );
+    if (
+      deleteTarget.hash !== expectedCardHash ||
+      deleteTarget.heading !== expectedCardHeading
+    ) {
+      throw new Error(
+        `refusing to delete: expected ${expectedCardHash} "${expectedCardHeading}" but got ${deleteTarget.hash} "${deleteTarget.heading}"`,
+      );
     }
-    report.push([
-      "deleting the only match keeps every filter and shows an empty result",
-      filterCardReady &&
-        emptiedFilters.q === "reload" &&
-        emptiedFilters.project === "web" &&
-        emptiedFilters.subproject === "checkout" &&
-        emptiedFilters.assignee === "alice" &&
-        emptiedFilters.reviewer === "bob" &&
-        emptiedFilters.projectOptions.includes("web") &&
-        emptiedFilters.subprojectOptions.includes("checkout") &&
-        emptiedFilters.assigneeOptions.includes("alice") &&
-        emptiedFilters.reviewerOptions.includes("bob") &&
-        emptiedFilters.cards.length === 0 &&
-        emptiedFilters.hash === filterHash &&
-        emptiedFilters.boardVisible,
-      `cardOpen=${filterCardReady} · q=${emptiedFilters.q} · project=${emptiedFilters.project} · subproject=${emptiedFilters.subproject} · assignee=${emptiedFilters.assignee} · reviewer=${emptiedFilters.reviewer} · cards=${emptiedFilters.cards.join("/")} · hash=${emptiedFilters.hash}`,
-    ]);
+    if (!explicitUrl) {
+      await cdp.evaluate(`(() => {
+        window.__browserCheckConfirm = window.confirm;
+        window.confirm = () => true;
+      })()`);
+      await cdp.clickCenter("#card-page .actions button.danger");
+      await pause(400);
+      await cdp.evaluate(`(() => {
+        if (window.__browserCheckConfirm) window.confirm = window.__browserCheckConfirm;
+        delete window.__browserCheckConfirm;
+      })()`);
+      let emptiedFilters = await readFilterUi();
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        if (
+          emptiedFilters.boardVisible &&
+          !emptiedFilters.loading &&
+          emptiedFilters.cards.length === 0 &&
+          emptiedFilters.hash.startsWith("#/board")
+        ) {
+          break;
+        }
+        await pause(100);
+        emptiedFilters = await readFilterUi();
+      }
+      report.push([
+        "deleting the only match keeps every filter and shows an empty result",
+        filterCardReady &&
+          emptiedFilters.q === "reload" &&
+          emptiedFilters.project === "web" &&
+          emptiedFilters.subproject === "checkout" &&
+          emptiedFilters.assignee === "alice" &&
+          emptiedFilters.reviewer === "bob" &&
+          emptiedFilters.projectOptions.includes("web") &&
+          emptiedFilters.subprojectOptions.includes("checkout") &&
+          emptiedFilters.assigneeOptions.includes("alice") &&
+          emptiedFilters.reviewerOptions.includes("bob") &&
+          emptiedFilters.cards.length === 0 &&
+          emptiedFilters.hash === filterHash &&
+          emptiedFilters.boardVisible,
+        `cardOpen=${filterCardReady} · q=${emptiedFilters.q} · project=${emptiedFilters.project} · subproject=${emptiedFilters.subproject} · assignee=${emptiedFilters.assignee} · reviewer=${emptiedFilters.reviewer} · cards=${emptiedFilters.cards.join("/")} · hash=${emptiedFilters.hash}`,
+      ]);
+    } else {
+      // --url points at a board this script did not create: leave its cards
+      // alone. Return to the filtered board without any confirm override.
+      report.push([
+        "destructive delete is skipped when --url targets an existing board",
+        true,
+        `--url given · test card #${createdCardId} left intact`,
+      ]);
+      await cdp.evaluate(
+        `window.location.hash = ${JSON.stringify(filterHash)}`,
+      );
+      await waitUntil(() =>
+        cdp.evaluate(
+          `window.location.hash === ${JSON.stringify(filterHash)} &&
+            document.querySelector('#board').hidden === false &&
+            !document.querySelector('#board .board-status')`,
+        ),
+      );
+    }
 
     // Clearing by hand brings the whole board back.
     await cdp.evaluate(`(() => {
@@ -1414,8 +1491,10 @@ async function main() {
       `done=${insights.pulseDone} · ${insights.pulseDots} scatter dots · ${insights.legendPills} legend pills · ${insights.bottomPanels} bottom panels · state=${insights.liveState} · title="${insights.liveTitle}" · source="${insights.sourceChip}"`,
     ]);
 
-    // A scatter dot is a card link too: its open remembers Insights as the
-    // origin, so the background click returns to Insights instead of the board.
+    // A scatter dot is a card link too: its open records Insights as the
+    // origin on the card's own history entry. Back clears the live page
+    // state, and Forward re-enters the card without openCard(); the entry's
+    // origin plus a background click must still land on Insights.
     await cdp.clickCenter(".pulse-svg .scatter-dot");
     const scatterCardReady = await waitUntil(() =>
       cdp.evaluate(
@@ -1423,6 +1502,29 @@ async function main() {
       ),
     );
     const insightCardHash = await cdp.evaluate("window.location.hash");
+    const insightEntryOrigin = await cdp.evaluate(
+      "window.history.state?.cardReturnHash ?? ''",
+    );
+
+    await cdp.evaluate("history.back()");
+    const insightBackReady = await waitUntil(() =>
+      cdp.evaluate(
+        `window.location.hash === "#/insights" &&
+          getComputedStyle(document.querySelector("#insights")).display !== "none" &&
+          document.querySelector(".nav-link.active")?.dataset.route === "insights"`,
+      ),
+    );
+    await pause(500);
+    await cdp.evaluate("history.forward()");
+    const forwardInsightReady = await waitUntil(() =>
+      cdp.evaluate(
+        `window.location.hash === ${JSON.stringify(insightCardHash)} &&
+          document.querySelector('#card-page .dialog-head h2') !== null`,
+      ),
+    );
+    const forwardInsightOrigin = await cdp.evaluate(
+      "window.history.state?.cardReturnHash ?? ''",
+    );
     const insightGutter = JSON.parse(
       await cdp.evaluate(`JSON.stringify((() => {
         const r = document.querySelector("#card-page").getBoundingClientRect();
@@ -1463,15 +1565,19 @@ async function main() {
     // Let the returning Insights load settle before the legend interaction below.
     await pause(500);
     report.push([
-      "a card opened from an insights scatter dot closes back to insights",
+      "an insights-opened card returns to insights after Back, Forward and a backdrop click",
       scatterCardReady &&
         insightCardHash.startsWith("#/card/") &&
+        insightEntryOrigin === "#/insights" &&
+        insightBackReady &&
+        forwardInsightReady &&
+        forwardInsightOrigin === "#/insights" &&
         afterInsightsCard.hash === "#/insights" &&
         afterInsightsCard.insightsVisible &&
         afterInsightsCard.boardHidden &&
         afterInsightsCard.active === "insights" &&
         afterInsightsCard.cardHidden,
-      `card=${insightCardHash} · back=${afterInsightsCard.hash} · visible=${afterInsightsCard.insightsVisible} · boardHidden=${afterInsightsCard.boardHidden} · active=${afterInsightsCard.active}`,
+      `card=${insightCardHash} · entryOrigin=${insightEntryOrigin} · back=${insightBackReady} · forward=${forwardInsightReady} (${forwardInsightOrigin}) · close=${afterInsightsCard.hash} · visible=${afterInsightsCard.insightsVisible}`,
     ]);
 
     // Clicking a scatter legend pill hides its dots, and clicking again restores them.
