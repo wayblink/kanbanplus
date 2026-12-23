@@ -895,7 +895,8 @@ async function main() {
         pulseDots: document.querySelectorAll('.pulse-svg .scatter-dot').length,
         liveAgents: document.querySelector('.pulse-stat.hero-agents .pulse-stat-value')?.textContent ?? '',
         legendPills: document.querySelectorAll('.scatter-pill').length,
-        pulseWins: document.querySelectorAll('.pulse-win').length,
+        bottomPanels: document.querySelectorAll('.cockpit-bottom, .pulse-win, .pulse-proj-row').length,
+        sourceChip: document.querySelector('.cockpit-source-chip')?.textContent ?? '',
       })`),
     );
     report.push([
@@ -921,8 +922,9 @@ async function main() {
         insights.pulseDots === 11 &&
         insights.liveAgents === "0" &&
         insights.legendPills === 4 &&
-        insights.pulseWins === 8,
-      `done=${insights.pulseDone} · ${insights.pulseDots} scatter dots · ${insights.legendPills} legend pills · ${insights.pulseWins} recent wins`,
+        insights.bottomPanels === 0 &&
+        insights.sourceChip === "Board-derived",
+      `done=${insights.pulseDone} · ${insights.pulseDots} scatter dots · ${insights.legendPills} legend pills · ${insights.bottomPanels} bottom panels · source="${insights.sourceChip}"`,
     ]);
 
     // Clicking a scatter legend pill hides its dots, and clicking again restores them.

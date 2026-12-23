@@ -10,6 +10,7 @@ import {
   KanbanError,
   describeMutation,
   openBoard,
+  readLiveAgentsSnapshot,
   type Actor,
   type BoardService,
   type Card,
@@ -494,6 +495,7 @@ export async function runCommand(
               days: 1,
               timeZone: flagString(parsed.flags, "tz") ?? "UTC",
               project: flagString(parsed.flags, "project"),
+              liveAgents: readLiveAgentsSnapshot(dir),
             });
             telemetry = { live: summary.live, last24h: summary.last24h };
           }

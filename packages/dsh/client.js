@@ -1574,21 +1574,66 @@ window.__ModuleLoader__.load({
       });
     }
 
-    /** Candidate URLs for the board route. */
-    function boardUrls(project) {
-      let timeZone = "UTC";
+    /** The host's IANA time zone, or UTC when it cannot report one. */
+    function localTimeZone() {
       try {
-        timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+        return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
       } catch {
         // Keep UTC when the host cannot report its zone.
+        return "UTC";
       }
-      return routeUrls("api/ukb/board", { project, tz: timeZone });
+    }
+
+    /** Candidate URLs for the board route. */
+    function boardUrls(project) {
+      return routeUrls("api/ukb/board", { project, tz: localTimeZone() });
+    }
+
+    /** Candidate URLs for the Host-scoped live + 24h telemetry route. */
+    function cockpitUrls(project) {
+      return routeUrls("api/ukb/cockpit", { project, tz: localTimeZone() });
     }
 
     /** One JSON answer from the first candidate that speaks JSON. */
     async function readBoardJson(project) {
       const tried = [];
       for (const url of boardUrls(project)) {
+        tried.push(url);
+        try {
+          const response = await fetch(url, {
+            headers: { accept: "application/json" },
+          });
+          const text = await response.text();
+          let body;
+          try {
+            body = JSON.parse(text);
+          } catch {
+            continue;
+          }
+          if (body && typeof body === "object" && body.error) {
+            return { ok: false, error: String(body.error), tried };
+          }
+          if (!response.ok) continue;
+          return { ok: true, body, tried };
+        } catch {
+          // Try the next candidate.
+        }
+      }
+      return {
+        ok: false,
+        error: `no candidate answered JSON; tried ${tried.join(", ")}`,
+        tried,
+      };
+    }
+
+    /**
+     * Scoped live + rolling 24h telemetry. The Host computes the counts for
+     * `project` (all projects when omitted), so a selected project never has to
+     * be reconstructed from the global board payload on the client.
+     */
+    async function readCockpitJson(project) {
+      const tried = [];
+      for (const url of cockpitUrls(project)) {
         tried.push(url);
         try {
           const response = await fetch(url, {
@@ -1785,6 +1830,56 @@ window.__ModuleLoader__.load({
       return { ...state, refresh };
     }
 
+    /**
+     * The cockpit's own telemetry for `project` (`null` = all projects).
+     *
+     * It polls independently of the board because the board's 20s refresh
+     * keeps the same state object. A failed refresh keeps the last good answer
+     * for that exact scope; it never supplies global numbers for a project.
+     */
+    function useCockpit(project) {
+      const [state, setState] = useState({
+        status: "loading",
+        data: null,
+        error: null,
+      });
+      useEffect(() => {
+        let alive = true;
+        const scope = project ?? null;
+        // Drop another scope's answer the moment the filter changes; the stale
+        // project must never be readable as this project's numbers.
+        setState((current) =>
+          current.data !== null && (current.data.project ?? null) === scope
+            ? current
+            : { status: "loading", data: null, error: null },
+        );
+        const read = async () => {
+          const result = await readCockpitJson(scope);
+          if (!alive) return;
+          if (!result.ok) {
+            setState((current) => ({
+              status: "error",
+              data:
+                current.data !== null &&
+                (current.data.project ?? null) === scope
+                  ? current.data
+                  : null,
+              error: result.error,
+            }));
+            return;
+          }
+          setState({ status: "ready", data: result.body, error: null });
+        };
+        void read();
+        const timer = setInterval(read, 20_000);
+        return () => {
+          alive = false;
+          clearInterval(timer);
+        };
+      }, [project]);
+      return state;
+    }
+
     /* -------------------------------- workspace ------------------------------- */
 
     /**
@@ -1975,6 +2070,1286 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /* --------------------------------- cockpit -------------------------------- */
+
+    const COCKPIT_STYLE_ID = "kp-cockpit-style";
+
+    // Port of the Web Insights v3 cockpit, scoped under `.kp-cockpit` so it
+    // neither inherits nor leaks styles in the Host sidebar. The container
+    // query collapses the four-tile rows by the sidebar's real width instead
+    // of the window width.
+    const COCKPIT_CSS = `
+.kp-cockpit {
+  box-sizing: border-box;
+  padding: 10px 14px 4px;
+  min-width: 0;
+  color: #f8fafc;
+  font-family: inherit;
+  container-type: inline-size;
+  container-name: kp-cockpit;
+}
+.kp-cockpit * { box-sizing: border-box; }
+.kp-cockpit .kp-panel {
+  position: relative;
+  padding: 22px 24px 20px;
+  border-radius: 18px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background:
+    radial-gradient(ellipse 55% 60% at 14% 0%, rgba(79, 70, 229, 0.24), transparent 65%),
+    radial-gradient(ellipse 45% 55% at 88% 10%, rgba(16, 185, 129, 0.17), transparent 60%),
+    linear-gradient(180deg, #0d1323 0%, #090e1a 100%);
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+}
+.kp-cockpit .kp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+.kp-cockpit .kp-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 0;
+}
+.kp-cockpit .kp-live-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.18), 0 0 12px #34d399;
+  flex-shrink: 0;
+  animation: kp-live-glow 2.4s ease-in-out infinite;
+}
+@keyframes kp-live-glow {
+  0%, 100% { box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.18), 0 0 12px #34d399; }
+  50% { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0.07), 0 0 18px #34d399; }
+}
+.kp-cockpit .kp-heading {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.25;
+  font-weight: 750;
+  letter-spacing: -0.015em;
+  color: #f8fafc;
+}
+.kp-cockpit .kp-sub {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #94a3b8;
+}
+.kp-cockpit .kp-controls {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.kp-cockpit .kp-live-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.34);
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.kp-cockpit .kp-row-block { margin-bottom: 12px; }
+.kp-cockpit .kp-row-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 7px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+.kp-cockpit .kp-row-tag i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+}
+.kp-cockpit .kp-row-live {
+  display: grid;
+  grid-template-columns: 2.35fr 1fr 1fr 1fr;
+  gap: 11px;
+}
+.kp-cockpit .kp-row-24h {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr 1fr;
+  gap: 11px;
+}
+.kp-cockpit .kp-stat {
+  min-width: 0;
+  padding: 13px 15px;
+  border-radius: 13px;
+  border: 1px solid rgba(148, 163, 184, 0.15);
+  background: rgba(255, 255, 255, 0.045);
+}
+.kp-cockpit .kp-hero-agents {
+  border-color: rgba(129, 140, 248, 0.38);
+  background: linear-gradient(125deg, rgba(79, 70, 229, 0.2) 0%, rgba(56, 189, 248, 0.08) 55%, rgba(255, 255, 255, 0.04) 100%);
+}
+.kp-cockpit .kp-hero-done {
+  border-color: rgba(52, 211, 153, 0.38);
+  background: linear-gradient(125deg, rgba(16, 185, 129, 0.2) 0%, rgba(52, 211, 153, 0.06) 65%, rgba(255, 255, 255, 0.035) 100%);
+}
+.kp-cockpit .kp-stat-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.kp-cockpit .kp-stat-label,
+.kp-cockpit .kp-stat-note {
+  display: block;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #94a3b8;
+}
+.kp-cockpit .kp-stat-note {
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.kp-cockpit .kp-stat-value {
+  display: block;
+  margin-top: 5px;
+  font-size: 32px;
+  line-height: 1.1;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+.kp-cockpit .kp-emerald { color: #34d399; }
+.kp-cockpit .kp-sky { color: #38bdf8; }
+.kp-cockpit .kp-violet { color: #c4b5fd; }
+.kp-cockpit .kp-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.kp-cockpit .kp-pill-emerald {
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.28);
+}
+.kp-cockpit .kp-pill-sky {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+.kp-cockpit .kp-pill-violet {
+  background: rgba(167, 139, 250, 0.15);
+  color: #c4b5fd;
+  border: 1px solid rgba(167, 139, 250, 0.28);
+}
+.kp-cockpit .kp-agents-layout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 6px;
+}
+.kp-cockpit .kp-agents-summary { white-space: nowrap; }
+.kp-cockpit .kp-model-pills {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(108px, auto));
+  gap: 7px;
+}
+.kp-cockpit .kp-model-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.68);
+}
+.kp-cockpit .kp-model-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 6px #34d399;
+  flex-shrink: 0;
+}
+.kp-cockpit .kp-model-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.kp-cockpit .kp-model-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+.kp-cockpit .kp-model-count {
+  margin-left: auto;
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+.kp-cockpit .kp-scatter-box {
+  margin-top: 14px;
+  padding: 14px 16px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(2, 6, 23, 0.46);
+}
+.kp-cockpit .kp-scatter-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin-bottom: 4px;
+}
+.kp-cockpit .kp-scatter-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.kp-cockpit .kp-scatter-title {
+  margin-right: 4px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+.kp-cockpit .kp-scatter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: opacity 120ms ease, border-color 120ms ease;
+}
+.kp-cockpit .kp-scatter-pill:hover { border-color: rgba(255, 255, 255, 0.42); }
+.kp-cockpit .kp-scatter-pill.kp-off {
+  opacity: 0.36;
+  background: transparent;
+  border-style: dashed;
+}
+.kp-cockpit .kp-scatter-pill i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.kp-cockpit .kp-scatter-pill-cnt {
+  color: #94a3b8;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.kp-cockpit .kp-scatter-hint {
+  font-size: 11px;
+  color: #64748b;
+}
+.kp-cockpit .kp-scatter-empty {
+  margin: 20px 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: #94a3b8;
+}
+.kp-cockpit .kp-scatter-wrap { position: relative; }
+.kp-cockpit .kp-pulse-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.kp-cockpit .kp-scatter-grid {
+  stroke: rgba(148, 163, 184, 0.11);
+  stroke-width: 1;
+}
+.kp-cockpit .kp-scatter-now {
+  stroke: rgba(148, 163, 184, 0.32);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+.kp-cockpit .kp-scatter-axis {
+  stroke: rgba(148, 163, 184, 0.14);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+}
+.kp-cockpit .kp-scatter-tick {
+  fill: #64748b;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.kp-cockpit .kp-scatter-dot { cursor: pointer; outline: none; }
+.kp-cockpit .kp-scatter-dot:focus-visible .kp-scatter-core {
+  stroke: #ffffff;
+  stroke-width: 1.8;
+}
+.kp-cockpit .kp-scatter-core {
+  stroke: rgba(15, 23, 42, 0.6);
+  stroke-width: 1;
+  transition: r 100ms ease, stroke-width 100ms ease;
+}
+.kp-cockpit .kp-scatter-dot:hover .kp-scatter-core,
+.kp-cockpit .kp-scatter-dot:focus-visible .kp-scatter-core {
+  stroke: #ffffff;
+  stroke-width: 1.8;
+}
+.kp-cockpit .kp-scatter-tooltip {
+  position: absolute;
+  z-index: 10;
+  width: 300px;
+  max-width: calc(100% - 16px);
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  background: rgba(15, 23, 42, 0.95);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  color: #f8fafc;
+  pointer-events: none;
+}
+.kp-cockpit .kp-tip-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+.kp-cockpit .kp-tip-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+.kp-cockpit .kp-tip-proj {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.kp-cockpit .kp-tip-title {
+  margin-bottom: 7px;
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.4;
+  color: #f8fafc;
+  overflow-wrap: anywhere;
+}
+.kp-cockpit .kp-tip-flow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 7px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.kp-cockpit .kp-tip-state {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(148, 163, 184, 0.18);
+  color: #e2e8f0;
+}
+.kp-cockpit .kp-tip-to-done {
+  background: rgba(52, 211, 153, 0.18);
+  color: #6ee7b7;
+}
+.kp-cockpit .kp-tip-to-review {
+  background: rgba(167, 139, 250, 0.18);
+  color: #c4b5fd;
+}
+.kp-cockpit .kp-tip-to-doing {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+.kp-cockpit .kp-tip-arrow { color: #64748b; }
+.kp-cockpit .kp-tip-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+@container kp-cockpit (max-width: 760px) {
+  .kp-cockpit .kp-row-live,
+  .kp-cockpit .kp-row-24h { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kp-cockpit .kp-hero-agents { grid-column: span 2; }
+  .kp-cockpit .kp-agents-layout { flex-wrap: wrap; align-items: flex-start; }
+}
+@container kp-cockpit (max-width: 460px) {
+  .kp-cockpit .kp-row-live,
+  .kp-cockpit .kp-row-24h { grid-template-columns: minmax(0, 1fr); }
+  .kp-cockpit .kp-hero-agents { grid-column: auto; }
+  .kp-cockpit .kp-model-pills { grid-template-columns: minmax(0, 1fr); }
+  .kp-cockpit .kp-panel { padding: 18px 16px 16px; }
+  .kp-cockpit .kp-heading { font-size: 15px; }
+}
+@media (max-width: 760px) {
+  .kp-cockpit .kp-row-live,
+  .kp-cockpit .kp-row-24h { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kp-cockpit .kp-hero-agents { grid-column: span 2; }
+  .kp-cockpit .kp-agents-layout { flex-wrap: wrap; align-items: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kp-cockpit .kp-live-dot { animation: none; }
+}
+`;
+
+    const COCKPIT_ACTIONS = [
+      { key: "claim", label: "Claim", color: "#38bdf8" },
+      { key: "review", label: "Review", color: "#a78bfa" },
+      { key: "done", label: "Done", color: "#34d399" },
+      { key: "move", label: "Other moves", color: "#fbbf24" },
+    ];
+
+    /** Inject the cockpit stylesheet once; a no-op without a DOM. */
+    function useCockpitStyle() {
+      useEffect(() => {
+        try {
+          if (
+            typeof document === "undefined" ||
+            typeof document.createElement !== "function" ||
+            !document.head
+          ) {
+            return undefined;
+          }
+          const existing =
+            (typeof document.getElementById === "function"
+              ? document.getElementById(COCKPIT_STYLE_ID)
+              : null) ??
+            (typeof document.head.querySelector === "function"
+              ? document.head.querySelector(`#${COCKPIT_STYLE_ID}`)
+              : null);
+          if (existing) {
+            // A hot-reloaded module replaces the rules instead of stacking them.
+            if (existing.textContent !== COCKPIT_CSS) {
+              existing.textContent = COCKPIT_CSS;
+            }
+            return undefined;
+          }
+          const style = document.createElement("style");
+          style.id = COCKPIT_STYLE_ID;
+          style.textContent = COCKPIT_CSS;
+          document.head.appendChild(style);
+        } catch {
+          // No document (tests, SSR): the layout still renders, just unstyled.
+        }
+        return undefined;
+      }, []);
+    }
+
+    function signed(value) {
+      return value > 0 ? `+${value}` : String(value);
+    }
+
+    function countLabel(count, one, many = `${one}s`) {
+      return `${count} ${count === 1 ? one : many}`;
+    }
+
+    /** Local `HH:mm` or `MM/DD HH:mm:ss` in `timeZone`. */
+    function cockpitClock(timeZone, date, withSeconds) {
+      const pad = (value) => String(value).padStart(2, "0");
+      try {
+        const parts = new Intl.DateTimeFormat("en-GB", {
+          timeZone,
+          hourCycle: "h23",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        }).formatToParts(date);
+        const pick = (type) =>
+          parts.find((part) => part.type === type)?.value ?? "";
+        return withSeconds
+          ? `${pick("month")}/${pick("day")} ${pick("hour")}:${pick("minute")}:${pick("second")}`
+          : `${pick("hour")}:${pick("minute")}`;
+      } catch {
+        return withSeconds
+          ? `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+          : `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+      }
+    }
+
+    /** The exact brand marks the Web cockpit draws next to each model. */
+    function modelLogo(family) {
+      const common = {
+        width: 15,
+        height: 15,
+        viewBox: "0 0 24 24",
+        "aria-hidden": "true",
+        focusable: "false",
+      };
+      if (family === "gemini") {
+        return h(
+          "svg",
+          { ...common, fill: "none" },
+          h(
+            "defs",
+            null,
+            h(
+              "linearGradient",
+              { id: "kp-dsh-gm", x1: "0", y1: "0", x2: "24", y2: "24" },
+              h("stop", { offset: "0%", stopColor: "#60a5fa" }),
+              h("stop", { offset: "50%", stopColor: "#a78bfa" }),
+              h("stop", { offset: "100%", stopColor: "#f472b6" }),
+            ),
+          ),
+          h("path", {
+            d: "M12 2C12 8.2 15.8 12 22 12C15.8 12 12 15.8 12 22C12 15.8 8.2 12 2 12C8.2 12 12 8.2 12 2Z",
+            fill: "url(#kp-dsh-gm)",
+          }),
+        );
+      }
+      if (family === "deepseek") {
+        return h(
+          "svg",
+          { ...common, fill: "none" },
+          h("path", {
+            d: "M19.8 9.2c-.8-.3-1.8-.1-2.5.4-.7-2.6-3-4.6-6-4.6-3.7 0-6.5 2.9-6.5 6.6 0 3.7 2.8 6.4 6.9 6.4 3.4 0 6.2-1.9 7.3-4.7.9-.3 1.8-1 2.2-2 .3-.8-.5-1.7-1.4-2.1Z",
+            fill: "#4d6bfe",
+          }),
+          h("circle", { cx: 10.2, cy: 10.6, r: 1.35, fill: "#fff" }),
+          h("path", {
+            d: "M6.2 13.8c1.3 1.4 3.3 2 5.4 1.6",
+            stroke: "#93c5fd",
+            strokeWidth: 1.4,
+            strokeLinecap: "round",
+          }),
+        );
+      }
+      if (family === "gpt") {
+        return h(
+          "svg",
+          {
+            ...common,
+            fill: "none",
+            stroke: "#e2e8f0",
+            strokeWidth: 1.65,
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+          },
+          h("circle", { cx: 12, cy: 12, r: 3.2 }),
+          h("path", {
+            d: "M12 3.2v5.2M19.6 7.6l-4.5 2.6M19.6 16.4l-4.5-2.6M12 20.8v-5.2M4.4 16.4l4.5-2.6M4.4 7.6l4.5 2.6",
+          }),
+          h("circle", {
+            cx: 12,
+            cy: 12,
+            r: 8.6,
+            strokeDasharray: "6 4",
+            opacity: 0.65,
+          }),
+        );
+      }
+      if (family === "claude") {
+        return h(
+          "svg",
+          {
+            ...common,
+            fill: "none",
+            stroke: "#fb923c",
+            strokeWidth: 1.9,
+            strokeLinecap: "round",
+          },
+          h("path", {
+            d: "M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4",
+          }),
+        );
+      }
+      return h(
+        "svg",
+        {
+          ...common,
+          fill: "none",
+          stroke: "#94a3b8",
+          strokeWidth: 1.8,
+          strokeLinecap: "round",
+        },
+        h("circle", { cx: 12, cy: 12, r: 8 }),
+        h("circle", { cx: 12, cy: 12, r: 2.5, fill: "#94a3b8" }),
+      );
+    }
+
+    /**
+     * The DSH sidebar cockpit: two rows of tiles and the single-axis state
+     * transition starfield, matching the Web Insights v3 cockpit.
+     *
+     * Deliberately a plain function, not a component: BoardPanel owns the
+     * interaction state (legend toggles, hover tooltip) and calls this during
+     * its own render, so the hook order stays BoardPanel's.
+     */
+    function renderCockpit({
+      data,
+      hiddenActions,
+      setHiddenActions,
+      tip,
+      setTip,
+      onOpenCard,
+    }) {
+      const pulse = data?.last24h;
+      if (!pulse || typeof pulse !== "object") return null;
+      const live =
+        data.live && typeof data.live === "object"
+          ? data.live
+          : {
+              doing: 0,
+              review: 0,
+              todo: 0,
+              activeAgents: 0,
+              source: "board",
+              models: [],
+            };
+      const hidden = hiddenActions instanceof Set ? hiddenActions : new Set();
+      const models = Array.isArray(live.models) ? live.models : [];
+      const transitions = Array.isArray(pulse.transitionsList)
+        ? pulse.transitionsList
+        : [];
+      const previous =
+        pulse.previous && typeof pulse.previous === "object"
+          ? pulse.previous
+          : { done: 0, created: 0 };
+      const actors =
+        pulse.actors && typeof pulse.actors === "object"
+          ? pulse.actors
+          : { humans: 0, agents: 0 };
+      const source = live.source === "dsh" ? "dsh" : "board";
+      const done = Number(pulse.done) || 0;
+      const created = Number(pulse.created) || 0;
+      const net = Number(pulse.net) || 0;
+      const activeCards = Number(pulse.activeCards) || 0;
+      const transitionCount = Number.isFinite(Number(pulse.transitions))
+        ? Number(pulse.transitions)
+        : transitions.length;
+      const prevDone = Number(previous.done) || 0;
+      const humans = Number(actors.humans) || 0;
+      const agents = Number(actors.agents) || 0;
+      const timeZone = localTimeZone();
+
+      const toggleAction = (key) => {
+        setTip(null);
+        setHiddenActions((current) => {
+          const next = new Set(current instanceof Set ? current : []);
+          if (next.has(key)) next.delete(key);
+          else next.add(key);
+          return next;
+        });
+      };
+
+      const stat = (key, label, value, note, options = {}) =>
+        h(
+          "div",
+          { key, className: `kp-stat ${options.className ?? ""}`.trim() },
+          h(
+            "div",
+            { className: "kp-stat-top" },
+            h("span", { className: "kp-stat-label" }, label),
+            options.badge
+              ? h(
+                  "span",
+                  {
+                    className: `kp-pill ${options.badgeClass ?? ""}`.trim(),
+                  },
+                  options.badge,
+                )
+              : null,
+          ),
+          h(
+            "strong",
+            {
+              className: `kp-stat-value ${options.valueClass ?? ""}`.trim(),
+            },
+            String(value),
+          ),
+          h("span", { className: "kp-stat-note" }, note),
+        );
+
+      const agentNote =
+        source === "dsh"
+          ? `${Number(live.mainAgents) || 0} main · ${Number(live.subagents) || 0} sub-agent online`
+          : models.length > 0
+            ? `${models.length} model families active`
+            : "No active agents";
+
+      const agentCard = h(
+        "div",
+        { className: "kp-stat kp-hero-agents" },
+        h(
+          "div",
+          { className: "kp-stat-top" },
+          h("span", { className: "kp-stat-label" }, "Active Agents"),
+          h("span", { className: "kp-pill kp-pill-emerald" }, "LIVE"),
+        ),
+        h(
+          "div",
+          { className: "kp-agents-layout" },
+          h(
+            "div",
+            { className: "kp-agents-summary" },
+            h(
+              "strong",
+              { className: "kp-stat-value" },
+              String(Number(live.activeAgents) || 0),
+            ),
+            h("span", { className: "kp-stat-note" }, agentNote),
+          ),
+          models.length > 0
+            ? h(
+                "div",
+                { className: "kp-model-pills" },
+                ...models.map((model) => {
+                  const family = model.family ?? "other";
+                  const label =
+                    family === "other" ? "Other" : (model.label ?? family);
+                  const count = Number(model.agents) || 0;
+                  return h(
+                    "span",
+                    {
+                      key: family,
+                      className: "kp-model-pill",
+                      title: `${label} ${count}`,
+                      "aria-label": `${label} ${count}`,
+                    },
+                    h("span", { className: "kp-model-dot" }),
+                    h(
+                      "span",
+                      { className: "kp-model-icon" },
+                      modelLogo(family),
+                    ),
+                    h("span", { className: "kp-model-name" }, label),
+                    h("strong", { className: "kp-model-count" }, String(count)),
+                  );
+                }),
+              )
+            : null,
+        ),
+      );
+
+      const liveRow = h(
+        "div",
+        { className: "kp-row-block" },
+        h(
+          "div",
+          { className: "kp-row-tag" },
+          h("i", { style: { background: "#34d399" } }),
+          "LIVE STATUS · NOW",
+        ),
+        h(
+          "div",
+          { className: "kp-row-live" },
+          agentCard,
+          stat("doing", "In Progress", live.doing, "Cards currently claimed", {
+            badge: "DOING",
+            badgeClass: "kp-pill-sky",
+            valueClass: "kp-sky",
+          }),
+          stat(
+            "review",
+            "Awaiting Review",
+            live.review,
+            "Waiting at the review gate",
+            {
+              badge: "REVIEW",
+              badgeClass: "kp-pill-violet",
+              valueClass: "kp-violet",
+            },
+          ),
+          stat("todo", "Ready Queue", live.todo, "Todo cards ready to claim"),
+        ),
+      );
+
+      const doneNote = `24h Completed ${done} · Created ${created}`;
+      const netNote =
+        net > 0 ? doneNote : net === 0 ? "Balanced" : `+${Math.abs(net)} scope`;
+      const actorNote = `${countLabel(humans, "human", "humans")} · ${countLabel(agents, "agent")}`;
+      const row24 = h(
+        "div",
+        { className: "kp-row-block" },
+        h(
+          "div",
+          { className: "kp-row-tag" },
+          h("i", { style: { background: "#38bdf8" } }),
+          "PAST 24 HOURS · ROLLING 24H",
+        ),
+        h(
+          "div",
+          { className: "kp-row-24h" },
+          stat("done", "24h Completed", done, doneNote, {
+            className: "kp-hero-done",
+            badge:
+              prevDone === 0 && done > 0
+                ? "Fresh sprint"
+                : `${signed(done - prevDone)} vs prev 24h`,
+            badgeClass: "kp-pill-emerald",
+            valueClass: "kp-emerald",
+          }),
+          stat(
+            "net",
+            "Net Cleared",
+            net > 0 ? `+${net}` : String(net),
+            netNote,
+            { valueClass: net > 0 ? "kp-emerald" : "" },
+          ),
+          stat(
+            "momentum",
+            "Momentum",
+            activeCards,
+            `${activeCards} cards · ${transitionCount} transitions`,
+          ),
+          stat("actors", "24h Contributors", humans + agents, actorNote),
+        ),
+      );
+
+      const counts = { claim: 0, review: 0, done: 0, move: 0 };
+      for (const item of transitions) {
+        const key = Object.prototype.hasOwnProperty.call(counts, item.action)
+          ? item.action
+          : "move";
+        counts[key] += 1;
+      }
+
+      const legend = h(
+        "div",
+        { className: "kp-scatter-legend" },
+        h(
+          "span",
+          { className: "kp-scatter-title" },
+          "24h State Transition Starfield",
+        ),
+        ...COCKPIT_ACTIONS.map((spec) => {
+          const off = hidden.has(spec.key);
+          return h(
+            "button",
+            {
+              key: spec.key,
+              type: "button",
+              className: `kp-scatter-pill${off ? " kp-off" : ""}`,
+              "data-action": spec.key,
+              "aria-pressed": off ? "false" : "true",
+              onClick: () => toggleAction(spec.key),
+            },
+            h("i", { style: { background: spec.color } }),
+            spec.label,
+            h(
+              "span",
+              { className: "kp-scatter-pill-cnt" },
+              String(counts[spec.key]),
+            ),
+          );
+        }),
+      );
+
+      const scatterEmpty = h(
+        "p",
+        { className: "kp-scatter-empty" },
+        "No state transitions recorded in the last 24 hours.",
+      );
+
+      let scatterBody = scatterEmpty;
+      const startMs = Date.parse(pulse.from);
+      const endMs = Date.parse(pulse.to);
+      if (
+        transitions.length > 0 &&
+        Number.isFinite(startMs) &&
+        Number.isFinite(endMs) &&
+        endMs > startMs
+      ) {
+        // Geometry follows the Web chart; the viewBox is 1000 wide so it draws
+        // at nearly 1:1 in a 900–1000px sidebar like the 1220px Web panel did.
+        const W = 1000;
+        const H = 236;
+        const L = 24;
+        const R = 34;
+        const T = 20;
+        const B = 36;
+        const midY = (T + (H - B)) / 2;
+        const minY = T + 12;
+        const maxY = H - B - 12;
+        const xOf = (timestamp) => {
+          const ratio = Math.max(
+            0,
+            Math.min(1, (Date.parse(timestamp) - startMs) / (endMs - startMs)),
+          );
+          return L + ratio * (W - L - R);
+        };
+
+        // Beeswarm placement on the single time axis, same thresholds as Web.
+        const placed = [];
+        const MIN_DIST = 11.5;
+        for (const item of transitions) {
+          const cx = xOf(item.ts);
+          const idNumber = Number(item.id) || 0;
+          const seed = ((idNumber * 9301 + 49297) % 233280) / 233280;
+          const sign = idNumber % 2 === 0 ? 1 : -1;
+          let bestY = midY + (seed - 0.5) * 24;
+          const candidates = [bestY];
+          for (let step = 1; step <= 24; step += 1) {
+            const off = step * 5.2;
+            candidates.push(midY + sign * off, midY - sign * off);
+          }
+          for (const cy of candidates) {
+            if (cy < minY || cy > maxY) continue;
+            let hit = false;
+            for (let i = placed.length - 1; i >= 0; i -= 1) {
+              const prev = placed[i];
+              if (cx - prev.cx > MIN_DIST + 2) break;
+              const dx = cx - prev.cx;
+              const dy = cy - prev.cy;
+              if (dx * dx + dy * dy < MIN_DIST * MIN_DIST) {
+                hit = true;
+                break;
+              }
+            }
+            if (!hit) {
+              bestY = cy;
+              break;
+            }
+          }
+          placed.push({
+            item,
+            cx,
+            cy: Math.max(minY, Math.min(maxY, bestY)),
+          });
+        }
+
+        /** Position the glass card next to a dot, flipping near the right edge. */
+        const showTip = (event, entry) => {
+          const TIP_WIDTH = 300;
+          const TIP_HEIGHT = 110;
+          let wrapWidth = 1000;
+          let wrapHeight = (wrapWidth * H) / W;
+          let dotX = (entry.cx / W) * wrapWidth;
+          let dotY = (entry.cy / W) * wrapWidth;
+          try {
+            const target = event?.currentTarget;
+            const svg = target?.ownerSVGElement;
+            const wrapRect = svg?.getBoundingClientRect?.();
+            const dotRect = target?.getBoundingClientRect?.();
+            if (wrapRect && dotRect) {
+              wrapWidth = wrapRect.width || wrapWidth;
+              wrapHeight = wrapRect.height || (wrapWidth * H) / W;
+              dotX = dotRect.left - wrapRect.left + (dotRect.width || 0) / 2;
+              dotY = dotRect.top - wrapRect.top + (dotRect.height || 0) / 2;
+            }
+          } catch {
+            // Keep the fallback geometry when the host has no layout to measure.
+          }
+          let left = dotX + 16;
+          if (left + TIP_WIDTH > wrapWidth - 8) {
+            left = Math.max(8, dotX - TIP_WIDTH - 16);
+          }
+          const top = Math.max(
+            6,
+            Math.min(wrapHeight - TIP_HEIGHT - 6, dotY - TIP_HEIGHT / 2),
+          );
+          setTip({
+            item: entry.item,
+            left: Math.round(left),
+            top: Math.round(top),
+          });
+        };
+
+        const svgChildren = [];
+        svgChildren.push(
+          h(
+            "defs",
+            { key: "defs" },
+            h(
+              "linearGradient",
+              {
+                id: "kp-dsh-dens",
+                x1: "0",
+                y1: "0",
+                x2: "0",
+                y2: "1",
+              },
+              h("stop", {
+                offset: "0%",
+                stopColor: "#38bdf8",
+                stopOpacity: 0.22,
+              }),
+              h("stop", {
+                offset: "100%",
+                stopColor: "#38bdf8",
+                stopOpacity: 0.01,
+              }),
+            ),
+          ),
+        );
+
+        [0, 0.25, 0.5, 0.75, 1].forEach((fraction, index) => {
+          const gx = L + fraction * (W - L - R);
+          svgChildren.push(
+            h("line", {
+              key: `grid-${index}`,
+              x1: gx.toFixed(1),
+              x2: gx.toFixed(1),
+              y1: String(T),
+              y2: String(H - B),
+              className: index === 4 ? "kp-scatter-now" : "kp-scatter-grid",
+            }),
+            h(
+              "text",
+              {
+                key: `tick-${index}`,
+                x: gx.toFixed(1),
+                y: String(H - 10),
+                textAnchor:
+                  index === 0 ? "start" : index === 4 ? "end" : "middle",
+                className: "kp-scatter-tick",
+              },
+              index === 4
+                ? "Now"
+                : cockpitClock(
+                    timeZone,
+                    new Date(startMs + fraction * (endMs - startMs)),
+                    false,
+                  ),
+            ),
+          );
+        });
+
+        svgChildren.push(
+          h("line", {
+            key: "axis",
+            x1: String(L),
+            x2: String(W - R),
+            y1: midY.toFixed(1),
+            y2: midY.toFixed(1),
+            className: "kp-scatter-axis",
+          }),
+        );
+
+        // Subtle baseline density wave behind the dots.
+        const bins = 48;
+        const binCounts = new Array(bins).fill(0);
+        for (const entry of placed) {
+          const bi = Math.min(
+            bins - 1,
+            Math.max(0, Math.floor(((entry.cx - L) / (W - L - R)) * bins)),
+          );
+          binCounts[bi] += 1;
+        }
+        const maxBin = Math.max(1, ...binCounts);
+        const areaPts = binCounts.map((count, index) => {
+          const bx = L + ((index + 0.5) / bins) * (W - L - R);
+          const by = H - B - (count / maxBin) * 32;
+          return `${bx.toFixed(1)},${by.toFixed(1)}`;
+        });
+        svgChildren.push(
+          h("path", {
+            key: "density",
+            d: `M ${L},${H - B} L ${areaPts.join(" L ")} L ${W - R},${H - B} Z`,
+            fill: "url(#kp-dsh-dens)",
+          }),
+        );
+
+        const colorByAction = Object.fromEntries(
+          COCKPIT_ACTIONS.map((action) => [action.key, action.color]),
+        );
+        for (const entry of placed) {
+          const item = entry.item;
+          const color = colorByAction[item.action] ?? "#fbbf24";
+          const hiddenDot = hidden.has(item.action);
+          const label = `#${item.cardId} ${item.title}: ${item.from} to ${item.to}`;
+          svgChildren.push(
+            h(
+              "g",
+              {
+                key: `dot-${item.id}`,
+                className: "kp-scatter-dot",
+                "data-dot": true,
+                "data-dot-action": item.action,
+                "data-card-id": item.cardId,
+                tabIndex: 0,
+                role: "button",
+                "aria-label": label,
+                style: hiddenDot ? { display: "none" } : undefined,
+                onMouseEnter: (event) => showTip(event, entry),
+                onMouseLeave: () => setTip(null),
+                onFocus: (event) => showTip(event, entry),
+                onBlur: () => setTip(null),
+                onKeyDown: (event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault?.();
+                    setTip(null);
+                    if (typeof onOpenCard === "function") {
+                      onOpenCard(item.cardId);
+                    }
+                  }
+                },
+                onClick: () => {
+                  setTip(null);
+                  if (typeof onOpenCard === "function") {
+                    onOpenCard(item.cardId);
+                  }
+                },
+              },
+              h("circle", {
+                className: "kp-scatter-halo",
+                cx: entry.cx.toFixed(1),
+                cy: entry.cy.toFixed(1),
+                r: 8.2,
+                fill: color,
+                opacity: 0.14,
+              }),
+              h(
+                "circle",
+                {
+                  className: "kp-scatter-core",
+                  cx: entry.cx.toFixed(1),
+                  cy: entry.cy.toFixed(1),
+                  r: 4.4,
+                  fill: color,
+                },
+                h(
+                  "title",
+                  null,
+                  `#${item.cardId} ${item.title} (${item.from} → ${item.to})`,
+                ),
+              ),
+            ),
+          );
+        }
+
+        const svg = h(
+          "svg",
+          {
+            viewBox: `0 0 ${W} ${H}`,
+            className: "kp-pulse-svg",
+            role: "img",
+            "aria-label": "24h State Transition Starfield",
+          },
+          ...svgChildren,
+        );
+
+        let tipView = null;
+        if (tip && tip.item) {
+          const item = tip.item;
+          const actorText = item.model
+            ? `@${item.actor} · ${String(item.model).split("/").pop()}`
+            : `@${item.actor}`;
+          tipView = h(
+            "div",
+            {
+              className: "kp-scatter-tooltip",
+              role: "tooltip",
+              style: { left: tip.left, top: tip.top },
+            },
+            h(
+              "div",
+              { className: "kp-tip-top" },
+              h("span", { className: "kp-tip-id" }, `#${item.cardId}`),
+              h(
+                "span",
+                { className: "kp-tip-proj" },
+                item.project ?? "No project",
+              ),
+            ),
+            h("div", { className: "kp-tip-title" }, item.title ?? ""),
+            h(
+              "div",
+              { className: "kp-tip-flow" },
+              h("span", { className: "kp-tip-state" }, item.from),
+              h("span", { className: "kp-tip-arrow" }, "→"),
+              h(
+                "span",
+                { className: `kp-tip-state kp-tip-to-${item.to}` },
+                item.to,
+              ),
+            ),
+            h(
+              "div",
+              { className: "kp-tip-foot" },
+              h("span", null, actorText),
+              h("span", null, cockpitClock(timeZone, new Date(item.ts), true)),
+            ),
+          );
+        }
+
+        scatterBody = h("div", { className: "kp-scatter-wrap" }, svg, tipView);
+      }
+
+      const scatterBox = h(
+        "div",
+        { className: "kp-scatter-box" },
+        h(
+          "div",
+          { className: "kp-scatter-top" },
+          legend,
+          h(
+            "span",
+            { className: "kp-scatter-hint" },
+            "Click legend pills to toggle · Hover any dot for card & transition details",
+          ),
+        ),
+        scatterBody,
+      );
+
+      return h(
+        "div",
+        { className: "kp-cockpit" },
+        h(
+          "section",
+          { className: "kp-panel" },
+          h(
+            "div",
+            { className: "kp-head" },
+            h(
+              "div",
+              { className: "kp-title" },
+              h("span", { className: "kp-live-dot" }),
+              h(
+                "h2",
+                { className: "kp-heading" },
+                "Live Command Center · 24h Pulse",
+              ),
+              h(
+                "span",
+                { className: "kp-sub" },
+                "Row 1 shows live execution; Row 2 shows rolling 24h output — both obey the project filter.",
+              ),
+            ),
+            h(
+              "div",
+              { className: "kp-controls" },
+              h(
+                "span",
+                { className: "kp-live-pill" },
+                source === "dsh" ? "LIVE · DSH" : "LIVE · BOARD",
+              ),
+            ),
+          ),
+          liveRow,
+          row24,
+          scatterBox,
+        ),
+      );
+    }
+
     /* ---------------------------------- panel --------------------------------- */
 
     function BoardPanel(props = {}) {
@@ -2080,6 +3455,14 @@ window.__ModuleLoader__.load({
       );
       const project =
         projectChoice === undefined ? workspaceProject : projectChoice;
+      // Live + 24h telemetry scoped by the Host to the same project the board
+      // list is filtered to. It polls on its own clock; see `useCockpit`.
+      const cockpit = useCockpit(project);
+      // Cockpit-only interaction state. Appended after the board hooks so the
+      // existing hook slots keep their order.
+      const [hiddenActions, setHiddenActions] = useState(() => new Set());
+      const [tip, setTip] = useState(null);
+      useCockpitStyle();
       const filters = useMemo(
         () => ({ query, project, scope }),
         [query, project, scope],
@@ -2101,6 +3484,42 @@ window.__ModuleLoader__.load({
         setProjectChoice(undefined);
         setScope("all");
       }, []);
+
+      /** A scatter dot opens its card; a collapsed column is revealed first. */
+      const openCardFromCockpit = useCallback(
+        (id) => {
+          const state = STATES.find((name) =>
+            (board?.[name] ?? []).some((item) => item.id === id),
+          );
+          if (state !== undefined) {
+            setCollapsedStates((current) => {
+              if (!current.has(state)) return current;
+              const next = new Set(current);
+              next.delete(state);
+              return next;
+            });
+          }
+          toggleCard(id);
+        },
+        [board, toggleCard],
+      );
+
+      const cockpitFrame = cockpit?.data ?? null;
+      const scopedFrame =
+        cockpitFrame !== null && (cockpitFrame.project ?? null) === project
+          ? cockpitFrame
+          : null;
+      // Only the whole-board view may borrow the board payload's global
+      // telemetry, and only when the cockpit route has not answered at all.
+      const telemetry =
+        scopedFrame ??
+        (project === null && board?.last24h
+          ? {
+              project: null,
+              live: board.live ?? null,
+              last24h: board.last24h,
+            }
+          : null);
 
       return h(
         "div",
@@ -2208,185 +3627,15 @@ window.__ModuleLoader__.load({
               T.text2,
             )
           : null,
-        board?.last24h
-          ? (() => {
-              // Project-aware live + 24h two-row mini-cockpit for the sidebar.
-              const liveDoing = filtered
-                ? filtered.doing.length
-                : (board.live?.doing ?? board.doing?.length ?? 0);
-              const liveReview = filtered
-                ? filtered.review.length
-                : (board.live?.review ?? board.review?.length ?? 0);
-              const liveAgents = project
-                ? new Set(
-                    (filtered?.doing ?? [])
-                      .map((c) => c.assignee)
-                      .filter(Boolean),
-                  ).size
-                : (board.live?.activeAgents ?? 0);
-              const scopedProj =
-                project && Array.isArray(board.last24h.projects)
-                  ? board.last24h.projects.find((p) => p.project === project)
-                  : null;
-              const done24 = scopedProj ? scopedProj.done : board.last24h.done;
-              const moved24 = scopedProj
-                ? scopedProj.active
-                : board.last24h.activeCards;
-              const net24 = board.last24h.net;
-              const models =
-                !project && Array.isArray(board.live?.models)
-                  ? board.live.models.slice(0, 4)
-                  : [];
-              return h(
-                "div",
-                {
-                  style: {
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 8,
-                    padding: "10px 14px",
-                    borderBottom: `1px solid ${T.border1}`,
-                    background:
-                      "linear-gradient(135deg, #0d1323 0%, #090e1a 100%)",
-                    color: "#f8fafc",
-                  },
-                },
-                h(
-                  "div",
-                  {
-                    style: {
-                      display: "grid",
-                      gridTemplateColumns: "1.4fr 1fr 1fr",
-                      gap: 6,
-                    },
-                  },
-                  ...[
-                    ["LIVE AGENTS", liveAgents, "#a5b4fc"],
-                    ["DOING", liveDoing, "#38bdf8"],
-                    ["REVIEW", liveReview, "#c4b5fd"],
-                  ].map(([label, value, color]) =>
-                    h(
-                      "div",
-                      {
-                        key: label,
-                        style: {
-                          padding: "6px 8px",
-                          borderRadius: 8,
-                          background: "rgba(255,255,255,0.05)",
-                          border: "1px solid rgba(148,163,184,0.16)",
-                        },
-                      },
-                      h(
-                        "div",
-                        {
-                          style: {
-                            color: "#94a3b8",
-                            fontSize: 9,
-                            fontWeight: 700,
-                            letterSpacing: "0.05em",
-                          },
-                        },
-                        label,
-                      ),
-                      h(
-                        "div",
-                        {
-                          style: {
-                            color,
-                            fontSize: 17,
-                            fontWeight: 800,
-                            fontVariantNumeric: "tabular-nums",
-                          },
-                        },
-                        String(value),
-                      ),
-                    ),
-                  ),
-                ),
-                models.length > 0
-                  ? h(
-                      "div",
-                      {
-                        style: {
-                          display: "flex",
-                          flexWrap: "wrap",
-                          gap: 5,
-                        },
-                      },
-                      ...models.map((m) =>
-                        h(
-                          "span",
-                          {
-                            key: m.family,
-                            style: {
-                              fontSize: 10.5,
-                              fontWeight: 600,
-                              padding: "2px 7px",
-                              borderRadius: 999,
-                              background: "rgba(255,255,255,0.07)",
-                              border: "1px solid rgba(148,163,184,0.22)",
-                              color: "#e2e8f0",
-                            },
-                          },
-                          `${m.label} ${m.agents}`,
-                        ),
-                      ),
-                    )
-                  : null,
-                h(
-                  "div",
-                  {
-                    style: {
-                      display: "grid",
-                      gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-                      gap: 6,
-                    },
-                  },
-                  ...[
-                    ["24h ✓", done24, "#34d399"],
-                    [
-                      "NET",
-                      net24 > 0 ? `+${net24}` : net24,
-                      net24 > 0 ? "#34d399" : "#f8fafc",
-                    ],
-                    ["MOVED", moved24, "#f8fafc"],
-                    [
-                      "ACTIVE",
-                      board.last24h.actors.humans + board.last24h.actors.agents,
-                      "#f8fafc",
-                    ],
-                  ].map(([label, value, color]) =>
-                    h(
-                      "div",
-                      { key: label, style: { minWidth: 0 } },
-                      h(
-                        "div",
-                        {
-                          style: {
-                            color: "#94a3b8",
-                            fontSize: 9,
-                            fontWeight: 600,
-                          },
-                        },
-                        label,
-                      ),
-                      h(
-                        "div",
-                        {
-                          style: {
-                            color,
-                            fontSize: 15,
-                            fontWeight: 750,
-                            fontVariantNumeric: "tabular-nums",
-                          },
-                        },
-                        String(value),
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            })()
+        telemetry
+          ? renderCockpit({
+              data: telemetry,
+              hiddenActions,
+              setHiddenActions,
+              tip,
+              setTip,
+              onOpenCard: openCardFromCockpit,
+            })
           : null,
         status === "loading"
           ? h(

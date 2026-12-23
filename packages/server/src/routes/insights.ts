@@ -2,6 +2,7 @@ import {
   DEFAULT_INSIGHT_DAYS,
   MAX_INSIGHT_DAYS,
   buildInsights,
+  readLiveAgentsSnapshot,
 } from "@wayblink/kanbanplus-core";
 import { HttpError, sendJson } from "../http.js";
 import type { RequestContext } from "../router.js";
@@ -31,6 +32,7 @@ export async function getInsights(ctx: RequestContext): Promise<void> {
     days,
     timeZone,
     project,
+    liveAgents: readLiveAgentsSnapshot(ctx.options.dir),
   });
   sendJson(ctx.res, 200, insights);
 }

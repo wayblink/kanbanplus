@@ -2320,6 +2320,7 @@ button.icon-only:hover:not(:disabled) {
 
 .cockpit-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 9px;
 }
@@ -2348,6 +2349,24 @@ button.icon-only:hover:not(:disabled) {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.06em;
+}
+
+.cockpit-source-chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(148, 163, 184, 0.12);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.cockpit-source-chip.dsh {
+  border-color: rgba(96, 165, 250, 0.42);
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
 }
 
 .cockpit-row-block {
@@ -2762,187 +2781,10 @@ button.icon-only:hover:not(:disabled) {
   color: #94a3b8;
 }
 
-/* ----------------- bottom 2-col 24h breakdown cards -------------------- */
-
-.cockpit-bottom {
-  display: grid;
-  grid-template-columns: 1fr 1.35fr;
-  gap: 14px;
-}
-
-.light-subpanel {
-  min-width: 0;
-  padding: 18px 20px;
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  box-shadow: var(--shadow);
-}
-
-.subpanel-title {
-  margin: 0;
-  font-size: 14.5px;
-  font-weight: 700;
-}
-
-.subpanel-lead {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
-.pulse-proj-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.pulse-proj-row {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-  color: inherit;
-}
-
-.pulse-proj-row:hover,
-.pulse-proj-row.active {
-  background: var(--surface-2);
-  border-color: var(--border);
-}
-
-.pulse-proj-row.active {
-  border-color: var(--accent);
-}
-
-.pulse-proj-head {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12.5px;
-}
-
-.pulse-proj-name {
-  font-weight: 650;
-}
-
-.pulse-proj-nums {
-  font-size: 11.5px;
-  color: var(--text-dim);
-  font-variant-numeric: tabular-nums;
-}
-
-.pulse-proj-track {
-  height: 7px;
-  border-radius: 999px;
-  background: var(--surface-2);
-  overflow: hidden;
-}
-
-.pulse-proj-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #10b981, #34d399);
-}
-
-.pulse-win-list {
-  display: flex;
-  flex-direction: column;
-  margin-top: 8px;
-}
-
-.pulse-win {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 7px 6px;
-  border-bottom: 1px solid var(--border);
-  color: inherit;
-  text-decoration: none;
-}
-
-.pulse-win:last-child {
-  border-bottom: 0;
-}
-
-.pulse-win:hover {
-  background: var(--surface-2);
-  border-radius: 8px;
-}
-
-.pulse-win-title {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 7px;
-  font-size: 12.5px;
-}
-
-.pulse-win-title > :last-child {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.pulse-check {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 17px;
-  height: 17px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--col-done) 14%, transparent);
-  color: var(--col-done);
-  font-size: 11px;
-  font-weight: 800;
-  flex-shrink: 0;
-}
-
-.pulse-win-id,
-.pulse-win-meta {
-  flex-shrink: 0;
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-dim);
-}
-
-.pulse-win-meta {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.pulse-win-proj {
-  padding: 2px 6px;
-  border-radius: 6px;
-  background: var(--surface-2);
-  font-weight: 600;
-}
-
-.pulse-empty,
-.pulse-more {
-  margin: 10px 0 0;
-  color: var(--text-dim);
-  font-size: 12.5px;
-}
-
 @media (max-width: 1020px) {
   .cockpit-row-live,
   .cockpit-row-24h {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .cockpit-bottom {
-    grid-template-columns: 1fr;
   }
 }
 

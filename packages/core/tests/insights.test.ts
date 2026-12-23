@@ -296,6 +296,70 @@ describe("buildInsights", () => {
     ]);
   });
 
+  it("uses live DSH root + subagent samples when provided and scopes them by project", () => {
+    const liveAgents = [
+      {
+        id: "root-1",
+        model: "step-sys-gemini/gemini-4-neon-working",
+        cwd: "/work/web",
+        kind: "main" as const,
+      },
+      {
+        id: "sub-1",
+        model: "step-sys-anthropic/deepseek-v4.1-flash-working",
+        cwd: "/work/web-wt/10",
+        project: "web",
+        kind: "subagent" as const,
+      },
+      {
+        id: "sub-2",
+        model: "step-sys-anthropic/deepseek-v4.1-flash-working",
+        cwd: "/work/web",
+        kind: "subagent" as const,
+      },
+      {
+        id: "sub-3",
+        model: "step-sys-responses/gpt-6.2-sol-working",
+        cwd: "/work/api",
+        kind: "subagent" as const,
+      },
+    ];
+    const cards = [
+      card({ id: 1, project: "web", state: "doing" }),
+      card({ id: 2, project: "api", state: "doing" }),
+    ];
+    const all = buildInsights({ events: [], cards, liveAgents, now: NOW });
+    expect(all.live).toMatchObject({
+      activeAgents: 4,
+      mainAgents: 1,
+      subagents: 3,
+      source: "dsh",
+    });
+    expect(all.live.models).toEqual([
+      { family: "deepseek", label: "DeepSeek", agents: 2, cards: 0 },
+      { family: "gemini", label: "Gemini", agents: 1, cards: 0 },
+      { family: "gpt", label: "GPT", agents: 1, cards: 0 },
+    ]);
+
+    const web = buildInsights({
+      events: [],
+      cards,
+      liveAgents,
+      project: "web",
+      now: NOW,
+    });
+    expect(web.live).toMatchObject({
+      activeAgents: 3,
+      mainAgents: 1,
+      subagents: 2,
+      source: "dsh",
+    });
+    expect(web.live.models).toEqual([
+      { family: "deepseek", label: "DeepSeek", agents: 2, cards: 0 },
+      { family: "gemini", label: "Gemini", agents: 1, cards: 0 },
+    ]);
+  });
+
   it("returns one dense day per day of the window, zero-filled", () => {
     const insights = buildInsights({
       events: [],

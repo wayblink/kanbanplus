@@ -19,6 +19,8 @@
  * of Greenwich. Callers pass an IANA zone.
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   CARD_STATES,
   type Actor,
@@ -108,11 +110,22 @@ export interface LiveModelCount {
   readonly cards: number;
 }
 
+export interface LiveAgentSample {
+  readonly id: string;
+  readonly model: string | null;
+  readonly cwd?: string | null;
+  readonly project?: string | null;
+  readonly kind?: "main" | "subagent";
+}
+
 export interface InsightsLive {
   readonly doing: number;
   readonly review: number;
   readonly todo: number;
   readonly activeAgents: number;
+  readonly mainAgents: number;
+  readonly subagents: number;
+  readonly source: "dsh" | "board";
   readonly models: readonly LiveModelCount[];
 }
 
@@ -210,8 +223,52 @@ export interface BuildInsightsOptions {
   readonly timeZone?: string | undefined;
   /** Optional project slug (or `__none__` for untagged) scoping `live` and `last24h`. */
   readonly project?: string | null | undefined;
+  /** Optional live runtime agent snapshot (main conversations + subagents). */
+  readonly liveAgents?: readonly LiveAgentSample[] | undefined;
   /** Injectable clock — tests should not depend on today. */
   readonly now?: Date | undefined;
+}
+
+export const LIVE_AGENTS_TTL_MS = 60_000;
+
+/**
+ * Read the ephemeral DSH live-agents snapshot `<dir>/.ukb/live-agents.json`.
+ * Returns `undefined` when missing, unreadable, or older than `maxAgeMs`, so
+ * callers seamlessly fall back to board-derived counts outside DSH.
+ */
+export function readLiveAgentsSnapshot(
+  dir: string,
+  now: Date = new Date(),
+  maxAgeMs: number = LIVE_AGENTS_TTL_MS,
+): readonly LiveAgentSample[] | undefined {
+  try {
+    const raw = JSON.parse(
+      readFileSync(join(dir, ".ukb", "live-agents.json"), "utf8"),
+    ) as { updatedAt?: unknown; agents?: unknown };
+    if (typeof raw?.updatedAt !== "string" || !Array.isArray(raw.agents)) {
+      return undefined;
+    }
+    const age = now.getTime() - Date.parse(raw.updatedAt);
+    if (!Number.isFinite(age) || age > maxAgeMs || age < -60_000) {
+      return undefined;
+    }
+    const out: LiveAgentSample[] = [];
+    for (const entry of raw.agents) {
+      if (!entry || typeof entry !== "object") continue;
+      const rec = entry as Record<string, unknown>;
+      if (typeof rec.id !== "string" || rec.id.trim() === "") continue;
+      out.push({
+        id: rec.id,
+        model: typeof rec.model === "string" ? rec.model : null,
+        cwd: typeof rec.cwd === "string" ? rec.cwd : null,
+        project: typeof rec.project === "string" ? rec.project : null,
+        kind: rec.kind === "subagent" ? "subagent" : "main",
+      });
+    }
+    return out;
+  } catch {
+    return undefined;
+  }
 }
 
 const DAY_MS = 86_400_000;
@@ -436,7 +493,12 @@ export function buildInsights(options: BuildInsightsOptions): Insights {
     },
     aging: ageCards(options.cards, lastMove, now, timeZone),
     cycle: cycleTime(doneInWindow, createdTs),
-    live: buildLiveStatus(options.events, options.cards, projectFilter),
+    live: buildLiveStatus(
+      options.events,
+      options.cards,
+      projectFilter,
+      options.liveAgents,
+    ),
     last24h: rolling24h(
       options.events,
       options.cards,
@@ -510,10 +572,29 @@ function eventModelOf(event: Event): string | null {
   return null;
 }
 
+function projectFromPath(
+  cwd: string | null | undefined,
+  knownProjects: ReadonlySet<string>,
+): string | null {
+  if (!cwd || knownProjects.size === 0) return null;
+  const segments = cwd.split(/[\\/]+/);
+  for (let i = segments.length - 1; i >= 0; i -= 1) {
+    const seg = segments[i]?.trim().toLowerCase();
+    if (!seg) continue;
+    if (knownProjects.has(seg)) return seg;
+    if (seg.endsWith("-wt")) {
+      const base = seg.slice(0, -3);
+      if (knownProjects.has(base)) return base;
+    }
+  }
+  return null;
+}
+
 function buildLiveStatus(
   sourceEvents: readonly Event[],
   cards: readonly Card[],
   projectFilter: string | null,
+  liveAgents?: readonly LiveAgentSample[],
 ): InsightsLive {
   const scoped = cards.filter((card) =>
     matchesProject(card.project, projectFilter),
@@ -525,6 +606,48 @@ function buildLiveStatus(
     if (card.state === "doing") doing += 1;
     else if (card.state === "review") review += 1;
     else if (card.state === "todo") todo += 1;
+  }
+
+  if (liveAgents !== undefined) {
+    const knownProjects = new Set<string>();
+    for (const card of cards) {
+      if (card.project) knownProjects.add(card.project.toLowerCase());
+    }
+    const byFamily = new Map<ModelFamily, number>();
+    let mainAgents = 0;
+    let subagents = 0;
+    for (const agent of liveAgents) {
+      const agentProject =
+        agent.project?.trim().toLowerCase() ||
+        projectFromPath(agent.cwd, knownProjects);
+      if (!matchesProject(agentProject, projectFilter)) continue;
+      if (agent.kind === "subagent") subagents += 1;
+      else mainAgents += 1;
+      const family = classifyModelFamily(agent.model, agent.id);
+      byFamily.set(family, (byFamily.get(family) ?? 0) + 1);
+    }
+    const models: LiveModelCount[] = [...byFamily.entries()]
+      .map(([family, count]) => ({
+        family,
+        label: MODEL_LABELS[family],
+        agents: count,
+        cards: 0,
+      }))
+      .sort(
+        (a, b) =>
+          b.agents - a.agents ||
+          MODEL_ORDER.indexOf(a.family) - MODEL_ORDER.indexOf(b.family),
+      );
+    return {
+      doing,
+      review,
+      todo,
+      activeAgents: mainAgents + subagents,
+      mainAgents,
+      subagents,
+      source: "dsh",
+      models,
+    };
   }
 
   // Track the latest model and actor seen per card so active Doing cards
@@ -577,6 +700,9 @@ function buildLiveStatus(
     review,
     todo,
     activeAgents: activeSet.size,
+    mainAgents: 0,
+    subagents: activeSet.size,
+    source: "board",
     models,
   };
 }

@@ -13,7 +13,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { userInfo } from "node:os";
+import { homedir, userInfo } from "node:os";
 
 import { defineTool } from "@deepseek-ai/dsh-tools";
 
@@ -27,6 +27,12 @@ import {
 } from "./src/args.js";
 import { readUkbConfig } from "./src/config.js";
 import { renderGuidance, resolveGuidance } from "./src/guidance.js";
+import {
+  LIVE_AGENTS_INTERVAL_MS,
+  collectLiveAgents,
+  modelArgsFor,
+  writeLiveAgentsSnapshot,
+} from "./src/live-agents.js";
 import { resolveUkb } from "./src/resolve.js";
 import {
   WEB_ARGS,
@@ -112,6 +118,43 @@ export function apply(ctx, rowConfig = {}) {
     ctx.logger?.info?.(`[ukb] using ${cli.source}`);
   }
 
+  /* ----------------------- live agents (2s heartbeat) ---------------------- */
+
+  // `kb board --pulse` learns who is actually working from a small snapshot,
+  // not from the board's own columns. The Host is the only one that can see its
+  // agents, so while this plugin is loaded it refreshes
+  // `<board>/.ukb/live-agents.json` every couple of seconds. Every live DSH
+  // agent is reported — main sessions and subagents, idle or running, whoever
+  // started them — because the board can only see its own Doing cards.
+  //
+  // A failed write (read-only home, full disk, host API change) must never take
+  // the Host down: warn once, keep polling quietly.
+  const agentsService = ctx.agents;
+  if (agentsService !== undefined && agentsService !== null) {
+    const dir = process.env.UKB_DIR?.trim() || homedir();
+    let warned = false;
+    const reportLiveAgents = () => {
+      try {
+        const agents = agentsService.list?.() ?? [];
+        writeLiveAgentsSnapshot(dir, collectLiveAgents(agents));
+      } catch (error) {
+        if (warned) return;
+        warned = true;
+        ctx.logger?.warn?.(
+          `[ukb] live agent reporter failed (${
+            error instanceof Error ? error.message : String(error)
+          }); the board will fall back to board-derived counts.`,
+        );
+      }
+    };
+    reportLiveAgents();
+    const timer = setInterval(reportLiveAgents, LIVE_AGENTS_INTERVAL_MS);
+    // The interval alone must not keep a process alive; the Host clears it on
+    // dispose anyway, this is only a safety net for a missed effect cleanup.
+    timer.unref?.();
+    ctx.effect(() => () => clearInterval(timer));
+  }
+
   /** @param {readonly string[]} argv @param {AbortSignal | undefined} signal */
   const invoke = async (argv, signal) => {
     if (cli === null) {
@@ -122,9 +165,19 @@ export function apply(ctx, rowConfig = {}) {
       };
     }
     // Identity goes last: the CLI's parser accepts global flags after positionals.
+    // Model attribution only rides on writes, and only when the Host can say
+    // which agent is executing the call (tool calls can come from main sessions
+    // or subagents; a slash command with no initiator carries no flag).
     return runUkb(
       cli,
-      [...argv, "--agent", AGENT_NAME, "--agent-type", "agent"],
+      [
+        ...argv,
+        ...modelArgsFor(ctx, argv),
+        "--agent",
+        AGENT_NAME,
+        "--agent-type",
+        "agent",
+      ],
       signal,
     );
   };
@@ -493,6 +546,51 @@ export function apply(ctx, rowConfig = {}) {
               project === null || project === "" ? null : project,
               timeZone,
             );
+            return new Response(JSON.stringify(body), {
+              headers: {
+                "content-type": "application/json; charset=utf-8",
+                "cache-control": "no-store",
+              },
+            });
+          } catch (error) {
+            return new Response(
+              JSON.stringify({
+                error: error instanceof Error ? error.message : String(error),
+              }),
+              {
+                status: 500,
+                headers: { "content-type": "application/json; charset=utf-8" },
+              },
+            );
+          }
+        },
+      }),
+    );
+
+    // The cockpit's slim feed: real-time status + the last 24h pulse, without
+    // the card lists `/api/ukb/board` carries. The panel polls this while the
+    // cockpit is open, so the payload stays small; both numbers are derived by
+    // the CLI from the same board snapshot as `/api/ukb/board`.
+    ctx.effect(() =>
+      webServer.register({
+        kind: "exact",
+        path: "/api/ukb/cockpit",
+        resource: async (request) => {
+          try {
+            const url = new URL(request.url);
+            const rawProject = url.searchParams.get("project");
+            const project =
+              rawProject === null || rawProject.trim() === ""
+                ? null
+                : rawProject.trim().toLowerCase();
+            const timeZone = url.searchParams.get("tz")?.trim() || "UTC";
+            const board = await readBoard(project, timeZone);
+            const body = {
+              project,
+              generatedAt: new Date().toISOString(),
+              live: board.live ?? null,
+              last24h: board.last24h ?? null,
+            };
             return new Response(JSON.stringify(body), {
               headers: {
                 "content-type": "application/json; charset=utf-8",

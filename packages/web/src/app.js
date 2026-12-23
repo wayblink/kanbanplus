@@ -810,7 +810,10 @@ export const I18N = {
     "insights.row24h": "Past 24 hours · ROLLING 24H",
     "insights.liveAgents": "Active Agents",
     "insights.liveAgentsNote": "{n} model families active",
+    "insights.liveAgentsRuntime": "{main} main · {sub} sub-agents online",
     "insights.liveAgentsIdle": "No cards currently in Doing",
+    "insights.liveSourceDsh": "DSH live",
+    "insights.liveSourceBoard": "Board-derived",
     "insights.liveRunning": "LIVE",
     "insights.liveDoing": "In Progress",
     "insights.liveDoingNote": "Cards currently claimed",
@@ -1061,7 +1064,10 @@ export const I18N = {
     "insights.row24h": "过去 24 小时统计 · ROLLING 24H",
     "insights.liveAgents": "活跃 Agent",
     "insights.liveAgentsNote": "{n} 类模型协同中",
+    "insights.liveAgentsRuntime": "{main} 主会话 · {sub} 子 Agent 在线",
     "insights.liveAgentsIdle": "当前暂无 Doing 执行中的卡片",
+    "insights.liveSourceDsh": "DSH 实时",
+    "insights.liveSourceBoard": "看板推断",
     "insights.liveRunning": "运行中",
     "insights.liveDoing": "在执行卡片",
     "insights.liveDoingNote": "当前已认领推进中",
@@ -4282,8 +4288,12 @@ function startApp() {
       review: data.states?.review ?? 0,
       todo: data.states?.todo ?? 0,
       activeAgents: 0,
+      mainAgents: 0,
+      subagents: 0,
+      source: "board",
       models: [],
     };
+    const liveFromDsh = live.source === "dsh";
 
     const wrapper = insightEl("div", "cockpit-wrap");
     const cockpit = insightEl("section", "panel panel-pulse24h cockpit");
@@ -4299,6 +4309,11 @@ function startApp() {
     const controls = insightEl("div", "cockpit-controls");
     controls.append(
       pulseProjectSelect(data.projects ?? []),
+      insightEl(
+        "span",
+        `cockpit-source-chip ${liveFromDsh ? "dsh" : "board"}`,
+        t(liveFromDsh ? "insights.liveSourceDsh" : "insights.liveSourceBoard"),
+      ),
       insightEl("span", "cockpit-live-pill", "LIVE · SSE"),
     );
     head.append(titleWrap, controls);
@@ -4327,7 +4342,12 @@ function startApp() {
         "span",
         "pulse-stat-note",
         live.activeAgents > 0
-          ? t("insights.liveAgentsNote", { n: live.models.length })
+          ? liveFromDsh
+            ? t("insights.liveAgentsRuntime", {
+                main: live.mainAgents ?? 0,
+                sub: live.subagents ?? 0,
+              })
+            : t("insights.liveAgentsNote", { n: live.models.length })
           : t("insights.liveAgentsIdle"),
       ),
     );
@@ -4469,116 +4489,6 @@ function startApp() {
     // Single-Axis State Transition Scatter Starfield
     cockpit.append(pulseScatterBox(pulse));
     wrapper.append(cockpit);
-
-    // Bottom 2-column breakdown (24h by Project + Recent Wins)
-    const bottom = insightEl("div", "cockpit-bottom");
-
-    const projPanel = insightEl("section", "light-subpanel");
-    projPanel.append(
-      insightEl("h3", "subpanel-title", t("insights.pulseProjects")),
-      insightEl("p", "subpanel-lead", t("insights.pulseProjectsLead")),
-    );
-    const projBars = insightEl("div", "pulse-proj-bars");
-    const maxProjDone = Math.max(
-      1,
-      ...(pulse.projects ?? []).map((p) => p.done),
-    );
-    for (const project of pulse.projects ?? []) {
-      const slug = project.project === null ? "__none__" : project.project;
-      const active = state.insights.pulseProject === slug;
-      const btn = insightEl(
-        "button",
-        `pulse-proj-row${active ? " active" : ""}`,
-      );
-      btn.type = "button";
-      btn.addEventListener("click", () => {
-        state.insights.pulseProject = active ? "" : slug;
-        void loadInsights();
-      });
-      const phead = insightEl("div", "pulse-proj-head");
-      phead.append(
-        insightEl(
-          "span",
-          "pulse-proj-name",
-          project.project ?? t("insights.noProject"),
-        ),
-        insightEl(
-          "span",
-          "pulse-proj-nums",
-          `${t("insights.actionDone")} ${project.done} · ${t("insights.pulseCards", { n: project.active })}`,
-        ),
-      );
-      const track = insightEl("div", "pulse-proj-track");
-      const fill = insightEl("div", "pulse-proj-fill");
-      fill.style.width = `${project.done > 0 ? Math.max(6, Math.round((project.done / maxProjDone) * 100)) : 0}%`;
-      track.append(fill);
-      btn.append(phead, track);
-      projBars.append(btn);
-    }
-    if ((pulse.projects ?? []).length === 0) {
-      projBars.append(insightEl("p", "pulse-empty", t("insights.pulseQuiet")));
-    }
-    projPanel.append(projBars);
-
-    const recentPanel = insightEl("section", "light-subpanel");
-    recentPanel.append(
-      insightEl("h3", "subpanel-title", t("insights.pulseRecent")),
-      insightEl("p", "subpanel-lead", t("insights.pulseRecentLead")),
-    );
-    if (pulse.recentWins.length === 0) {
-      recentPanel.append(
-        insightEl(
-          "p",
-          "pulse-empty",
-          pulse.activeCards > 0
-            ? t("insights.pulsePush", { n: pulse.activeCards })
-            : t("insights.pulseQuiet"),
-        ),
-      );
-    } else {
-      const list = insightEl("div", "pulse-win-list");
-      for (const win of pulse.recentWins) {
-        const link = insightEl("a", "pulse-win");
-        link.href = `#/card/${win.id}`;
-        const heading = insightEl("span", "pulse-win-title");
-        heading.append(
-          insightEl("span", "pulse-check", "✓"),
-          insightEl("span", "pulse-win-id", `#${win.id}`),
-          insightEl("span", null, win.title),
-        );
-        const meta = insightEl("span", "pulse-win-meta");
-        meta.append(
-          insightEl(
-            "span",
-            "pulse-win-proj",
-            win.project ?? t("insights.noProject"),
-          ),
-          insightEl("span", null, `@${win.actor}`),
-          insightEl(
-            "time",
-            null,
-            formatRelativeTime(win.doneAt, Date.now(), t),
-          ),
-        );
-        link.append(heading, meta);
-        list.append(link);
-      }
-      recentPanel.append(list);
-      if (pulse.done > pulse.recentWins.length) {
-        recentPanel.append(
-          insightEl(
-            "p",
-            "pulse-more",
-            t("insights.pulseMore", {
-              n: pulse.done - pulse.recentWins.length,
-            }),
-          ),
-        );
-      }
-    }
-
-    bottom.append(projPanel, recentPanel);
-    wrapper.append(bottom);
     return wrapper;
   }
 

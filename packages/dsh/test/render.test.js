@@ -57,42 +57,284 @@ function board() {
   });
 }
 
-test("the sidebar shows a compact rolling 24h achievement summary", () => {
+/** One row of the 24h state-transition list. */
+function transition(id, cardId, action, from, to, extra = {}) {
+  return {
+    id,
+    cardId,
+    title: `${action} transition ${id}`,
+    project: "using-kanban",
+    from,
+    to,
+    action,
+    actor: "agent",
+    model: null,
+    ts: new Date(Date.now() - id * 60_000).toISOString(),
+    ...extra,
+  };
+}
+
+/** A rolling-24h telemetry block with four transitions by default. */
+function pulse24h(transitionsList, extra = {}) {
+  const now = Date.now();
+  return {
+    from: new Date(now - 24 * 60 * 60 * 1000).toISOString(),
+    to: new Date(now).toISOString(),
+    done: 28,
+    created: 12,
+    net: 16,
+    transitions: transitionsList.length,
+    activeCards: 41,
+    previous: { done: 12, created: 9 },
+    actors: { humans: 1, agents: 12 },
+    peakHour: now,
+    hourly: [],
+    projects: [],
+    recentWins: [],
+    transitionsList,
+    ...extra,
+  };
+}
+
+test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
   const state = board();
   state.live = {
     doing: 3,
     review: 2,
     todo: 5,
     activeAgents: 3,
+    mainAgents: 2,
+    subagents: 1,
+    source: "dsh",
     models: [
-      { family: "deepseek", label: "DeepSeek", agents: 2, cards: 2 },
-      { family: "gemini", label: "Gemini", agents: 1, cards: 1 },
+      { family: "deepseek", label: "DeepSeek", agents: 2, cards: 0 },
+      { family: "gemini", label: "Gemini", agents: 1, cards: 0 },
     ],
   };
-  state.last24h = {
-    done: 28,
-    net: 16,
-    activeCards: 41,
-    actors: { humans: 1, agents: 12 },
-  };
-  const text = JSON.stringify(renderPanel({ state }));
+  const now = Date.now();
+  state.last24h = pulse24h([
+    transition(1, 101, "claim", "todo", "doing", {
+      title: "Claimed card",
+      ts: new Date(now - 3_600_000).toISOString(),
+      model: "deepseek/deepseek-chat",
+    }),
+    transition(2, 102, "review", "doing", "review", {
+      title: "Reviewed card",
+      project: "iceberg",
+      ts: new Date(now - 1_800_000).toISOString(),
+    }),
+    transition(3, 103, "done", "review", "done", {
+      title: "Done card",
+      ts: new Date(now - 600_000).toISOString(),
+    }),
+    transition(4, 104, "move", "todo", "review", {
+      title: "Moved card",
+      project: null,
+      ts: new Date(now - 60_000).toISOString(),
+    }),
+  ]);
+  const tree = renderPanel({ state });
+  const text = JSON.stringify(tree);
   for (const expected of [
-    "LIVE AGENTS",
+    "Live Command Center · 24h Pulse",
+    "LIVE · DSH",
+    "LIVE STATUS · NOW",
+    "PAST 24 HOURS · ROLLING 24H",
+    "Active Agents",
+    "2 main · 1 sub-agent online",
     "DeepSeek 2",
     "Gemini 1",
-    "24h ✓",
-    "28",
-    "+16",
-    "41",
-    "13",
+    "24h Completed",
+    "+16 vs prev 24h",
+    "Net Cleared",
+    "Momentum",
+    "24h Contributors",
+    "24h State Transition Starfield",
+    "Click legend pills to toggle",
   ]) {
-    assert.ok(text.includes(expected), `missing 24h summary value ${expected}`);
+    assert.ok(text.includes(expected), `missing cockpit value ${expected}`);
+  }
+  const nodes = elementNodes(tree);
+  assert.equal(
+    nodes.filter((node) => node.props?.["data-dot"] === true).length,
+    4,
+    "one scatter dot per recorded transition",
+  );
+  assert.equal(controls(tree, "claim").length, 1, "one legend pill per action");
+  assert.ok(textOf(controls(tree, "claim")[0]).includes("1"));
+  assert.ok(textOf(controls(tree, "review")[0]).includes("1"));
+  assert.ok(textOf(controls(tree, "done")[0]).includes("1"));
+  assert.ok(textOf(controls(tree, "move")[0]).includes("1"));
+
+  const active = statText(tree, "Active Agents");
+  assert.ok(active.includes("3"), "active agent count");
+  assert.ok(active.includes("2 main · 1 sub-agent online"));
+  const completed = statText(tree, "24h Completed");
+  assert.ok(completed.includes("28"));
+  assert.ok(completed.includes("+16 vs prev 24h"));
+  assert.ok(completed.includes("Created 12"));
+  assert.ok(statText(tree, "Net Cleared").includes("+16"));
+  assert.ok(statText(tree, "Momentum").includes("41 cards · 4 transitions"));
+  assert.ok(statText(tree, "24h Contributors").includes("13"));
+  assert.ok(statText(tree, "24h Contributors").includes("1 human · 12 agents"));
+  assert.ok(statText(tree, "In Progress").includes("3"), "doing tile");
+  assert.ok(
+    textOf(statNode(tree, "In Progress")).includes("Cards currently claimed"),
+  );
+});
+
+test("a selected project gets its own cockpit telemetry, not the global totals", async () => {
+  const state = board();
+  state.live = {
+    doing: 9,
+    review: 9,
+    todo: 9,
+    activeAgents: 9,
+    mainAgents: 9,
+    subagents: 0,
+    source: "dsh",
+    models: [{ family: "gemini", label: "Gemini", agents: 9, cards: 0 }],
+  };
+  state.last24h = pulse24h([], {
+    done: 99,
+    created: 90,
+    net: 99,
+    activeCards: 99,
+    previous: { done: 90, created: 90 },
+    actors: { humans: 99, agents: 99 },
+  });
+  const now = Date.now();
+  const scoped = {
+    project: "using-kanban",
+    generatedAt: new Date(now).toISOString(),
+    live: {
+      doing: 1,
+      review: 0,
+      todo: 1,
+      activeAgents: 1,
+      mainAgents: 1,
+      subagents: 0,
+      source: "dsh",
+      models: [{ family: "deepseek", label: "DeepSeek", agents: 1, cards: 0 }],
+    },
+    last24h: {
+      ...pulse24h([
+        transition(7, 1, "review", "todo", "review", {
+          title: "Scoped transition",
+        }),
+      ]),
+      done: 3,
+      created: 2,
+      net: 1,
+      transitions: 1,
+      activeCards: 2,
+      previous: { done: 2, created: 1 },
+      actors: { humans: 1, agents: 0 },
+    },
+  };
+  const fetchMock = async (url) => {
+    if (String(url).includes("/api/ukb/cockpit")) {
+      return { ok: true, text: async () => JSON.stringify(scoped) };
+    }
+    return { ok: true, text: async () => JSON.stringify(state) };
+  };
+  const panel = interactivePanel({
+    state,
+    props: workspaceProps("/Users/x/yard/using-kanban"),
+    cockpit: { status: "loading", data: null, error: null },
+    fetch: fetchMock,
+  });
+  let dispose = () => {};
+  try {
+    panel.render();
+    dispose = panel.flushEffects();
+    // Let the mocked fetch promises settle, then render with the new slots.
+    await new Promise((resolve) => setImmediate(resolve));
+    const tree = panel.render();
+    const text = JSON.stringify(tree);
+    assert.ok(
+      panel.fetched.some(
+        (url) =>
+          url.includes("/api/ukb/cockpit") &&
+          url.includes("project=using-kanban"),
+      ),
+      "the cockpit request carries the selected project",
+    );
+    assert.ok(text.includes("LIVE · DSH"));
+    assert.ok(text.includes("Ukanban card"), "the board list stays scoped");
+    assert.ok(!text.includes("Iceberg card"));
+
+    const active = statText(tree, "Active Agents");
+    assert.ok(active.includes("1 main · 0 sub-agent online"));
+    assert.ok(text.includes("DeepSeek 1"), "scoped model chip");
+    assert.ok(!active.includes("Gemini"), "no global model chip");
+    assert.ok(!active.includes("9 main"), "no global agent count");
+
+    const completed = statText(tree, "24h Completed");
+    assert.ok(completed.includes("3"));
+    assert.ok(completed.includes("+1 vs prev 24h"));
+    assert.ok(completed.includes("Created 2"));
+    assert.ok(!completed.includes("99"), "global done total does not leak in");
+    assert.ok(statText(tree, "Net Cleared").includes("+1"));
+    assert.ok(statText(tree, "Momentum").includes("2 cards · 1 transitions"));
+    assert.ok(
+      statText(tree, "24h Contributors").includes("1 human · 0 agents"),
+    );
+    assert.ok(text.includes("Scoped transition"), "the scoped scatter renders");
+    assert.ok(
+      elementNodes(tree).filter((node) => node.props?.["data-dot"] === true)
+        .length === 1,
+    );
+  } finally {
+    dispose();
   }
 });
 
+test("a scatter legend pill hides its dots and dims itself", () => {
+  const state = board();
+  state.last24h = pulse24h([
+    transition(1, 1, "claim", "todo", "doing"),
+    transition(2, 2, "review", "doing", "review"),
+    transition(3, 3, "done", "review", "done"),
+    transition(4, 4, "move", "todo", "review"),
+  ]);
+  const panel = interactivePanel({ state });
+  const dotsOf = (tree, action) =>
+    elementNodes(tree).filter(
+      (node) =>
+        node.props?.["data-dot"] === true &&
+        (action === undefined || node.props?.["data-dot-action"] === action),
+    );
+  let tree = panel.render();
+  assert.equal(dotsOf(tree).length, 4);
+  assert.equal(controls(tree, "done")[0].props["aria-pressed"], "true");
+  assert.equal(dotsOf(tree, "done")[0].props.style?.display, undefined);
+
+  controls(tree, "done")[0].props.onClick();
+  tree = panel.render();
+  assert.equal(dotsOf(tree, "done").length, 1, "the dot stays in the tree");
+  assert.equal(dotsOf(tree, "done")[0].props.style?.display, "none");
+  assert.ok(
+    dotsOf(tree)
+      .filter((node) => node.props["data-dot-action"] !== "done")
+      .every((node) => node.props.style?.display === undefined),
+    "other actions stay visible",
+  );
+  const pill = controls(tree, "done")[0];
+  assert.equal(pill.props["aria-pressed"], "false");
+  assert.ok(pill.props.className.includes("kp-off"));
+
+  pill.props.onClick();
+  tree = panel.render();
+  assert.equal(dotsOf(tree, "done")[0].props.style?.display, undefined);
+  assert.equal(controls(tree, "done")[0].props["aria-pressed"], "true");
+});
+
 /** Load the browser module once and return the components it registered. */
-function loadClient(hookValues, state) {
+function loadClient(hookValues, state, options = {}) {
   const registered = new Map();
+  const effects = [];
+  const fetched = [];
   const context = {
     effect: (fn) => {
       const disposer = fn();
@@ -129,7 +371,9 @@ function loadClient(hookValues, state) {
         },
       ];
     },
-    useEffect: () => {},
+    useEffect: (fn) => {
+      effects.push(fn);
+    },
     useCallback: (fn) => fn,
     useMemo: (fn) => fn(),
   };
@@ -147,7 +391,11 @@ function loadClient(hookValues, state) {
       },
     },
     document: { baseURI: "http://example/" },
-    fetch: async () => ({ ok: true, text: async () => JSON.stringify(state) }),
+    fetch: async (url, init) => {
+      fetched.push(String(url));
+      if (typeof options.fetch === "function") return options.fetch(url, init);
+      return { ok: true, text: async () => JSON.stringify(state) };
+    },
     setInterval: () => 0,
     clearInterval: () => {},
     location: { origin: "http://example", href: "http://example/" },
@@ -163,6 +411,17 @@ function loadClient(hookValues, state) {
     hookIndex = 0;
     return component(props);
   };
+  // React runs effects after a render; tests opt in by flushing them once.
+  registered.flushEffects = () => {
+    const disposers = effects.splice(0).map((fn) => {
+      const dispose = fn();
+      return typeof dispose === "function" ? dispose : () => {};
+    });
+    return () => {
+      for (const dispose of disposers) dispose();
+    };
+  };
+  registered.fetched = fetched;
   return registered;
 }
 
@@ -177,7 +436,8 @@ function loadClient(hookValues, state) {
  * The state slots come in call order: the board state, its refresh nonce, the
  * query, the project choice, the scope, density, the expanded card id, the card
  * details, the collapsed sections, the column pages, the columns shown in full
- * and the full-board launch state.
+ * the full-board launch state, the cockpit telemetry, the hidden scatter
+ * actions and the hover tooltip.
  */
 function panelStateSlots({
   state = board(),
@@ -189,6 +449,9 @@ function panelStateSlots({
   pages = {},
   expandedStates = new Set(),
   fullBoard = { status: "idle" },
+  cockpit = { status: "ready", data: state, error: null },
+  hiddenActions = new Set(),
+  tip = null,
 } = {}) {
   return [
     {
@@ -209,12 +472,17 @@ function panelStateSlots({
     pages,
     expandedStates,
     fullBoard,
+    cockpit,
+    hiddenActions,
+    tip,
   ];
 }
 
 function renderPanel(options = {}) {
   const { state = board(), props = {} } = options;
-  const registered = loadClient(panelStateSlots(options), state);
+  const registered = loadClient(panelStateSlots(options), state, {
+    fetch: options.fetch,
+  });
   const panel = registered.get(
     "sidebar.right.pane.tab:@wayblink/kanbanplus-dsh/board",
   );
@@ -229,13 +497,17 @@ function renderPanel(options = {}) {
  */
 function interactivePanel(options = {}) {
   const { state = board(), props = {} } = options;
-  const registered = loadClient(panelStateSlots(options), state);
+  const registered = loadClient(panelStateSlots(options), state, {
+    fetch: options.fetch,
+  });
   const panel = registered.get(
     "sidebar.right.pane.tab:@wayblink/kanbanplus-dsh/board",
   );
   assert.equal(typeof panel, "function", "panel body must be registered");
   return {
     render: () => registered.render(panel, props),
+    flushEffects: () => registered.flushEffects(),
+    fetched: registered.fetched,
     props,
   };
 }
@@ -290,6 +562,36 @@ function controls(tree, action) {
   return elementNodes(tree).filter(
     (node) => node.props?.["data-action"] === action,
   );
+}
+
+/** The text a rendered element tree carries. */
+function textOf(node) {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  if (node && typeof node === "object") {
+    return (node.children ?? []).map(textOf).join("");
+  }
+  return "";
+}
+
+/** The cockpit `.kp-stat` tile whose label line is `label`. */
+function statNode(tree, label) {
+  return elementNodes(tree).find(
+    (node) =>
+      typeof node.props?.className === "string" &&
+      node.props.className.split(" ").includes("kp-stat") &&
+      (node.children ?? []).some(
+        (child) =>
+          child?.props?.className === "kp-stat-top" &&
+          textOf(child).includes(label),
+      ),
+  );
+}
+
+/** All the text in the cockpit stat tile labelled `label`. */
+function statText(tree, label) {
+  const node = statNode(tree, label);
+  return node ? textOf(node) : "";
 }
 
 /** Card rows currently rendered, one per `data-card` mark. */
