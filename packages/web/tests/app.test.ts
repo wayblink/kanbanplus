@@ -24,6 +24,7 @@ import {
   docKindOf,
   escapeHtml,
   filterCards,
+  filterSelectView,
   fitPageSize,
   formatRelativeTime,
   isRuntimeLiveSource,
@@ -1466,5 +1467,36 @@ describe("card links", () => {
     expect(boardFilterHash({ project: "", subproject: "checkout" })).toBe(
       "#/board?subproject=checkout",
     );
+  });
+});
+
+describe("filterSelectView", () => {
+  it("keeps deep-linked selections while the option lists are still empty", () => {
+    // A cold board render happens before cards/projects arrive. Building the
+    // select must neither clear nor otherwise rewrite the filter that the URL
+    // owns; unavailable values stay selectable as a temporary option.
+    const filter = Object.freeze({
+      q: "auth",
+      project: "web",
+      subproject: "checkout",
+      assignee: "alice",
+      reviewer: "bob",
+    });
+    for (const key of ["project", "subproject", "assignee", "reviewer"]) {
+      const view = filterSelectView([], filter, key);
+      expect(view.selected).toBe(filter[key]);
+      expect(view.options).toEqual([filter[key]]);
+    }
+    expect(filter.project).toBe("web");
+  });
+
+  it("does not duplicate an option that the fresh list already offers", () => {
+    expect(
+      filterSelectView(["web", "api"], { project: "web" }, "project"),
+    ).toEqual({ options: ["web", "api"], selected: "web" });
+    expect(filterSelectView(["web"], { project: "" }, "project")).toEqual({
+      options: ["web"],
+      selected: "",
+    });
   });
 });

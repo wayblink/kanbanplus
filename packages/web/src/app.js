@@ -132,6 +132,22 @@ export function boardFilterHash(filter = {}) {
   return query ? `#/board?${query}` : "#/board";
 }
 
+/**
+ * What a filter <select> should offer, and the value it must keep selected.
+ *
+ * The URL and the reader's own changes own `state.filter`; rendering only
+ * projects it into the control. A selected value that is missing from the
+ * fresh options — before the first board read, or after the last card under
+ * that slice was deleted — becomes a temporary option instead of being
+ * silently cleared.
+ */
+export function filterSelectView(values, filter = {}, key = "") {
+  const selected = String(filter?.[key] ?? "");
+  const options = [...values];
+  if (selected !== "" && !options.includes(selected)) options.push(selected);
+  return { options, selected };
+}
+
 /** Everything a text search looks at — the id, notes included, links and all. */
 function cardHaystack(card) {
   const notes = (card.notes ?? [])
@@ -3606,23 +3622,24 @@ function startApp() {
   }
 
   function fillSelect(select, values, anyLabel) {
-    // `state.filter` first: a deep link sets the filter before the options it
-    // has to select exist. Otherwise the select's own value is the truth.
     const key = filterKeyFor(select);
-    const current = state.filter[key] ?? select.value;
+    // `state.filter` is the only source of truth. Rendering must not erase a
+    // deep link or a filter whose last matching card just disappeared.
+    const view = filterSelectView(values, state.filter, key);
     select.textContent = "";
     const any = document.createElement("option");
     any.value = "";
     any.textContent = anyLabel;
+    any.selected = view.selected === "";
     select.append(any);
-    for (const value of values) {
+    for (const value of view.options) {
       const option = document.createElement("option");
       option.value = value;
       option.textContent = value;
+      option.selected = value === view.selected;
       select.append(option);
     }
-    select.value = values.includes(current) ? current : "";
-    state.filter[key] = select.value;
+    select.value = view.selected;
   }
 
   /** Which filter field a given <select> owns. */
@@ -3984,6 +4001,9 @@ function startApp() {
     state.openCardId = null;
     state.cardPageFor = null;
     state.cardPageRelated.clear();
+    // The return target belongs to the card page that was just left. A browser
+    // Back/Forward move must not reuse an old origin for a later open.
+    state.cardReturnHash = "";
     els.cardPage.textContent = "";
     document.title = "KanbanPlus";
   }
@@ -5863,7 +5883,9 @@ function startApp() {
         tooltip.hidden = true;
       });
       g.addEventListener("click", () => {
-        window.location.hash = `#/card/${p.item.cardId}`;
+        // Use the same entry as every other card link so the card page knows
+        // this open came from Insights and can return there.
+        openCard(p.item.cardId);
       });
       svg.append(g);
     }
@@ -6998,14 +7020,13 @@ function startApp() {
     });
   }
 
-  // A card reads as a window laid over the board, so clicking the empty area
-  // around it is a way out. The press has to start outside, so selecting text
-  // inside the card and releasing over the margin does not dismiss it; links,
-  // buttons and other overlays keep their own click behaviour.
-  let outerPress = false;
-  document.addEventListener("pointerdown", (event) => {
-    const target = event.target;
-    outerPress =
+  // A card's page is framed by empty space. A click there is a way out only
+  // when a primary-button press starts and ends on that background: right
+  // clicks, cancelled presses, a lost window focus, a press dragged into the
+  // card, and text selected inside the card and released outside never
+  // dismiss it. Links, buttons and other overlays keep their own behaviour.
+  function isCardBackdrop(target, event) {
+    return (
       state.route === "card" &&
       els.docViewer.hidden &&
       target instanceof Element &&
@@ -7017,12 +7038,35 @@ function startApp() {
       !(
         window.innerWidth > document.documentElement.clientWidth &&
         event.clientX >= document.documentElement.clientWidth
-      );
+      )
+    );
+  }
+  let outerPress = false;
+  document.addEventListener("pointerdown", (event) => {
+    outerPress =
+      event.button === 0 &&
+      event.isPrimary !== false &&
+      isCardBackdrop(event.target, event);
   });
-  document.addEventListener("click", () => {
+  // Releasing over the card is not a backdrop click, even if the browser
+  // dispatches the following click on the press/release common ancestor. The
+  // reverse drag never armed the press, because it started inside the card.
+  document.addEventListener("pointerup", (event) => {
+    if (!outerPress) return;
+    if (event.button !== 0 || !isCardBackdrop(event.target, event)) {
+      outerPress = false;
+    }
+  });
+  document.addEventListener("pointercancel", () => {
+    outerPress = false;
+  });
+  window.addEventListener("blur", () => {
+    outerPress = false;
+  });
+  document.addEventListener("click", (event) => {
     if (!outerPress) return;
     outerPress = false;
-    if (state.route !== "card" || !els.docViewer.hidden) return;
+    if (event.button !== 0 || !isCardBackdrop(event.target, event)) return;
     closeCardPage();
   });
 

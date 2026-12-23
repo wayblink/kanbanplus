@@ -371,6 +371,40 @@ async function main() {
     /* ---------------------------- assertions ---------------------------- */
 
     const report = [];
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const pageToken = new URL(url).searchParams.get("token") ?? "";
+    const apiUrl = (path) => {
+      const endpoint = new URL(path, url);
+      if (pageToken) endpoint.searchParams.set("token", pageToken);
+      return endpoint;
+    };
+    const waitUntil = async (probe, timeoutMs = 6000) => {
+      const deadline = Date.now() + timeoutMs;
+      let value = await probe();
+      while (!value && Date.now() < deadline) {
+        await pause(100);
+        value = await probe();
+      }
+      return value;
+    };
+    const readFilterUi = async () =>
+      JSON.parse(
+        await cdp.evaluate(`JSON.stringify({
+          q: document.getElementById("filter-q").value,
+          project: document.getElementById("filter-project").value,
+          subproject: document.getElementById("filter-subproject").value,
+          assignee: document.getElementById("filter-assignee").value,
+          reviewer: document.getElementById("filter-reviewer").value,
+          projectOptions: [...document.querySelectorAll("#filter-project option")].map((o) => o.value),
+          subprojectOptions: [...document.querySelectorAll("#filter-subproject option")].map((o) => o.value),
+          assigneeOptions: [...document.querySelectorAll("#filter-assignee option")].map((o) => o.value),
+          reviewerOptions: [...document.querySelectorAll("#filter-reviewer option")].map((o) => o.value),
+          cards: [...document.querySelectorAll(".card-title")].map((e) => e.textContent),
+          hash: window.location.hash,
+          boardVisible: document.querySelector("#board").hidden === false,
+          loading: Boolean(document.querySelector("#board .board-status")),
+        })`),
+      );
 
     // The home page is the board: a tool people open every day should not land
     // on its own manual.
@@ -786,6 +820,117 @@ async function main() {
       `insideStayed=${clickInsideStayed} · closed=${outsideClosed} · project=${restoredAfterOutside.project} · subproject=${restoredAfterOutside.subproject} · cards=${restoredAfterOutside.cards.join("/")} · hash=${restoredAfterOutside.hash}`,
     ]);
 
+    // A dismissal is a primary-button click that starts and ends on the
+    // background. Cancel, blur, right-click and either direction of a drag
+    // across the card edge must leave the card open.
+    const pointer = (type, x, y, button = "left") =>
+      cdp.send("Input.dispatchMouseEvent", {
+        type,
+        x,
+        y,
+        button,
+        buttons: type === "mouseReleased" ? 0 : button === "right" ? 2 : 1,
+        clickCount: type === "mouseMoved" ? 0 : 1,
+      });
+    await cdp.clickCenter(".card");
+    const guardCardReady = await waitUntil(() =>
+      cdp.evaluate(
+        `document.querySelector('#card-page .dialog-head h2') !== null`,
+      ),
+    );
+    const guard = JSON.parse(
+      await cdp.evaluate(`JSON.stringify((() => {
+        const r = document.querySelector("#card-page").getBoundingClientRect();
+        const wideLeft = r.left >= innerWidth - r.right;
+        const bgX = wideLeft
+          ? Math.max(1, Math.floor(r.left / 2))
+          : innerWidth - Math.max(1, Math.floor((innerWidth - r.right) / 2));
+        const heading = document.querySelector("#card-page .dialog-head h2").getBoundingClientRect();
+        return {
+          bgX,
+          bgY: Math.round(innerHeight / 2),
+          cardX: heading.left + heading.width / 2,
+          cardY: heading.top + heading.height / 2,
+        };
+      })())`),
+    );
+    const cardStillOpen = async () =>
+      cdp.evaluate(
+        `window.location.hash.startsWith('#/card/') && getComputedStyle(document.querySelector('#card-page')).display !== 'none'`,
+      );
+    const clickBackground = async () =>
+      cdp.evaluate(`(() => {
+        const el = document.elementFromPoint(${guard.bgX}, ${guard.bgY});
+        el?.dispatchEvent(new MouseEvent("click", {
+          bubbles: true,
+          button: 0,
+          clientX: ${guard.bgX},
+          clientY: ${guard.bgY},
+        }));
+      })()`);
+
+    await pointer("mousePressed", guard.bgX, guard.bgY);
+    await cdp.evaluate(
+      `document.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true }))`,
+    );
+    await pointer("mouseReleased", guard.bgX, guard.bgY);
+    await pause(150);
+    await clickBackground();
+    const afterCancel = await cardStillOpen();
+
+    await pointer("mousePressed", guard.bgX, guard.bgY);
+    await cdp.evaluate(`window.dispatchEvent(new Event("blur"))`);
+    await pointer("mouseReleased", guard.bgX, guard.bgY);
+    await pause(150);
+    await clickBackground();
+    const afterBlur = await cardStillOpen();
+
+    await cdp.evaluate(
+      `window.addEventListener("contextmenu", (event) => event.preventDefault(), { once: true })`,
+    );
+    await pointer("mousePressed", guard.bgX, guard.bgY, "right");
+    await pointer("mouseReleased", guard.bgX, guard.bgY, "right");
+    await pause(150);
+    const afterRightClick = await cardStillOpen();
+
+    await pointer("mousePressed", guard.bgX, guard.bgY);
+    await pointer("mouseMoved", guard.cardX, guard.cardY);
+    await pointer("mouseReleased", guard.cardX, guard.cardY);
+    await pause(150);
+    const afterBackgroundToCard = await cardStillOpen();
+
+    // Selecting text inside the card and releasing over the margin is not a
+    // click on the background.
+    await pointer("mousePressed", guard.cardX, guard.cardY);
+    await pointer("mouseMoved", guard.bgX, guard.bgY);
+    await pointer("mouseReleased", guard.bgX, guard.bgY);
+    await pause(150);
+    const afterCardToBackground = await cardStillOpen();
+
+    await cdp.clickPoint(guard.bgX, guard.bgY);
+    let afterNormalClose = { onBoard: false, hash: "" };
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      afterNormalClose = JSON.parse(
+        await cdp.evaluate(`JSON.stringify({
+          onBoard: getComputedStyle(document.querySelector('#card-page')).display === 'none' && document.querySelector('#board').hidden === false,
+          hash: window.location.hash,
+        })`),
+      );
+      if (afterNormalClose.onBoard) break;
+      await pause(100);
+    }
+    report.push([
+      "only a primary click that starts and ends on the background closes the card",
+      guardCardReady &&
+        afterCancel &&
+        afterBlur &&
+        afterRightClick &&
+        afterBackgroundToCard &&
+        afterCardToBackground &&
+        afterNormalClose.onBoard,
+      `cancel=${afterCancel} · blur=${afterBlur} · right=${afterRightClick} · bg→card=${afterBackgroundToCard} · card→bg=${afterCardToBackground} · normalClose=${afterNormalClose.onBoard}`,
+    ]);
+
     // The browser's own Back button must restore the same filtered board.
     await cdp.clickCenter(".card");
     let backCardReady = false;
@@ -825,6 +970,58 @@ async function main() {
       `onBoard=${afterBack.onBoard} · project=${afterBack.project} · subproject=${afterBack.subproject} · hash=${afterBack.hash}`,
     ]);
 
+    // Backing out of the card drops its recorded return target. A Forward
+    // visit that does not call openCard() must return to the board as it is
+    // now, not to the filter from the earlier open.
+    await cdp.evaluate(`(() => {
+      const s = document.getElementById("filter-project");
+      s.value = "";
+      s.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    let beforeForward = await readFilterUi();
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (
+        beforeForward.hash === "#/board" &&
+        beforeForward.cards.length === 12 &&
+        !beforeForward.loading
+      ) {
+        break;
+      }
+      await pause(100);
+      beforeForward = await readFilterUi();
+    }
+    await cdp.evaluate("history.forward()");
+    const forwardCardReady = await waitUntil(() =>
+      cdp.evaluate(
+        `window.location.hash.startsWith("#/card/") && document.querySelector('#card-page .dialog-head h2') !== null`,
+      ),
+    );
+    await cdp.clickPoint(guard.bgX, guard.bgY);
+    let afterForwardClose = await readFilterUi();
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (
+        afterForwardClose.boardVisible &&
+        afterForwardClose.hash === "#/board" &&
+        afterForwardClose.cards.length === 12 &&
+        !afterForwardClose.loading
+      ) {
+        break;
+      }
+      await pause(100);
+      afterForwardClose = await readFilterUi();
+    }
+    report.push([
+      "a forward-revisited card does not reuse the previous open's return filter",
+      beforeForward.hash === "#/board" &&
+        beforeForward.cards.length === 12 &&
+        forwardCardReady &&
+        afterForwardClose.boardVisible &&
+        afterForwardClose.hash === "#/board" &&
+        afterForwardClose.project === "" &&
+        afterForwardClose.cards.length === 12,
+      `beforeForward=${beforeForward.hash} (${beforeForward.cards.length} cards) · forwardCard=${forwardCardReady} · returned=${afterForwardClose.hash} (${afterForwardClose.cards.length} cards) · project=${afterForwardClose.project}`,
+    ]);
+
     // clear it again so the rest of the check sees the whole board; changing
     // the project also resets the direction.
     await cdp.evaluate(`(() => {
@@ -840,6 +1037,143 @@ async function main() {
       "changing the project clears the direction filter",
       reset === "",
       `subproject=${JSON.stringify(reset)}`,
+    ]);
+
+    /* ------------------------- deep-linked filters ------------------------ */
+
+    // A dedicated card carries all four dropdown values plus a search term, so
+    // the reload below can assert every filter at once. The delete regression
+    // removes it again, leaving the rest of the fixture unchanged.
+    const filterTargetTitle = "reload: filter target";
+    const filterTarget = await fetch(apiUrl("/api/cards"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: filterTargetTitle,
+        project: "web",
+        subproject: "checkout",
+        assignee: "alice",
+        reviewer: "bob",
+      }),
+    }).then((response) => response.json());
+    if (!filterTarget?.card?.id) {
+      throw new Error(
+        `could not seed the deep-link filter card: ${JSON.stringify(filterTarget)}`,
+      );
+    }
+    const filterHash =
+      "#/board?q=reload&project=web&subproject=checkout&assignee=alice&reviewer=bob";
+
+    await cdp.send("Page.navigate", { url: `${url}${filterHash}` });
+    await pause(300);
+    // A real reload starts with empty cards and projects: this is the cold-load
+    // path that used to drop four filters before the first board request.
+    await cdp.send("Page.reload");
+    await pause(500);
+    let reloadedFilters = await readFilterUi();
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (!reloadedFilters.loading && reloadedFilters.cards.length > 0) break;
+      await pause(100);
+      reloadedFilters = await readFilterUi();
+    }
+    report.push([
+      "a cold reload keeps every filter, its selected option and the result",
+      reloadedFilters.q === "reload" &&
+        reloadedFilters.project === "web" &&
+        reloadedFilters.subproject === "checkout" &&
+        reloadedFilters.assignee === "alice" &&
+        reloadedFilters.reviewer === "bob" &&
+        reloadedFilters.projectOptions.includes("web") &&
+        reloadedFilters.subprojectOptions.includes("checkout") &&
+        reloadedFilters.assigneeOptions.includes("alice") &&
+        reloadedFilters.reviewerOptions.includes("bob") &&
+        reloadedFilters.cards.length === 1 &&
+        reloadedFilters.cards[0] === filterTargetTitle &&
+        reloadedFilters.hash === filterHash &&
+        reloadedFilters.boardVisible,
+      `q=${reloadedFilters.q} · project=${reloadedFilters.project} · subproject=${reloadedFilters.subproject} · assignee=${reloadedFilters.assignee} · reviewer=${reloadedFilters.reviewer} · cards=${reloadedFilters.cards.join("/")} · hash=${reloadedFilters.hash}`,
+    ]);
+
+    // Delete that only match through the card page. Its filters must survive
+    // the empty result, with the four selects still showing the chosen values.
+    await cdp.clickCenter(".card");
+    const filterCardReady = await waitUntil(() =>
+      cdp.evaluate(
+        `document.querySelector('#card-page .dialog-head h2')?.textContent?.includes(${JSON.stringify(filterTargetTitle)}) ?? false`,
+      ),
+    );
+    await cdp.evaluate(`(() => {
+      window.__browserCheckConfirm = window.confirm;
+      window.confirm = () => true;
+    })()`);
+    await cdp.clickCenter("#card-page .actions button.danger");
+    await pause(400);
+    await cdp.evaluate(`(() => {
+      if (window.__browserCheckConfirm) window.confirm = window.__browserCheckConfirm;
+      delete window.__browserCheckConfirm;
+    })()`);
+    let emptiedFilters = await readFilterUi();
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (
+        emptiedFilters.boardVisible &&
+        !emptiedFilters.loading &&
+        emptiedFilters.cards.length === 0 &&
+        emptiedFilters.hash.startsWith("#/board")
+      ) {
+        break;
+      }
+      await pause(100);
+      emptiedFilters = await readFilterUi();
+    }
+    report.push([
+      "deleting the only match keeps every filter and shows an empty result",
+      filterCardReady &&
+        emptiedFilters.q === "reload" &&
+        emptiedFilters.project === "web" &&
+        emptiedFilters.subproject === "checkout" &&
+        emptiedFilters.assignee === "alice" &&
+        emptiedFilters.reviewer === "bob" &&
+        emptiedFilters.projectOptions.includes("web") &&
+        emptiedFilters.subprojectOptions.includes("checkout") &&
+        emptiedFilters.assigneeOptions.includes("alice") &&
+        emptiedFilters.reviewerOptions.includes("bob") &&
+        emptiedFilters.cards.length === 0 &&
+        emptiedFilters.hash === filterHash &&
+        emptiedFilters.boardVisible,
+      `cardOpen=${filterCardReady} · q=${emptiedFilters.q} · project=${emptiedFilters.project} · subproject=${emptiedFilters.subproject} · assignee=${emptiedFilters.assignee} · reviewer=${emptiedFilters.reviewer} · cards=${emptiedFilters.cards.join("/")} · hash=${emptiedFilters.hash}`,
+    ]);
+
+    // Clearing by hand brings the whole board back.
+    await cdp.evaluate(`(() => {
+      const choose = (id, value, type) => {
+        const el = document.getElementById(id);
+        el.value = value;
+        el.dispatchEvent(new Event(type, { bubbles: true }));
+      };
+      choose("filter-project", "", "change");
+      choose("filter-subproject", "", "change");
+      choose("filter-assignee", "", "change");
+      choose("filter-reviewer", "", "change");
+      choose("filter-q", "", "input");
+    })()`);
+    let clearedFilters = await readFilterUi();
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (!clearedFilters.loading && clearedFilters.cards.length === 12) break;
+      await pause(100);
+      clearedFilters = await readFilterUi();
+    }
+    report.push([
+      "clearing the kept filters by hand restores the whole board",
+      clearedFilters.q === "" &&
+        clearedFilters.project === "" &&
+        clearedFilters.subproject === "" &&
+        clearedFilters.assignee === "" &&
+        clearedFilters.reviewer === "" &&
+        clearedFilters.projectOptions.includes("web") &&
+        clearedFilters.projectOptions.includes("api") &&
+        clearedFilters.cards.length === 12 &&
+        clearedFilters.hash === "#/board",
+      `q=${JSON.stringify(clearedFilters.q)} · project=${clearedFilters.project} · subproject=${clearedFilters.subproject} · assignee=${clearedFilters.assignee} · reviewer=${clearedFilters.reviewer} · cards=${clearedFilters.cards.length} · hash=${clearedFilters.hash}`,
     ]);
 
     /* --------------------- column height and preview ---------------------- */
@@ -1074,6 +1408,66 @@ async function main() {
         insights.bottomPanels === 0 &&
         insights.sourceChip === "No data",
       `done=${insights.pulseDone} · ${insights.pulseDots} scatter dots · ${insights.legendPills} legend pills · ${insights.bottomPanels} bottom panels · state=${insights.liveState} · title="${insights.liveTitle}" · source="${insights.sourceChip}"`,
+    ]);
+
+    // A scatter dot is a card link too: its open remembers Insights as the
+    // origin, so the background click returns to Insights instead of the board.
+    await cdp.clickCenter(".pulse-svg .scatter-dot");
+    const scatterCardReady = await waitUntil(() =>
+      cdp.evaluate(
+        `window.location.hash.startsWith("#/card/") && document.querySelector('#card-page .dialog-head h2') !== null`,
+      ),
+    );
+    const insightCardHash = await cdp.evaluate("window.location.hash");
+    const insightGutter = JSON.parse(
+      await cdp.evaluate(`JSON.stringify((() => {
+        const r = document.querySelector("#card-page").getBoundingClientRect();
+        const wideLeft = r.left >= innerWidth - r.right;
+        return {
+          x: wideLeft
+            ? Math.max(1, Math.floor(r.left / 2))
+            : innerWidth - Math.max(1, Math.floor((innerWidth - r.right) / 2)),
+          y: Math.round(innerHeight / 2),
+        };
+      })())`),
+    );
+    await cdp.clickPoint(insightGutter.x, insightGutter.y);
+    let afterInsightsCard = {
+      hash: "",
+      insightsVisible: false,
+      boardHidden: false,
+      active: "",
+      cardHidden: false,
+    };
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      afterInsightsCard = JSON.parse(
+        await cdp.evaluate(`JSON.stringify({
+          hash: window.location.hash,
+          insightsVisible: getComputedStyle(document.querySelector("#insights")).display !== "none",
+          boardHidden: getComputedStyle(document.querySelector("#board")).display === "none",
+          active: document.querySelector(".nav-link.active")?.dataset.route ?? "",
+          cardHidden: getComputedStyle(document.querySelector("#card-page")).display === "none",
+        })`),
+      );
+      if (
+        afterInsightsCard.hash === "#/insights" &&
+        afterInsightsCard.insightsVisible
+      )
+        break;
+      await pause(100);
+    }
+    // Let the returning Insights load settle before the legend interaction below.
+    await pause(500);
+    report.push([
+      "a card opened from an insights scatter dot closes back to insights",
+      scatterCardReady &&
+        insightCardHash.startsWith("#/card/") &&
+        afterInsightsCard.hash === "#/insights" &&
+        afterInsightsCard.insightsVisible &&
+        afterInsightsCard.boardHidden &&
+        afterInsightsCard.active === "insights" &&
+        afterInsightsCard.cardHidden,
+      `card=${insightCardHash} · back=${afterInsightsCard.hash} · visible=${afterInsightsCard.insightsVisible} · boardHidden=${afterInsightsCard.boardHidden} · active=${afterInsightsCard.active}`,
     ]);
 
     // Clicking a scatter legend pill hides its dots, and clicking again restores them.
