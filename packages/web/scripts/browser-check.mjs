@@ -397,6 +397,7 @@ async function main() {
           q: document.getElementById("filter-q").value,
           project: document.getElementById("filter-project").value,
           subproject: document.getElementById("filter-subproject").value,
+          subprojectDisabled: document.getElementById("filter-subproject").disabled,
           assignee: document.getElementById("filter-assignee").value,
           reviewer: document.getElementById("filter-reviewer").value,
           projectOptions: [...document.querySelectorAll("#filter-project option")].map((o) => o.value),
@@ -694,6 +695,16 @@ async function main() {
       `${all.cards.length} cards · ${all.scopes.length} scopes · options=${all.options.join("/")}`,
     ]);
 
+    const initialSubproject = await readFilterUi();
+    report.push([
+      "subproject filter is disabled until a project is chosen",
+      initialSubproject.subprojectDisabled &&
+        initialSubproject.subproject === "" &&
+        initialSubproject.subprojectOptions.length === 1 &&
+        initialSubproject.subprojectOptions[0] === "",
+      `disabled=${initialSubproject.subprojectDisabled} · subproject=${JSON.stringify(initialSubproject.subproject)} · options=${initialSubproject.subprojectOptions.join("/")}`,
+    ]);
+
     await cdp.evaluate(`(() => {
       const s = document.getElementById("filter-project");
       s.value = "web";
@@ -723,6 +734,7 @@ async function main() {
         await cdp.evaluate(`JSON.stringify({
           options: [...document.querySelectorAll("#filter-subproject option")].map((o) => o.textContent),
           value: document.getElementById("filter-subproject").value,
+          disabled: document.getElementById("filter-subproject").disabled,
           cards: [...document.querySelectorAll(".card-title")].map((e) => e.textContent),
         })`),
       );
@@ -754,6 +766,17 @@ async function main() {
       "active board filters are carried in the hash",
       scopedHash === "#/board?project=web&subproject=checkout",
       `hash=${scopedHash}`,
+    ]);
+    report.push([
+      "choosing a project enables only its directions and narrows the result",
+      directions.disabled === false &&
+        directions.value === "" &&
+        directions.options.length === 2 &&
+        directions.options.includes("checkout") &&
+        directionOnly.cards.length === 1 &&
+        directionOnly.cards[0] === "project: web card" &&
+        scopedHash === "#/board?project=web&subproject=checkout",
+      `disabled=${directions.disabled} · options=${directions.options.join("/")} · cards=${directionOnly.cards.join("/")} · hash=${scopedHash}`,
     ]);
 
     // Clicking the empty space around a card is a way back, and the board it
@@ -1068,15 +1091,68 @@ async function main() {
       s.value = "";
       s.dispatchEvent(new Event("change", { bubbles: true }));
     })()`);
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    const reset = await cdp.evaluate(
-      `document.getElementById("filter-subproject").value`,
-    );
+    let anyProjectSubproject = await readFilterUi();
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (
+        anyProjectSubproject.hash === "#/board" &&
+        anyProjectSubproject.cards.length === 12 &&
+        !anyProjectSubproject.loading
+      ) {
+        break;
+      }
+      await pause(100);
+      anyProjectSubproject = await readFilterUi();
+    }
+    const reset = anyProjectSubproject.subproject;
     report.push([
       "changing the project clears the direction filter",
       reset === "",
       `subproject=${JSON.stringify(reset)}`,
     ]);
+
+    // A project without any direction has nothing to pick, so the direction
+    // control stays disabled and no stale value is carried into the hash.
+    await cdp.evaluate(`(() => {
+      const s = document.getElementById("filter-project");
+      s.value = "api";
+      s.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    let apiSubproject = await readFilterUi();
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (
+        apiSubproject.hash === "#/board?project=api" &&
+        apiSubproject.cards.includes("project: api card") &&
+        !apiSubproject.cards.includes("project: web card") &&
+        !apiSubproject.loading
+      ) {
+        break;
+      }
+      await pause(100);
+      apiSubproject = await readFilterUi();
+    }
+    report.push([
+      "any project or a directionless project leaves no selectable or orphan subproject",
+      anyProjectSubproject.subproject === "" &&
+        anyProjectSubproject.subprojectDisabled &&
+        anyProjectSubproject.subprojectOptions.length === 1 &&
+        anyProjectSubproject.hash === "#/board" &&
+        apiSubproject.subproject === "" &&
+        apiSubproject.subprojectDisabled &&
+        apiSubproject.subprojectOptions.length === 1 &&
+        apiSubproject.hash === "#/board?project=api" &&
+        apiSubproject.cards.includes("project: api card") &&
+        !apiSubproject.cards.includes("project: web card"),
+      `any=${JSON.stringify(anyProjectSubproject.subproject)}/${anyProjectSubproject.subprojectDisabled}/${anyProjectSubproject.hash} · api=${JSON.stringify(apiSubproject.subproject)}/${apiSubproject.subprojectDisabled}/${apiSubproject.hash} · cards=${apiSubproject.cards.join("/")}`,
+    ]);
+    await cdp.evaluate(`(() => {
+      const s = document.getElementById("filter-project");
+      s.value = "";
+      s.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await waitUntil(async () => {
+      const ui = await readFilterUi();
+      return ui.hash === "#/board" && ui.cards.length === 12 && !ui.loading;
+    });
 
     /* ------------------------- deep-linked filters ------------------------ */
 
@@ -1255,6 +1331,35 @@ async function main() {
         clearedFilters.cards.length === 12 &&
         clearedFilters.hash === "#/board",
       `q=${JSON.stringify(clearedFilters.q)} · project=${clearedFilters.project} · subproject=${clearedFilters.subproject} · assignee=${clearedFilters.assignee} · reviewer=${clearedFilters.reviewer} · cards=${clearedFilters.cards.length} · hash=${clearedFilters.hash}`,
+    ]);
+
+    // Opening a link with a direction but no project is not a valid scope. The
+    // reader gets the whole board, the control state is cleared, and the URL
+    // is normalized instead of keeping the orphan around for the next reload.
+    await cdp.send("Page.navigate", {
+      url: `${url}#/board?subproject=checkout`,
+    });
+    let orphanSubproject = await readFilterUi();
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (
+        orphanSubproject.hash === "#/board" &&
+        orphanSubproject.cards.length === 12 &&
+        !orphanSubproject.loading
+      ) {
+        break;
+      }
+      await pause(100);
+      orphanSubproject = await readFilterUi();
+    }
+    report.push([
+      "an orphaned subproject deep link falls back to the whole board and normalizes the hash",
+      orphanSubproject.project === "" &&
+        orphanSubproject.subproject === "" &&
+        orphanSubproject.subprojectDisabled &&
+        orphanSubproject.subprojectOptions.length === 1 &&
+        orphanSubproject.cards.length === 12 &&
+        orphanSubproject.hash === "#/board",
+      `project=${JSON.stringify(orphanSubproject.project)} · subproject=${JSON.stringify(orphanSubproject.subproject)} · disabled=${orphanSubproject.subprojectDisabled} · cards=${orphanSubproject.cards.length} · hash=${orphanSubproject.hash}`,
     ]);
 
     /* --------------------- column height and preview ---------------------- */

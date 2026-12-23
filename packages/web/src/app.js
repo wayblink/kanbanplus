@@ -171,12 +171,32 @@ export function cardReturnHashFromHistory(historyState, fallback) {
  */
 export function boardFilterHash(filter = {}) {
   const params = new URLSearchParams();
+  const project = String(filter.project ?? "");
   for (const key of ["q", "project", "subproject", "assignee", "reviewer"]) {
+    // A direction only exists inside a project. Never write an orphan into a
+    // shareable link, even if a caller hands us one.
+    if (key === "subproject" && project === "") continue;
     const value = String(filter[key] ?? "");
     if (value !== "") params.set(key, value);
   }
   const query = params.toString();
   return query ? `#/board?${query}` : "#/board";
+}
+
+/**
+ * Directions available under the selected project.
+ *
+ * A subproject is scoped to its repository, so choosing none offers no
+ * directions: without a project there is no scope the UI or API can honor.
+ */
+export function subprojectOptions(cards, project = "") {
+  if (!project) return [];
+  const names = new Set();
+  for (const card of cards) {
+    if (!card.subproject || card.project !== project) continue;
+    names.add(card.subproject);
+  }
+  return [...names].sort();
 }
 
 /**
@@ -1781,6 +1801,7 @@ export const I18N = {
     "priority.low": "low",
     "filter.anyProject": "any project",
     "filter.anySubproject": "any subproject",
+    "filter.subprojectFirst": "Pick a project first",
     "filter.anyAssignee": "any assignee",
     "filter.anyReviewer": "any reviewer",
     "card.reviewer": "reviewer:",
@@ -2094,6 +2115,7 @@ export const I18N = {
     "priority.low": "低",
     "filter.anyProject": "全部项目",
     "filter.anySubproject": "全部子项目",
+    "filter.subprojectFirst": "先选项目",
     "filter.anyAssignee": "全部负责人",
     "filter.anyReviewer": "全部审查者",
     "card.reviewer": "审查：",
@@ -3153,8 +3175,9 @@ function startApp() {
    */
   function syncBoardDeepLink() {
     const params = hashParams();
-    const project = params.get("project");
-    state.filter.project = project ?? "";
+    const project = params.get("project") ?? "";
+    const orphanSubproject = project === "" && params.has("subproject");
+    state.filter.project = project;
     const subproject = params.get("subproject");
     // A direction without a repository is not a scope.
     state.filter.subproject = project ? (subproject ?? "") : "";
@@ -3162,6 +3185,14 @@ function startApp() {
     state.filter.assignee = params.get("assignee") ?? "";
     state.filter.reviewer = params.get("reviewer") ?? "";
     els.filterQ.value = state.filter.q;
+    // Rewrite a hand-edited or stale `#/board?subproject=…` link once, so a
+    // reload or a copied URL cannot bring the orphan back.
+    if (orphanSubproject && state.route === "board") {
+      const next = boardFilterHash(state.filter);
+      if (window.location.hash !== next) {
+        window.history.replaceState(null, "", next);
+      }
+    }
   }
 
   /**
@@ -3507,7 +3538,11 @@ function startApp() {
       if (state.route === "board" && state.filter.project) {
         params.set("project", state.filter.project);
       }
-      if (state.route === "board" && state.filter.subproject) {
+      if (
+        state.route === "board" &&
+        state.filter.project &&
+        state.filter.subproject
+      ) {
         params.set("subproject", state.filter.subproject);
       }
       const board = await api(`/api/board?${params}`);
@@ -4080,11 +4115,18 @@ function startApp() {
       state.projects.length > 0 ? state.projects : projectOptions(state.cards),
       t("filter.anyProject"),
     );
+    const project = state.filter.project;
+    // A direction without a project cannot be selected or sent. Clearing it
+    // here keeps even a stale caller from leaving an orphan in the control.
+    if (project === "") state.filter.subproject = "";
+    const subprojects = subprojectOptions(state.cards, project);
     fillSelect(
       els.filterSubproject,
-      subprojectOptions(state.cards, state.filter.project),
-      t("filter.anySubproject"),
+      subprojects,
+      project === "" ? t("filter.subprojectFirst") : t("filter.anySubproject"),
     );
+    els.filterSubproject.disabled =
+      project === "" || (subprojects.length === 0 && !state.filter.subproject);
     fillSelect(
       els.filterAssignee,
       actorOptions(state.cards, "assignee"),
@@ -4101,22 +4143,6 @@ function startApp() {
   function projectOptions(cards) {
     const names = new Set();
     for (const card of cards) if (card.project) names.add(card.project);
-    return [...names].sort();
-  }
-
-  /**
-   * Directions available under the selected project.
-   *
-   * A subproject is scoped to its repository, so choosing a project narrows
-   * the list; choosing none offers every direction on the board.
-   */
-  function subprojectOptions(cards, project = "") {
-    const names = new Set();
-    for (const card of cards) {
-      if (!card.subproject) continue;
-      if (project && card.project !== project) continue;
-      names.add(card.subproject);
-    }
     return [...names].sort();
   }
 

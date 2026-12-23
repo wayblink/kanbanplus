@@ -49,6 +49,7 @@ import {
   searchQuery,
   shortDate,
   stackedTotals,
+  subprojectOptions,
   tickIndices,
 } from "../src/app.js";
 
@@ -1556,7 +1557,11 @@ describe("card links", () => {
   it("leaves empty filters out of the board link", () => {
     expect(boardFilterHash({ project: "", reviewer: "" })).toBe("#/board");
     expect(boardFilterHash({ project: "", subproject: "checkout" })).toBe(
-      "#/board?subproject=checkout",
+      "#/board",
+    );
+    expect(boardFilterHash({ subproject: "checkout" })).toBe("#/board");
+    expect(boardFilterHash({ project: "web", subproject: "checkout" })).toBe(
+      "#/board?project=web&subproject=checkout",
     );
   });
 });
@@ -1635,6 +1640,28 @@ describe("filterSelectView", () => {
       options: ["web"],
       selected: "",
     });
+  });
+});
+
+describe("subprojectOptions", () => {
+  const cards = [
+    card({ id: 1, project: "web", subproject: "checkout" }),
+    card({ id: 2, project: "web", subproject: "billing" }),
+    card({ id: 3, project: "web", subproject: "checkout" }),
+    card({ id: 4, project: "api", subproject: "auth" }),
+    card({ id: 5, project: "api" }),
+    card({ id: 6, project: "web" }),
+  ];
+
+  it("offers no directions until a project is chosen", () => {
+    expect(subprojectOptions(cards, "")).toEqual([]);
+    expect(subprojectOptions(cards)).toEqual([]);
+  });
+
+  it("offers only the chosen project's directions, sorted and unique", () => {
+    expect(subprojectOptions(cards, "web")).toEqual(["billing", "checkout"]);
+    expect(subprojectOptions(cards, "api")).toEqual(["auth"]);
+    expect(subprojectOptions(cards, "missing")).toEqual([]);
   });
 });
 
