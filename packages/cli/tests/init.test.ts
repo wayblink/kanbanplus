@@ -585,6 +585,8 @@ describe("the pi extension stays in step with the CLI", () => {
       "doctor",
       "user",
       "migrate",
+      // heartbeat publishes local runtime telemetry; it is not a board verb.
+      "heartbeat",
       "login",
       "logout",
       "help",
