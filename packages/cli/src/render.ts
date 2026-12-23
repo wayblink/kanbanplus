@@ -251,24 +251,21 @@ function commandPrefix(hints: CommandHints | undefined): string {
 }
 
 /**
- * ASCII control characters cannot survive a shell-ready flag. Sanitizing them
- * to spaces would print an executable command aimed at a different path, so
- * hints containing any of them fall back to prose guidance.
+ * A selector value is only safe to replay in an executable command when the
+ * terminal will print it exactly as selected. `sanitizeTerminalText` removes
+ * control characters (including C1 and bidi overrides), so anything it would
+ * rewrite falls back to prose guidance: an executable command built from the
+ * rewritten value could silently target a different board.
  */
-function hasControlCharacters(value: string | undefined): boolean {
-  if (value === undefined) return false;
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
+function survivesTerminalSanitizing(value: string | undefined): boolean {
+  return value === undefined || sanitizeTerminalText(value) === value;
 }
 
 /** Whether hints may name executable `ukb` commands at all. */
 function canRepeatCommands(hints: CommandHints | undefined): boolean {
   if (hints?.secretConnection === true) return false;
-  return ![hints?.dir, hints?.server, hints?.storage].some(
-    hasControlCharacters,
+  return [hints?.dir, hints?.server, hints?.storage].every(
+    survivesTerminalSanitizing,
   );
 }
 

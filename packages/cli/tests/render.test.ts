@@ -256,6 +256,63 @@ describe("command hints", () => {
       formatMine([], "codex", undefined, undefined, { storage: "jsonl\n" }),
     ).not.toContain("ukb ");
   });
+
+  it("withholds commands when terminal sanitizing would rewrite a selector", () => {
+    const card = makeCard({ state: "todo", assignee: null });
+    // C1 controls and bidi overrides are removed by sanitizeTerminalText. If
+    // they were echoed anyway, the command would target a different path than
+    // the one actually selected.
+    for (const dir of [
+      "/some/board\u0085data",
+      "/some/board\u009cdata",
+      "/some/board\u202edata",
+    ]) {
+      const hints = { dir } as const;
+      const outputs = [
+        formatProjects([], hints),
+        formatProjects(
+          [
+            {
+              project: "web",
+              someday: 0,
+              todo: 1,
+              doing: 0,
+              review: 0,
+              done: 0,
+            },
+          ],
+          hints,
+        ),
+        formatMine(
+          [],
+          "codex",
+          undefined,
+          { allCards: [card], project: "web" },
+          hints,
+        ),
+        formatMine([card], "codex", undefined, undefined, hints),
+        formatProjectOpen({ project: "web", allCards: [card], hints }),
+        formatProjectOpen({ project: "web", allCards: [], hints }),
+      ];
+      for (const output of outputs) {
+        expect(output).not.toContain("ukb ");
+        expect(output).not.toContain("--dir");
+        expect(output).not.toContain("/some/boarddata");
+        expect(output).toContain("current connection options");
+      }
+    }
+
+    expect(
+      formatMine([], "codex", undefined, undefined, {
+        server: "https://board.example\u0085copy",
+      }),
+    ).not.toContain("ukb ");
+    expect(
+      formatMine([], "codex", undefined, undefined, {
+        storage: "jsonl\u202ecopy",
+      }),
+    ).not.toContain("ukb ");
+  });
 });
 
 describe("formatCard", () => {
