@@ -578,6 +578,213 @@ describe.each(sharedLogs)("revision guard interleaving (%s)", (_name, open) => {
   });
 });
 
+describe.each(sharedLogs)(
+  "relation guards inside the append transaction (%s)",
+  (_name, open) => {
+    /** Umbrella in doing with one child still in todo. */
+    async function umbrellaPair() {
+      const log = new GatedEventLog(open());
+      const writer = new Kanban({ log });
+      const other = new Kanban({ log });
+      const parent = (await writer.add({ title: "epic" }, human)).card;
+      const child = (await writer.add({ title: "part" }, human)).card;
+      await writer.parent(child.id, parent.id, human, "cli");
+      await writer.claim(parent.id, human, "cli");
+      return { log, writer, other, parent, child };
+    }
+
+    it("refuses an umbrella done when its last child is reopened before the append", async () => {
+      const { log, writer, other, parent, child } = await umbrellaPair();
+      await writer.claim(child.id, human, "cli");
+      await writer.done(child.id, human, "cli");
+      const before = (await writer.card(parent.id))!;
+      const gate = log.holdNext("card.moved");
+      const finishing = writer.done(parent.id, human, "cli", {
+        expectedRevision: before.revision,
+      });
+      await gate.reached;
+      const pausedEvents = (await writer.events()).map((event) => event.id);
+
+      // The child's reopen does not touch the umbrella's own revision, so only
+      // a fresh replay inside the append transaction can see it.
+      expect((await other.reopen(child.id, human, "cli")).card.state).toBe(
+        "todo",
+      );
+      gate.release();
+
+      await expectKanbanError(() => finishing, "invalid_state");
+      const afterParent = await writer.card(parent.id);
+      expect(afterParent?.state).toBe("doing");
+      expect(afterParent?.revision).toBe(before.revision);
+      expect((await writer.card(child.id))?.state).toBe("todo");
+      // Only the child's reopen landed; no `card.moved` for the umbrella.
+      expect((await writer.events()).map((event) => event.id)).toEqual([
+        ...pausedEvents,
+        pausedEvents.length + 1,
+      ]);
+      expect(
+        (await writer.history(parent.id)).map((event) => event.type),
+      ).toEqual(["card.created", "card.moved"]);
+    });
+
+    it("refuses a claim when its finished blocker is reopened before the append", async () => {
+      const log = new GatedEventLog(open());
+      const writer = new Kanban({ log });
+      const other = new Kanban({ log });
+      const blocker = (await writer.add({ title: "upstream" }, human)).card;
+      const downstream = (
+        await writer.add(
+          { title: "downstream", blockedBy: [blocker.id] },
+          human,
+        )
+      ).card;
+      await writer.done(blocker.id, human, "cli");
+      const gate = log.holdNext("card.moved");
+      const claiming = writer.claim(downstream.id, human, "cli");
+      await gate.reached;
+      const pausedEvents = (await writer.events()).map((event) => event.id);
+
+      expect((await other.reopen(blocker.id, human, "cli")).card.state).toBe(
+        "todo",
+      );
+      gate.release();
+
+      await expectKanbanError(() => claiming, "invalid_state");
+      expect((await writer.card(downstream.id))?.state).toBe("todo");
+      expect((await writer.card(blocker.id))?.state).toBe("todo");
+      expect((await writer.events()).map((event) => event.id)).toEqual([
+        ...pausedEvents,
+        pausedEvents.length + 1,
+      ]);
+      expect(
+        (await writer.history(downstream.id)).map((event) => event.type),
+      ).toEqual(["card.created"]);
+    });
+
+    it("refuses a move into doing when its finished blocker is reopened before the append", async () => {
+      const log = new GatedEventLog(open());
+      const writer = new Kanban({ log });
+      const other = new Kanban({ log });
+      const blocker = (await writer.add({ title: "upstream" }, human)).card;
+      const downstream = (
+        await writer.add(
+          { title: "downstream", blockedBy: [blocker.id] },
+          human,
+        )
+      ).card;
+      await writer.done(blocker.id, human, "cli");
+      const gate = log.holdNext("card.moved");
+      const moving = writer.move(downstream.id, "doing", human, "cli", {
+        expectedRevision: downstream.revision,
+      });
+      await gate.reached;
+
+      expect((await other.reopen(blocker.id, human, "cli")).card.state).toBe(
+        "todo",
+      );
+      gate.release();
+
+      await expectKanbanError(() => moving, "invalid_state");
+      expect((await writer.card(downstream.id))?.state).toBe("todo");
+      expect(
+        (await writer.history(downstream.id)).map((event) => event.type),
+      ).toEqual(["card.created"]);
+    });
+
+    it("refuses to park an umbrella when a child enters doing before the append", async () => {
+      const { log, writer, other, parent, child } = await umbrellaPair();
+      const current = (await writer.card(parent.id))!;
+      const gate = log.holdNext("card.moved");
+      const parking = writer.move(parent.id, "todo", human, "cli", {
+        expectedRevision: current.revision,
+      });
+      await gate.reached;
+
+      expect((await other.claim(child.id, human, "cli")).card.state).toBe(
+        "doing",
+      );
+      gate.release();
+
+      await expectKanbanError(() => parking, "invalid_state");
+      expect((await writer.card(parent.id))?.state).toBe("doing");
+      expect((await writer.card(child.id))?.state).toBe("doing");
+      expect(
+        (await writer.history(parent.id)).map((event) => event.type),
+      ).toEqual(["card.created", "card.moved"]);
+    });
+
+    it("refuses a child claim when the umbrella is parked before the append", async () => {
+      const { log, writer, other, parent, child } = await umbrellaPair();
+      const gate = log.holdNext("card.moved");
+      const claiming = writer.claim(child.id, human, "cli");
+      await gate.reached;
+
+      expect(
+        (await other.move(parent.id, "todo", human, "cli")).card.state,
+      ).toBe("todo");
+      gate.release();
+
+      await expectKanbanError(() => claiming, "invalid_state");
+      expect((await writer.card(child.id))?.state).toBe("todo");
+      expect(
+        (await writer.history(child.id)).map((event) => event.type),
+      ).toEqual(["card.created", "card.parent_set"]);
+    });
+
+    it("refuses to attach a part when its umbrella finishes before the append", async () => {
+      const log = new GatedEventLog(open());
+      const writer = new Kanban({ log });
+      const other = new Kanban({ log });
+      const parent = (await writer.add({ title: "epic" }, human)).card;
+      const child = (await writer.add({ title: "part" }, human)).card;
+      await writer.claim(parent.id, human, "cli");
+      const gate = log.holdNext("card.parent_set");
+      const attaching = writer.parent(child.id, parent.id, human, "cli", {
+        expectedRevision: child.revision,
+      });
+      await gate.reached;
+
+      expect((await other.done(parent.id, human, "cli")).card.state).toBe(
+        "done",
+      );
+      gate.release();
+
+      await expectKanbanError(() => attaching, "invalid_state");
+      expect((await writer.card(child.id))?.parent).toBeNull();
+      expect((await writer.card(parent.id))?.state).toBe("done");
+      expect(
+        (await writer.history(child.id)).map((event) => event.type),
+      ).toEqual(["card.created"]);
+    });
+
+    it("refuses a dependency edge that closes a cycle before the append", async () => {
+      const log = new GatedEventLog(open());
+      const writer = new Kanban({ log });
+      const other = new Kanban({ log });
+      const a = (await writer.add({ title: "a" }, human)).card;
+      const b = (await writer.add({ title: "b" }, human)).card;
+      const gate = log.holdNext("card.dependency_added");
+      const first = writer.block(a.id, b.id, human, "cli");
+      await gate.reached;
+
+      // Each direction is acyclic on its own; together they are a cycle. The
+      // second check runs inside the append transaction, after the first
+      // writer has committed its direction.
+      expect(
+        (await other.block(b.id, a.id, human, "cli")).card.blockedBy,
+      ).toEqual([a.id]);
+      gate.release();
+
+      await expectKanbanError(() => first, "invalid_input");
+      expect((await writer.card(a.id))?.blockedBy).toEqual([]);
+      expect((await writer.card(b.id))?.blockedBy).toEqual([a.id]);
+      expect((await writer.history(a.id)).map((event) => event.type)).toEqual([
+        "card.created",
+      ]);
+    });
+  },
+);
+
 describe("shared stores (no daemon)", () => {
   it("shares a sqlite board across independent instances", async () => {
     const dir = tempDir();

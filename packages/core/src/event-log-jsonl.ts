@@ -10,7 +10,7 @@ import { dirname } from "node:path";
 import { StoredEventSchema } from "./schemas.js";
 import type { Event, NewEvent } from "./types.js";
 import {
-  assertExpectedCardRevision,
+  assertAppendAllowed,
   assertImportable,
   importBlockedByTarget,
   type AppendOptions,
@@ -52,7 +52,7 @@ export class JsonlEventLog implements EventLog {
     // JSONL appends still need the SQLite or PostgreSQL log; see the class
     // comment.)
     this.refresh();
-    assertExpectedCardRevision(this.events, options.expectedCardRevision);
+    assertAppendAllowed(this.events, options);
     const stored: Event[] = [];
     const lines: string[] = [];
     for (const row of rows) {

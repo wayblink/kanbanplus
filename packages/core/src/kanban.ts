@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { KanbanError } from "./errors.js";
 import type {
+  AppendOptions,
   EventLog,
   ImportEventsOptions,
   ImportSummary,
@@ -556,47 +557,11 @@ export class Kanban {
   ): Promise<MutationResult> {
     await this.projection.sync(this.log);
     const card = this.mustCard(id);
-    const parentCard = this.mustCard(parentId);
+    this.mustCard(parentId);
     const expectedRevision = this.checkRevision(card, options);
     this.assertCanModify(card, actor);
-    if (id === parentId) {
-      throw new KanbanError(
-        "invalid_input",
-        `card ${id} cannot be its own parent`,
-      );
-    }
     if (card.parent === parentId) return { card, events: [] };
-    // Walking up from the new parent has to reach the top without meeting the
-    // card being attached. A cycle would leave the pair with no root, so the
-    // derived progress could not be counted and `assertHierarchy` could not say
-    // which end has to move first.
-    const seen = new Set<number>();
-    let cursor: number | null = parentId;
-    while (cursor !== null && !seen.has(cursor)) {
-      if (cursor === id) {
-        throw new KanbanError(
-          "invalid_input",
-          `card ${id} cannot be a part of #${parentId} — #${parentId} is already inside it`,
-        );
-      }
-      seen.add(cursor);
-      cursor = this.projection.card(cursor)?.parent ?? null;
-    }
-    if (isInPlay(card.state) && parentCard.state !== "doing") {
-      throw new KanbanError(
-        "invalid_state",
-        `card ${id} is in ${card.state} and card ${parentId} is in ${parentCard.state} — a part cannot be in doing or review before its umbrella is in doing; move ${parentId} to doing first`,
-      );
-    }
-    if (
-      (parentCard.state === "review" || parentCard.state === "done") &&
-      card.state !== "done"
-    ) {
-      throw new KanbanError(
-        "invalid_state",
-        `card ${parentId} is in ${parentCard.state} — an umbrella cannot take on the unfinished card ${id} (${card.state})`,
-      );
-    }
+    this.assertParentAllowed(this.projection, id, parentId);
     return this.emit(
       {
         actor,
@@ -606,6 +571,7 @@ export class Kanban {
         payload: { parent: parentId },
       },
       expectedRevision,
+      (projection) => this.assertParentAllowed(projection, id, parentId),
     );
   }
 
@@ -790,19 +756,19 @@ export class Kanban {
       );
     }
     if (card.blockedBy.includes(upstreamId)) return { card, events: [] };
-    if (this.projection.isBlockedTransitively(upstreamId, successorId)) {
-      throw new KanbanError(
-        "invalid_input",
-        `making card ${successorId} wait on card ${upstreamId} would create a circular dependency`,
-      );
-    }
-    return this.emit({
-      actor,
-      source,
-      type: "card.dependency_added",
-      cardId: successorId,
-      payload: { blockedBy: upstreamId },
-    });
+    this.assertDependencyAllowed(this.projection, successorId, upstreamId);
+    return this.emit(
+      {
+        actor,
+        source,
+        type: "card.dependency_added",
+        cardId: successorId,
+        payload: { blockedBy: upstreamId },
+      },
+      undefined,
+      (projection) =>
+        this.assertDependencyAllowed(projection, successorId, upstreamId),
+    );
   }
 
   private async removeEdge(
@@ -851,16 +817,52 @@ export class Kanban {
     if (!stateChanges && !ownerChanges) {
       return { card, events: [] };
     }
+    // Fast path against the caller's view; the same check runs again inside
+    // the append transaction against a fresh replay, because a related card
+    // changing state does not bump this card's revision.
+    this.assertTransitionAllowed(this.projection, id, to);
+    return this.emit(
+      {
+        actor,
+        source,
+        type: "card.moved",
+        cardId: id,
+        payload: {
+          from: card.state,
+          to,
+          action,
+          ...(Object.keys(effective).length > 0 ? { patch: effective } : {}),
+        },
+      },
+      expectedRevision,
+      (projection) => this.assertTransitionAllowed(projection, id, to),
+    );
+  }
+
+  /**
+   * Everything a state transition must satisfy about the cards around it:
+   * unfinished blockers, and the parent/child contract. Evaluated against any
+   * projection so the storage-side guard can pass a fresh replay.
+   */
+  private assertTransitionAllowed(
+    projection: Projection,
+    id: number,
+    to: CardState,
+  ): void {
+    const card = projection.card(id);
+    if (!card) {
+      throw new KanbanError("card_not_found", `card ${id} not found`);
+    }
     // Starting work on a card whose blockers are unfinished would let someone
     // pick up work that is not actually ready. `done` is deliberately not
     // gated: a card must always be closable, or an irrelevant blocker becomes a
     // dead end with no way out.
     if (to === "doing") {
-      const open = this.projection.openBlockers(card);
+      const open = projection.openBlockers(card);
       if (open.length > 0) {
         const waiting = open
           .map((blockerId) => {
-            const blocker = this.projection.card(blockerId);
+            const blocker = projection.card(blockerId);
             return blocker
               ? `#${blockerId} (${blocker.state})`
               : `#${blockerId}`;
@@ -876,22 +878,7 @@ export class Kanban {
     }
     // An umbrella is the goal and its children are the parts of it, so the two
     // ends cannot disagree. See `assertHierarchy`.
-    this.assertHierarchy(card, to);
-    return this.emit(
-      {
-        actor,
-        source,
-        type: "card.moved",
-        cardId: id,
-        payload: {
-          from: card.state,
-          to,
-          action,
-          ...(Object.keys(effective).length > 0 ? { patch: effective } : {}),
-        },
-      },
-      expectedRevision,
-    );
+    this.assertHierarchy(projection, card, to);
   }
 
   /**
@@ -921,10 +908,13 @@ export class Kanban {
    * next move of either card is where it surfaces, and the message says which
    * end to move first.
    */
-  private assertHierarchy(card: Card, to: CardState): void {
-    const parent =
-      card.parent === null ? null : this.projection.card(card.parent);
-    const children = this.projection.childrenOf(card);
+  private assertHierarchy(
+    projection: Projection,
+    card: Card,
+    to: CardState,
+  ): void {
+    const parent = card.parent === null ? null : projection.card(card.parent);
+    const children = projection.childrenOf(card);
 
     if (parent && isInPlay(to) && parent.state !== "doing") {
       throw new KanbanError(
@@ -979,6 +969,96 @@ export class Kanban {
   }
 
   /**
+   * The parent/child contract checked when attaching a part: no cycles, and
+   * the pair's states have to agree. Evaluated against a supplied projection so
+   * the append can repeat it on a fresh replay — neither endpoint's revision
+   * tells us the other endpoint moved.
+   */
+  private assertParentAllowed(
+    projection: Projection,
+    id: number,
+    parentId: number,
+  ): void {
+    const card = projection.card(id);
+    const parentCard = projection.card(parentId);
+    if (!card) {
+      throw new KanbanError("card_not_found", `card ${id} not found`);
+    }
+    if (!parentCard) {
+      throw new KanbanError("card_not_found", `card ${parentId} not found`);
+    }
+    if (id === parentId) {
+      throw new KanbanError(
+        "invalid_input",
+        `card ${id} cannot be its own parent`,
+      );
+    }
+    // A concurrent attach (in either direction) must not slip a cycle past
+    // the caller's pre-check. Walking up from the new parent has to reach the
+    // top without meeting the card being attached.
+    const seen = new Set<number>();
+    let cursor: number | null = parentId;
+    while (cursor !== null && !seen.has(cursor)) {
+      if (cursor === id) {
+        throw new KanbanError(
+          "invalid_input",
+          `card ${id} cannot be a part of #${parentId} — #${parentId} is already inside it`,
+        );
+      }
+      seen.add(cursor);
+      cursor = projection.card(cursor)?.parent ?? null;
+    }
+    if (isInPlay(card.state) && parentCard.state !== "doing") {
+      throw new KanbanError(
+        "invalid_state",
+        `card ${id} is in ${card.state} and card ${parentId} is in ${parentCard.state} — a part cannot be in doing or review before its umbrella is in doing; move ${parentId} to doing first`,
+      );
+    }
+    if (
+      (parentCard.state === "review" || parentCard.state === "done") &&
+      card.state !== "done"
+    ) {
+      throw new KanbanError(
+        "invalid_state",
+        `card ${parentId} is in ${parentCard.state} — an umbrella cannot take on the unfinished card ${id} (${card.state})`,
+      );
+    }
+  }
+
+  /**
+   * The blocker contract checked when adding an edge: the successor must not
+   * already wait on the upstream card, and the new edge must not close a
+   * dependency cycle. Repeated inside the append transaction for the same
+   * reason as the hierarchy checks.
+   */
+  private assertDependencyAllowed(
+    projection: Projection,
+    successorId: number,
+    upstreamId: number,
+  ): void {
+    const card = projection.card(successorId);
+    if (!card) {
+      throw new KanbanError("card_not_found", `card ${successorId} not found`);
+    }
+    if (!projection.card(upstreamId)) {
+      throw new KanbanError("card_not_found", `card ${upstreamId} not found`);
+    }
+    if (successorId === upstreamId) {
+      throw new KanbanError(
+        "invalid_input",
+        `card ${successorId} cannot be related to itself`,
+      );
+    }
+    if (card.blockedBy.includes(upstreamId)) return;
+    if (projection.isBlockedTransitively(upstreamId, successorId)) {
+      throw new KanbanError(
+        "invalid_input",
+        `making card ${successorId} wait on card ${upstreamId} would create a circular dependency`,
+      );
+    }
+  }
+
+  /**
    * Pairs on the board that break the parent/child contract.
    *
    * The engine refuses to create new ones, but a board written before the rule
@@ -1007,20 +1087,30 @@ export class Kanban {
   private async emit(
     event: NewEvent,
     expectedRevision?: number,
+    validateProjection?: (projection: Projection) => void,
   ): Promise<MutationResult> {
     const model = event.actor.model?.trim();
     const normalized: NewEvent =
       model && event.payload.model === undefined
         ? { ...event, payload: { ...event.payload, model } }
         : event;
-    const appendOptions =
-      expectedRevision === undefined || event.cardId === null
+    const guardRevision =
+      expectedRevision !== undefined && event.cardId !== null
+        ? expectedRevision
+        : undefined;
+    const appendOptions: AppendOptions | undefined =
+      guardRevision === undefined && validateProjection === undefined
         ? undefined
         : {
-            expectedCardRevision: {
-              cardId: event.cardId,
-              revision: expectedRevision,
-            },
+            ...(guardRevision === undefined || event.cardId === null
+              ? {}
+              : {
+                  expectedCardRevision: {
+                    cardId: event.cardId,
+                    revision: guardRevision,
+                  },
+                }),
+            ...(validateProjection === undefined ? {} : { validateProjection }),
           };
     const [stored] = await this.log.append([normalized], appendOptions);
     if (!stored) {

@@ -21,6 +21,10 @@ board your machines can point at.
 
 Constraints worth knowing before you start:
 
+- **JSONL is single-process only.** The JSONL store has no cross-process file
+  lock, so it is only safe when one process owns the board. When the Web UI and
+  CLI — or several CLI sessions — may write concurrently, use the default
+  SQLite store or PostgreSQL instead.
 - **One `ukb` replica.** The engine still assumes a single server process per
   board; Postgres gives durability and standard backups, not multi-writer
   coordination yet.

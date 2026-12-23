@@ -2,12 +2,11 @@ import Database from "better-sqlite3";
 import { EventRowSchema, StoredEventSchema } from "./schemas.js";
 import type { Event, EventType, NewEvent } from "./types.js";
 import {
-  assertExpectedCardRevision,
+  assertAppendAllowed,
   assertImportable,
   importBlockedByTarget,
   type AppendOptions,
   type EventLog,
-  type ExpectedCardRevision,
   type ImportEventsOptions,
   type ImportSummary,
 } from "./event-log.js";
@@ -45,10 +44,7 @@ export class SqliteEventLog implements EventLog {
   private readonly sinceStatement: Database.Statement;
   private readonly byCardStatement: Database.Statement;
   private readonly appendTransaction: Database.Transaction<
-    (
-      rows: readonly NewEvent[],
-      expected: ExpectedCardRevision | undefined,
-    ) => Event[]
+    (rows: readonly NewEvent[], options: AppendOptions) => Event[]
   >;
 
   constructor(path: string) {
@@ -82,16 +78,17 @@ export class SqliteEventLog implements EventLog {
     );
 
     this.appendTransaction = this.db.transaction(
-      (
-        rows: readonly NewEvent[],
-        expected: ExpectedCardRevision | undefined,
-      ): Event[] => {
-        if (expected !== undefined) {
+      (rows: readonly NewEvent[], options: AppendOptions): Event[] => {
+        if (
+          options.expectedCardRevision !== undefined ||
+          options.validateProjection !== undefined
+        ) {
           // Inside the write transaction (BEGIN IMMEDIATE below), another
           // process cannot commit an edit between this replay and our insert.
-          assertExpectedCardRevision(
+          // Both guards share the one replay.
+          assertAppendAllowed(
             this.sinceStatement.all(0).map((row) => this.toEvent(row)),
-            expected,
+            options,
           );
         }
         const stored: Event[] = [];
@@ -141,7 +138,7 @@ export class SqliteEventLog implements EventLog {
     // `.immediate` is BEGIN IMMEDIATE: the write lock is taken before the
     // revision check, so a concurrent writer either commits before our check
     // or waits until after our append.
-    return this.appendTransaction.immediate(rows, options.expectedCardRevision);
+    return this.appendTransaction.immediate(rows, options);
   }
 
   async since(id: number): Promise<Event[]> {

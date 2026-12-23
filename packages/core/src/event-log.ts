@@ -41,13 +41,26 @@ export interface AppendOptions {
    * by another writer cannot slip in between the caller's check and the write.
    */
   readonly expectedCardRevision?: ExpectedCardRevision | undefined;
+  /**
+   * Re-check a rule that depends on other cards, evaluated against a fresh
+   * replay of the whole log inside the same write lock as the append. The
+   * callback must throw (usually a `KanbanError`) to refuse; a refused append
+   * writes nothing. Callers can keep using their cached projection for the
+   * fast path, while this closes the gap where a related card changes between
+   * that check and the durable write without touching the target's revision.
+   *
+   * The expected revision, when supplied, is checked first, then this runs.
+   */
+  readonly validateProjection?: ((projection: Projection) => void) | undefined;
 }
 
 export interface EventLog {
   /**
    * Atomically appends events and returns them with assigned ids. When an
    * expected card revision is supplied, the whole append is refused with
-   * `revision_conflict` if that revision no longer holds.
+   * `revision_conflict` if that revision no longer holds. A
+   * `validateProjection` guard runs on the same fresh replay before the first
+   * row is written; if it throws, nothing is appended.
    */
   append(
     events: readonly NewEvent[],
@@ -83,6 +96,13 @@ export function assertExpectedCardRevision(
   if (expected === undefined) return;
   const projection = new Projection();
   for (const event of events) projection.apply(event);
+  assertExpectedCardRevisionAt(projection, expected);
+}
+
+function assertExpectedCardRevisionAt(
+  projection: Projection,
+  expected: ExpectedCardRevision,
+): void {
   const current = projection.card(expected.cardId);
   if (current === undefined || current.revision !== expected.revision) {
     throw new KanbanError(
@@ -92,6 +112,28 @@ export function assertExpectedCardRevision(
         : `card ${expected.cardId} changed: expected revision ${expected.revision}, current revision ${current.revision}`,
     );
   }
+}
+
+/**
+ * Runs the transaction-local guards against one fresh replay of the log.
+ *
+ * Kept here so every EventLog implementation reads the same events through the
+ * same Projection, and an append that carries both guards only replays once.
+ */
+export function assertAppendAllowed(
+  events: readonly Event[],
+  options: Pick<AppendOptions, "expectedCardRevision" | "validateProjection">,
+): void {
+  const { expectedCardRevision, validateProjection } = options;
+  if (expectedCardRevision === undefined && validateProjection === undefined) {
+    return;
+  }
+  const projection = new Projection();
+  for (const event of events) projection.apply(event);
+  if (expectedCardRevision !== undefined) {
+    assertExpectedCardRevisionAt(projection, expectedCardRevision);
+  }
+  validateProjection?.(projection);
 }
 
 /** Rejects imports that would not be a faithful, ordered replay. */
@@ -141,7 +183,9 @@ export class MemoryEventLog implements EventLog {
     // No `await` in this method: the check and the push run in one synchronous
     // critical section, so two Kanban instances sharing this log cannot
     // interleave a write between them.
-    assertExpectedCardRevision(this.events, options.expectedCardRevision);
+    // Runs before the first push, synchronously, so the replay, both guards
+    // and the stored events are one indivisible step in this process.
+    assertAppendAllowed(this.events, options);
     const stored: Event[] = [];
     for (const row of rows) {
       const id = this.nextId;

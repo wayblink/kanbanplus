@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { KanbanError } from "../src/errors.js";
 import { JsonlEventLog } from "../src/event-log-jsonl.js";
 import { MemoryEventLog } from "../src/event-log.js";
 import { SqliteEventLog } from "../src/event-log-sqlite.js";
@@ -157,6 +158,48 @@ describe.each(logs)("%s event log", (_name, open) => {
       expectedCardRevision: { cardId: 1, revision: 2 },
     });
     expect(stored?.type).toBe("card.deleted");
+    await log.close();
+  });
+
+  it("runs a projection guard on a fresh replay and writes nothing when it refuses", async () => {
+    const log = open();
+    await log.append([created("a")]); // revision 1
+
+    const seen: number[] = [];
+    await expect(
+      log.append([moved(1)], {
+        validateProjection: (projection) => {
+          seen.push(projection.card(1)?.revision ?? -1);
+          throw new KanbanError("invalid_state", "refused inside the append");
+        },
+      }),
+    ).rejects.toMatchObject({ code: "invalid_state" });
+
+    expect(seen).toEqual([1]);
+    // The refused append left neither an event nor a consumed id behind.
+    expect((await log.byCard(1)).map((event) => event.type)).toEqual([
+      "card.created",
+    ]);
+    expect(await log.maxId()).toBe(1);
+    await log.close();
+  });
+
+  it("checks the expected revision before running the projection guard", async () => {
+    const log = open();
+    await log.append([created("a")]);
+
+    let guarded = false;
+    await expect(
+      log.append([moved(1)], {
+        expectedCardRevision: { cardId: 1, revision: 99 },
+        validateProjection: () => {
+          guarded = true;
+        },
+      }),
+    ).rejects.toMatchObject({ code: "revision_conflict" });
+
+    expect(guarded).toBe(false);
+    expect(await log.maxId()).toBe(1);
     await log.close();
   });
 });

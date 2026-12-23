@@ -17,7 +17,7 @@ import type { PoolClient, QueryResultRow } from "pg";
 import { EventRowSchema, StoredEventSchema } from "./schemas.js";
 import type { Event, EventType, NewEvent } from "./types.js";
 import {
-  assertExpectedCardRevision,
+  assertAppendAllowed,
   type AppendOptions,
   type EventLog,
 } from "./event-log.js";
@@ -124,15 +124,17 @@ export class PgEventLog implements EventLog {
       // and our inserts are one atomic step across server processes. Plain
       // SELECTs (the API's reads) remain allowed under EXCLUSIVE.
       await client.query("LOCK TABLE events IN EXCLUSIVE MODE");
-      if (options.expectedCardRevision !== undefined) {
+      if (
+        options.expectedCardRevision !== undefined ||
+        options.validateProjection !== undefined
+      ) {
         const existing = await client.query<QueryResultRow>(
           `SELECT id, ts, actor_type, actor_name, source, type, card_id, payload
            FROM events ORDER BY id ASC`,
         );
-        assertExpectedCardRevision(
-          existing.rows.map(toEvent),
-          options.expectedCardRevision,
-        );
+        // Under the table lock, so both guards see the same committed log and
+        // no other writer can commit until this transaction finishes.
+        assertAppendAllowed(existing.rows.map(toEvent), options);
       }
 
       const stored: Event[] = [];
