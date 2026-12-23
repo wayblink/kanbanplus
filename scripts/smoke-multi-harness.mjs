@@ -78,10 +78,13 @@ const REMOTE_SELENIUM_ENV_KEYS = [
   "SELENIUM_REMOTE_HEADERS",
   "SELENIUM_REMOTE_CAPABILITIES",
 ];
+const INTERRUPT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
+const TEMP_ENV_KEYS = ["TMPDIR", "TMP", "TEMP"];
 
 const HOST_HARNESSES = ["pi", "claude", "codex"];
 
 let workDir = null;
+let parentTempEnvBackup = null;
 let server = null;
 let browser = null;
 let browserLaunchPromise = null;
@@ -134,6 +137,30 @@ function isExecutableFile(path) {
   } catch {
     return false;
   }
+}
+
+/**
+ * Playwright creates playwright-artifacts-* and playwright_chromiumdev_profile-*
+ * through os.tmpdir() in this parent process before validating the browser
+ * executable. Point every temp-dir lookup at the throwaway workdir so a failed
+ * launch cannot leave anything in the system temp directory.
+ */
+function isolateParentTempEnv(dir) {
+  parentTempEnvBackup = {};
+  for (const key of TEMP_ENV_KEYS) {
+    parentTempEnvBackup[key] = process.env[key];
+    process.env[key] = dir;
+  }
+}
+
+function restoreParentTempEnv() {
+  if (parentTempEnvBackup === null) return;
+  for (const key of TEMP_ENV_KEYS) {
+    const original = parentTempEnvBackup[key];
+    if (original === undefined) delete process.env[key];
+    else process.env[key] = original;
+  }
+  parentTempEnvBackup = null;
 }
 
 function findOnPath(name) {
@@ -419,8 +446,18 @@ function handleSignal(signal) {
   });
 }
 
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.on(signal, () => handleSignal(signal));
+const signalHandlers = new Map();
+for (const signal of INTERRUPT_SIGNALS) {
+  const handler = () => handleSignal(signal);
+  signalHandlers.set(signal, handler);
+  process.on(signal, handler);
+}
+
+function removeSignalHandlers() {
+  for (const [signal, handler] of signalHandlers) {
+    process.off(signal, handler);
+  }
+  signalHandlers.clear();
 }
 
 async function main() {
@@ -540,6 +577,16 @@ async function main() {
     throw new Error(
       `Playwright is not installed (${error instanceof Error ? error.message : String(error)}). ` +
         "Run `pnpm install --frozen-lockfile` first.",
+    );
+  }
+  // Check the executable before launching: Playwright would otherwise create
+  // its temp directories in the parent first and only then fail the launch.
+  const chromiumExecutable = chromium.executablePath();
+  if (!isExecutableFile(chromiumExecutable)) {
+    throw new Error(
+      `Playwright Chromium is missing or not executable at ${chromiumExecutable}. ` +
+        "Run `pnpm exec playwright install chromium` and retry this smoke. " +
+        "No browser profile was created.",
     );
   }
 
@@ -875,6 +922,14 @@ async function main() {
   assert.equal(serverRuntimeError, null, "kb web emitted an early error");
 
   assertNotInterrupted();
+  const pwTmpDir = join(workDir, "playwright-tmp");
+  mkdirSync(pwTmpDir, { recursive: true });
+  isolateParentTempEnv(pwTmpDir);
+  Object.assign(browserEnv, {
+    TMPDIR: pwTmpDir,
+    TMP: pwTmpDir,
+    TEMP: pwTmpDir,
+  });
   browserLaunchPromise = chromium.launch({
     headless: true,
     // Playwright installs its own SIGINT handler that exits(130) before our
@@ -955,6 +1010,18 @@ async function main() {
   const settledInsightsResponses = async () => {
     await Promise.all(insightsResponses.map((entry) => entry.settled));
     return insightsResponses;
+  };
+  /**
+   * Reload the insights page and return the first response index that may
+   * belong to this navigation. Callers must match only
+   * `insightsResponses.slice(sinceIdx)` so a response received for an older
+   * reload can never be credited to the current cockpit.
+   */
+  const reloadInsights = async () => {
+    const sinceIdx = insightsResponses.length;
+    assertNotInterrupted();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    return sinceIdx;
   };
   const insightsUrl = `${serverUrl}#/insights`;
 
@@ -1363,7 +1430,7 @@ async function main() {
     "kb board --json --brief --pulse: same runtime live frame, sources, counts and freshness",
   );
 
-  await page.reload({ waitUntil: "domcontentloaded" });
+  let sinceIdxB = await reloadInsights();
   let cockpitB = await waitCockpit({
     state: "runtime",
     active: 6,
@@ -1388,7 +1455,7 @@ async function main() {
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if (attempt > 0) {
       await delay(61 + (attempt % 7) * 43);
-      await page.reload({ waitUntil: "domcontentloaded" });
+      sinceIdxB = await reloadInsights();
       cockpitB = await waitCockpit({
         state: "runtime",
         active: 6,
@@ -1398,14 +1465,16 @@ async function main() {
     const shown = cockpitB.updated ?? "";
     const readAt = Date.now();
     await settledInsightsResponses();
-    const matching = insightsResponses.filter(
-      (entry) =>
-        entry.receivedAt <= readAt &&
-        entry.status === 200 &&
-        entry.body?.live?.source === "runtime" &&
-        typeof entry.body.live.updatedAt === "string" &&
-        `Updated ${formatLocalClock(entry.body.live.updatedAt)}` === shown,
-    );
+    const matching = insightsResponses
+      .slice(sinceIdxB)
+      .filter(
+        (entry) =>
+          entry.receivedAt <= readAt &&
+          entry.status === 200 &&
+          entry.body?.live?.source === "runtime" &&
+          typeof entry.body.live.updatedAt === "string" &&
+          `Updated ${formatLocalClock(entry.body.live.updatedAt)}` === shown,
+      );
     const pageResponse = matching.at(-1);
     if (!pageResponse) continue;
     const updatedAt = pageResponse.body.live.updatedAt;
@@ -1486,7 +1555,7 @@ async function main() {
     const expectedExpiry = new Date(agedAtMs + TTL_MS).toISOString();
     let agedFrame = null;
     for (let attempt = 0; attempt < 12; attempt += 1) {
-      await page.reload({ waitUntil: "domcontentloaded" });
+      const sinceIdx = await reloadInsights();
       const cockpitAged = await waitCockpit({
         state: "runtime",
         active: 6,
@@ -1494,15 +1563,17 @@ async function main() {
       });
       const readAt = Date.now();
       await settledInsightsResponses();
-      const matching = insightsResponses.filter(
-        (entry) =>
-          entry.receivedAt <= readAt &&
-          entry.status === 200 &&
-          entry.body?.live?.expiresAt === expectedExpiry &&
-          typeof entry.body.live.updatedAt === "string" &&
-          cockpitAged.updated ===
-            `Updated ${formatLocalClock(entry.body.live.updatedAt)}`,
-      );
+      const matching = insightsResponses
+        .slice(sinceIdx)
+        .filter(
+          (entry) =>
+            entry.receivedAt <= readAt &&
+            entry.status === 200 &&
+            entry.body?.live?.expiresAt === expectedExpiry &&
+            typeof entry.body.live.updatedAt === "string" &&
+            cockpitAged.updated ===
+              `Updated ${formatLocalClock(entry.body.live.updatedAt)}`,
+        );
       const pageResponse = matching.at(-1);
       if (
         pageResponse &&
@@ -1973,7 +2044,7 @@ async function main() {
       "GET /api/insights: active=4 (running 4 / idle 0), main=3, sub=1; Claude model count 3→1, DeepSeek 2 and GPT 1 unchanged",
     );
 
-    await page.reload({ waitUntil: "domcontentloaded" });
+    await reloadInsights();
     const cockpitC1 = await waitCockpit({
       state: "runtime",
       active: 4,
@@ -2046,7 +2117,7 @@ async function main() {
       "GET /api/insights after TTL: sources=[codex, dsh, pi], expired Claude Code files pruned, active=4 unchanged",
     );
 
-    await page.reload({ waitUntil: "domcontentloaded" });
+    await reloadInsights();
     const cockpitC2 = await waitCockpit({
       state: "runtime",
       active: 4,
@@ -2102,13 +2173,19 @@ async function main() {
 }
 
 let mainError = null;
+let cleanupErrors = [];
 try {
-  await main();
-} catch (error) {
-  mainError = error;
-  exitCode = 1;
+  try {
+    await main();
+  } catch (error) {
+    mainError = error;
+    exitCode = 1;
+  }
+  cleanupErrors = await runCleanup();
+} finally {
+  restoreParentTempEnv();
+  removeSignalHandlers();
 }
-const cleanupErrors = await runCleanup();
 if (mainError) {
   console.error(
     `\n[FAIL] ${mainError instanceof Error ? (mainError.stack ?? mainError.message) : String(mainError)}`,
