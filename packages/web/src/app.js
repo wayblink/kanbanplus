@@ -350,6 +350,269 @@ export function runtimeSourceChipProps(source) {
   };
 }
 
+/**
+ * A fresh runtime snapshot is only trustworthy for as long as its writer TTL:
+ * the telemetry reader rejects snapshots older than 60 seconds. Board-derived
+ * numbers are a snapshot of the board itself and never age out this way.
+ */
+export const LIVE_STALE_AFTER_MS = 60_000;
+
+function liveModelsOf(live) {
+  if (Array.isArray(live?.models)) return live.models;
+  if (Array.isArray(live?.activeModels)) return live.activeModels;
+  return [];
+}
+
+const LIVE_TONE_COLORS = {
+  runtime: "#34d399",
+  board: "#94a3b8",
+  stale: "#fbbf24",
+  pending: "#38bdf8",
+  empty: "#64748b",
+};
+
+function timestampOf(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value !== "") {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+/**
+ * Harness ids behind runtime telemetry. Generic `runtime` is not a harness
+ * name, so it is never labelled as DSH; legacy `dsh` and optional `sources`
+ * lists do name the writers that reported.
+ */
+export function liveHarnessSources(live) {
+  const raw = live?.sources ?? live?.harnesses;
+  const sources = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      const name =
+        typeof item === "string"
+          ? item
+          : (item?.source ?? item?.harness ?? item?.name ?? item?.id);
+      if (typeof name === "string" && name.trim() !== "") {
+        sources.push(name.trim());
+      }
+    }
+  } else if (raw && typeof raw === "object") {
+    for (const key of Object.keys(raw)) {
+      if (key.trim() !== "") sources.push(key.trim());
+    }
+  }
+  if (sources.length === 0 && typeof live?.source === "string") {
+    const source = live.source.trim();
+    if (source !== "" && source !== "runtime" && source !== "board") {
+      sources.push(source);
+    }
+  }
+  return [...new Set(sources)];
+}
+
+/** A clock time the reader can compare at a glance, in their own time zone. */
+export function formatClockTime(timestamp) {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return "";
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+/**
+ * The one source of truth for what the cockpit's live row is allowed to say.
+ *
+ * The status is derived from the server payload, not from whether a badge is
+ * on screen: retained data after a failed refresh is stale, expired runtime
+ * telemetry is stale, and only fresh runtime telemetry may be called live.
+ */
+export function liveCockpitStatus({
+  live = null,
+  freshness,
+  updatedAt,
+  receivedAt,
+  loading = false,
+  error = null,
+  reconnecting = false,
+  now = Date.now(),
+} = {}) {
+  const hasLive = live !== null && typeof live === "object";
+  const runtime = hasLive && isRuntimeLiveSource(live.source);
+  const models = hasLive ? liveModelsOf(live) : [];
+  const activeAgents = hasLive ? Number(live.activeAgents) || 0 : 0;
+  const empty = !hasLive || (activeAgents === 0 && models.length === 0);
+  const marker = String(
+    live?.freshness ?? live?.status ?? freshness ?? "",
+  ).toLowerCase();
+  const markedStale =
+    marker === "stale" ||
+    marker === "expired" ||
+    marker === "outdated" ||
+    live?.fresh === false ||
+    live?.stale === true;
+  const lastUpdated =
+    timestampOf(live?.updatedAt) ??
+    timestampOf(updatedAt) ??
+    timestampOf(receivedAt);
+  const ageBase = timestampOf(receivedAt) ?? lastUpdated;
+  const ageStale =
+    runtime &&
+    ageBase !== null &&
+    Number.isFinite(now) &&
+    now - ageBase > LIVE_STALE_AFTER_MS;
+  const staleReason = error
+    ? "error"
+    : markedStale
+      ? "freshness"
+      : ageStale
+        ? "age"
+        : null;
+  const stale = hasLive && staleReason !== null;
+
+  let state = "board";
+  if (stale) state = "stale";
+  else if (reconnecting) state = "reconnecting";
+  else if (loading) state = "refreshing";
+  else if (empty) state = "empty";
+  else if (runtime) state = "runtime";
+
+  const tone =
+    state === "runtime"
+      ? "runtime"
+      : state === "board"
+        ? "board"
+        : state === "stale"
+          ? "stale"
+          : state === "empty"
+            ? "empty"
+            : "pending";
+  const badgeKey =
+    state === "runtime"
+      ? "insights.liveSourceRuntime"
+      : state === "board"
+        ? "insights.liveSourceBoard"
+        : state === "stale"
+          ? "insights.liveStatusStale"
+          : state === "refreshing"
+            ? hasLive
+              ? "insights.liveStatusRefreshing"
+              : "insights.liveStatusLoading"
+            : state === "reconnecting"
+              ? "insights.liveStatusReconnecting"
+              : "insights.liveStatusEmpty";
+  const missing = !hasLive;
+  const titleKey = missing
+    ? "insights.liveAgentsNeutral"
+    : runtime
+      ? "insights.liveAgentsRuntime"
+      : "insights.liveAgentsBoard";
+
+  let noteKey = "insights.liveBoardOwners";
+  let noteParams;
+  if (state === "stale") {
+    if (staleReason === "error") {
+      noteKey = "insights.liveStaleNote";
+      noteParams = {
+        error: error instanceof Error ? error.message : String(error),
+      };
+    } else {
+      noteKey = "insights.liveStaleAge";
+    }
+  } else if (state === "reconnecting") {
+    noteKey = "insights.liveReconnectingNote";
+  } else if (state === "refreshing") {
+    noteKey = hasLive
+      ? "insights.liveRefreshingNote"
+      : "insights.liveLoadingNote";
+  } else if (state === "empty") {
+    if (error && missing) {
+      noteKey = "insights.liveEmptyError";
+      noteParams = {
+        error: error instanceof Error ? error.message : String(error),
+      };
+    } else if (missing) {
+      noteKey = "insights.liveEmptyNoData";
+    } else if (runtime) {
+      noteKey = "insights.liveEmptyRuntime";
+    } else {
+      noteKey = "insights.liveEmptyBoard";
+    }
+  } else if (runtime) {
+    noteKey = "insights.liveAgentsRuntimeNote";
+    noteParams = {
+      main: Number(live.mainAgents) || 0,
+      sub: Number(live.subagents) || 0,
+      orchestrating: Number(live.orchestratingAgents) || 0,
+      idle: Number(live.idleAgents) || 0,
+    };
+  }
+
+  const rowTagKey =
+    state === "runtime"
+      ? "insights.liveRow"
+      : state === "board"
+        ? "insights.liveBoardRow"
+        : state === "stale"
+          ? "insights.liveStaleRow"
+          : state === "refreshing"
+            ? "insights.liveRefreshingRow"
+            : state === "reconnecting"
+              ? "insights.liveReconnectingRow"
+              : "insights.liveEmptyRow";
+
+  return {
+    state,
+    tone,
+    runtime,
+    hasLive,
+    empty,
+    stale,
+    staleReason,
+    loading,
+    titleKey,
+    badgeKey,
+    noteKey,
+    noteParams,
+    modelsLabelKey: runtime ? null : "insights.liveBoardModels",
+    rowTagKey,
+    sources: runtime ? liveHarnessSources(live) : [],
+    updatedAt: lastUpdated,
+  };
+}
+
+/** Render the exact strings a status produces, in the requested language. */
+export function liveCockpitCopy(view, lang = "en") {
+  const table = I18N[lang] ?? I18N.en;
+  const translate = (key, params) => {
+    const template = table[key] ?? I18N.en[key] ?? key;
+    if (!params) return template;
+    return template.replace(/\{(\w+)\}/g, (match, name) =>
+      Object.prototype.hasOwnProperty.call(params, name)
+        ? String(params[name])
+        : match,
+    );
+  };
+  const sources = Array.isArray(view?.sources) ? view.sources : [];
+  return {
+    title: translate(view.titleKey),
+    badge: translate(view.badgeKey),
+    note: view.noteKey ? translate(view.noteKey, view.noteParams) : "",
+    modelsLabel: view.modelsLabelKey ? translate(view.modelsLabelKey) : "",
+    rowTag: translate(view.rowTagKey),
+    sources:
+      sources.length > 0
+        ? translate("insights.liveSources", { sources: sources.join(", ") })
+        : "",
+    updated:
+      view.updatedAt !== null && view.updatedAt !== undefined
+        ? translate("insights.liveUpdated", {
+            time: formatClockTime(view.updatedAt),
+          })
+        : "",
+  };
+}
+
 const HTML_ESCAPES = {
   "&": "&amp;",
   "<": "&lt;",
@@ -820,8 +1083,13 @@ export const I18N = {
     "insights.chartFlow": "Cumulative flow over time",
     "insights.pulseTitle": "Live Command Center",
     "insights.pulseLead":
-      "Row 1 shows live execution; Row 2 summarizes the selected time range — both obey the project filter.",
+      "Row 1 is the current snapshot — runtime telemetry when a harness reports it, otherwise a board estimate; Row 2 summarizes the selected time range — both obey the project filter.",
     "insights.liveRow": "Live status · NOW",
+    "insights.liveBoardRow": "Board estimate · NOW",
+    "insights.liveStaleRow": "Stale · last known",
+    "insights.liveRefreshingRow": "Refreshing…",
+    "insights.liveReconnectingRow": "Reconnecting…",
+    "insights.liveEmptyRow": "No data · NOW",
     "insights.row24h": "Selected period",
     "insights.rangeFrom": "From",
     "insights.rangeTo": "To",
@@ -832,13 +1100,36 @@ export const I18N = {
     "insights.rangeFuture": "End cannot be in the future.",
     "insights.rangeTooLong": "Range cannot exceed 366 days.",
     "insights.liveAgents": "Active Agents",
-    "insights.liveAgentsNote": "{n} model families active",
-    "insights.liveAgentsRuntime":
+    "insights.liveAgentsRuntime": "Active Agents · Runtime",
+    "insights.liveAgentsRuntimeNote":
       "{main} main · {sub} sub-agents · {orchestrating} orchestrating · {idle} idle",
-    "insights.liveAgentsIdle": "No cards currently in Doing",
+    "insights.liveAgentsBoard": "Doing owners (estimated)",
+    "insights.liveAgentsNeutral": "Agent activity",
     "insights.liveSourceRuntime": "Runtime live",
-    "insights.liveSourceBoard": "Board-derived",
-    "insights.liveRunning": "LIVE",
+    "insights.liveSourceBoard": "Board estimated",
+    "insights.liveStatusStale": "Stale",
+    "insights.liveStatusRefreshing": "Refreshing…",
+    "insights.liveStatusLoading": "Loading…",
+    "insights.liveStatusReconnecting": "Reconnecting…",
+    "insights.liveStatusEmpty": "No data",
+    "insights.liveUpdated": "Updated {time}",
+    "insights.liveSources": "Harness sources: {sources}",
+    "insights.liveStaleNote":
+      "Last successful update; refresh failed: {error}. Data may be out of date.",
+    "insights.liveStaleAge":
+      "Snapshot no longer fresh; data may be out of date.",
+    "insights.liveReconnectingNote":
+      "Live stream reconnecting; showing the last data.",
+    "insights.liveRefreshingNote": "Refreshing data…",
+    "insights.liveLoadingNote": "Loading live status…",
+    "insights.liveEmptyRuntime": "Runtime snapshot reports no active agents.",
+    "insights.liveEmptyBoard":
+      "No runtime snapshot and no Doing cards to estimate.",
+    "insights.liveEmptyNoData": "No live telemetry or Doing cards yet.",
+    "insights.liveEmptyError": "Could not load live status: {error}",
+    "insights.liveBoardOwners": "Inferred from Doing cards and recent events",
+    "insights.liveBoardModels": "Inferred from events / owners",
+    "insights.liveBoardModelsEmpty": "No model families inferred yet",
     "insights.liveDoing": "In Progress",
     "insights.liveDoingNote": "Cards currently claimed",
     "insights.liveReview": "Awaiting Review",
@@ -1083,8 +1374,13 @@ export const I18N = {
     "insights.chartFlow": "累积流趋势",
     "insights.pulseTitle": "实时指挥台",
     "insights.pulseLead":
-      "第 1 行看此刻实时态势，第 2 行统计所选时间范围，统一受项目筛选控制。",
-    "insights.liveRow": "实时状态 · LIVE NOW",
+      "第 1 行是当前快照：有 Harness 上报时为运行时遥测，否则为看板推断；第 2 行统计所选时间范围，两者统一受项目筛选控制。",
+    "insights.liveRow": "实时状态 · NOW",
+    "insights.liveBoardRow": "看板推断 · NOW",
+    "insights.liveStaleRow": "陈旧 · 上次已知",
+    "insights.liveRefreshingRow": "刷新中…",
+    "insights.liveReconnectingRow": "重连中…",
+    "insights.liveEmptyRow": "暂无数据 · NOW",
     "insights.row24h": "所选时间范围",
     "insights.rangeFrom": "开始时间",
     "insights.rangeTo": "结束时间",
@@ -1095,13 +1391,33 @@ export const I18N = {
     "insights.rangeFuture": "结束时间不能晚于现在。",
     "insights.rangeTooLong": "时间范围不能超过 366 天。",
     "insights.liveAgents": "活跃 Agent",
-    "insights.liveAgentsNote": "{n} 类模型协同中",
-    "insights.liveAgentsRuntime":
+    "insights.liveAgentsRuntime": "活跃 Agent · Runtime",
+    "insights.liveAgentsRuntimeNote":
       "{main} 主会话 · {sub} 子 Agent · {orchestrating} 统筹中 · {idle} 空闲",
-    "insights.liveAgentsIdle": "当前暂无 Doing 执行中的卡片",
-    "insights.liveSourceRuntime": "运行时实时",
+    "insights.liveAgentsBoard": "执行中卡片负责人（估算）",
+    "insights.liveAgentsNeutral": "Agent 活动",
+    "insights.liveSourceRuntime": "实时",
     "insights.liveSourceBoard": "看板推断",
-    "insights.liveRunning": "运行中",
+    "insights.liveStatusStale": "陈旧",
+    "insights.liveStatusRefreshing": "刷新中…",
+    "insights.liveStatusLoading": "加载中…",
+    "insights.liveStatusReconnecting": "重连中…",
+    "insights.liveStatusEmpty": "无数据",
+    "insights.liveUpdated": "更新于 {time}",
+    "insights.liveSources": "来源 Harness：{sources}",
+    "insights.liveStaleNote":
+      "显示上次成功的数据；刷新失败：{error}。数据可能已过时。",
+    "insights.liveStaleAge": "快照已不新鲜，数据可能已过时。",
+    "insights.liveReconnectingNote": "实时连接重连中，当前显示上次数据。",
+    "insights.liveRefreshingNote": "正在刷新数据…",
+    "insights.liveLoadingNote": "正在加载实时状态…",
+    "insights.liveEmptyRuntime": "运行时快照显示当前没有活跃 Agent。",
+    "insights.liveEmptyBoard": "无运行时快照，也没有可推断的 Doing 卡片。",
+    "insights.liveEmptyNoData": "暂无实时遥测，也没有 Doing 卡片。",
+    "insights.liveEmptyError": "无法加载实时状态：{error}",
+    "insights.liveBoardOwners": "由 Doing 卡片与最近事件推断",
+    "insights.liveBoardModels": "事件/负责人推断",
+    "insights.liveBoardModelsEmpty": "暂无可推断的模型分布",
     "insights.liveDoing": "在执行卡片",
     "insights.liveDoingNote": "当前已认领推进中",
     "insights.liveReview": "等待审查",
@@ -1423,6 +1739,10 @@ const DOCS_EN = [
       {
         t: "p",
         text: "The server computes Insights from the event log. Throughput includes historical activity on deleted cards. The stuck ranking and current state totals describe the live board.",
+      },
+      {
+        t: "p",
+        text: "The Live Command Center separates runtime telemetry from board estimates. When any harness reports a fresh snapshot, the current row is labelled Runtime live, names the reporting harness sources, and shows when it was updated. Without a snapshot, the row falls back to Doing owners (estimated): the owners come from Doing cards and recent events, and the model mix is labelled Inferred from events / owners rather than sampled from running processes. The badge also distinguishes Refreshing, Reconnecting, Stale and No data, so retained or expired data is never presented as live. Runtime snapshots are harness-neutral (for example DSH, Pi, Claude Code or Codex); no particular harness is required to read the board or its Insights.",
       },
     ],
   },
@@ -1785,6 +2105,10 @@ const DOCS_ZH = [
         t: "p",
         text: "服务端根据事件日志计算洞察。已删除卡片的历史活动仍计入吞吐量。滞留排行与当前状态计数反映实时看板。",
       },
+      {
+        t: "p",
+        text: "实时指挥台把运行时遥测与看板推断分开表达。任一 Harness 上报了新鲜快照时，当前状态行会标为“实时（Runtime live）”，列出上报的来源 Harness，并显示更新时间。没有快照时会退回到“执行中卡片负责人（估算）”：负责人来自 Doing 卡片与最近事件，模型分布标为“事件/负责人推断（Inferred from events / owners）”，而不是从运行中的进程采样。状态徽标还会区分“刷新中”“重连中”“陈旧”和“无数据”，保留的旧数据或过期数据绝不会冒充实时。运行时快照与 Harness 无关（例如 DSH、Pi、Claude Code、Codex）；无需安装任何特定 Harness 也能查看看板与洞察。",
+      },
     ],
   },
   {
@@ -2083,6 +2407,8 @@ function startApp() {
     dragCardId: null,
     route: currentRoute(),
     lang: loadLanguage(),
+    /** EventSource health for the cockpit's freshness badge. */
+    liveConnection: "connecting",
     /** Projects in use, for the audit page's filter. Filled by `refresh`. */
     projects: [],
     /** The audit page: a newest-first window over the event log. */
@@ -2117,6 +2443,10 @@ function startApp() {
       pulseFrom: null,
       pulseTo: null,
       pulseRangeError: null,
+      /** Client time of the last successful Insights answer, in epoch ms. */
+      receivedAt: null,
+      /** A failed background refresh; the page keeps its last good data. */
+      refreshError: null,
       /** Hidden action categories in the 24h state transition scatter plot. */
       hiddenActions: new Set(),
     },
@@ -2576,10 +2906,20 @@ function startApp() {
   });
 
   function connectLive() {
-    // No status pill: the stream reconnecting is not something the reader has
-    // to act on, and a badge that is right 99% of the time only trains people
-    // to ignore it. The board simply stops moving if the connection drops.
+    // The cockpit states when the stream is reconnecting instead of leaving a
+    // live badge on data that may now be behind.
     const source = new EventSource(apiUrl("/api/events"));
+    source.onopen = () => {
+      const wasReconnecting = state.liveConnection === "reconnecting";
+      state.liveConnection = "online";
+      if (!wasReconnecting || state.route !== "insights") return;
+      renderInsights();
+      void loadInsights({ quiet: true });
+    };
+    source.onerror = () => {
+      state.liveConnection = "reconnecting";
+      if (state.route === "insights") renderInsights();
+    };
     source.onmessage = (message) => {
       scheduleRefresh();
       if (state.route === "insights") scheduleInsightsRefresh();
@@ -2617,8 +2957,6 @@ function startApp() {
         // A frame we cannot parse is not worth breaking the page over.
       }
     };
-    // No `onerror` handler: EventSource reconnects on its own, and there is no
-    // status pill left to tell anyone about it.
   }
 
   /* ----------------------------- rendering --------------------------- */
@@ -4130,14 +4468,19 @@ function startApp() {
     if (!quiet) {
       state.insights.loading = true;
       state.insights.error = null;
+      state.insights.refreshError = null;
       renderInsights();
     }
     try {
       state.insights.data = await api(insightsUrl());
       state.insights.error = null;
+      state.insights.refreshError = null;
+      state.insights.receivedAt = Date.now();
     } catch (error) {
-      // A quiet refresh keeps the last good numbers rather than replacing a
-      // working page with an error because one background request failed.
+      // Keep the last good numbers rather than replacing a working page with
+      // an error because one background request failed — but say they are now
+      // stale instead of leaving a live badge on old data.
+      state.insights.refreshError = error.message;
       if (!quiet) state.insights.error = error.message;
     } finally {
       state.insights.loading = false;
@@ -4164,7 +4507,9 @@ function startApp() {
     els.insights.textContent = "";
     els.insights.append(insightsHeader());
 
-    if (state.insights.error) {
+    // An error only replaces the page when there is no data to keep. With a
+    // previous answer in hand, the cockpit marks those numbers stale instead.
+    if (state.insights.error && !data) {
       const panel = panelEl(t("insights.title"), null);
       panel.append(insightEl("p", "panel-lead", state.insights.error));
       const retry = insightEl("button", "primary", t("insights.retry"));
@@ -4337,80 +4682,112 @@ function startApp() {
       source: "board",
       models: [],
     };
-    const liveFromRuntime = isRuntimeLiveSource(live.source);
+    const liveView = liveCockpitStatus({
+      live: data.live ?? null,
+      freshness: data.liveFreshness,
+      updatedAt: data.live?.updatedAt ?? data.generatedAt,
+      receivedAt: state.insights.receivedAt,
+      loading: state.insights.loading,
+      error: state.insights.error ?? state.insights.refreshError ?? null,
+      reconnecting: state.liveConnection === "reconnecting",
+    });
+    const liveCopy = liveCockpitCopy(liveView, state.lang);
+    const models = liveModelsOf(live);
 
     const wrapper = insightEl("div", "cockpit-wrap");
     const cockpit = insightEl("section", "panel panel-pulse24h cockpit");
+    cockpit.dataset.liveState = liveView.state;
 
     // Cockpit Header: live pulsing indicator + title + unified project selector
     const head = insightEl("div", "cockpit-head");
     const titleWrap = insightEl("div", "cockpit-title");
     titleWrap.append(
-      insightEl("span", "cockpit-live-dot"),
+      insightEl("span", `cockpit-live-dot tone-${liveView.tone}`),
       insightEl("h2", "cockpit-heading", t("insights.pulseTitle")),
       insightEl("span", "cockpit-sub", t("insights.pulseLead")),
     );
-    const sourceChip = runtimeSourceChipProps(live.source);
     const controls = insightEl("div", "cockpit-controls");
-    controls.append(
-      pulseProjectSelect(data.projects ?? []),
-      insightEl("span", sourceChip.className, t(sourceChip.labelKey)),
-      insightEl("span", "cockpit-live-pill", "LIVE · SSE"),
+    controls.append(pulseProjectSelect(data.projects ?? []));
+    const statusChip = insightEl(
+      "span",
+      `cockpit-source-chip tone-${liveView.tone}`,
+      liveCopy.badge,
     );
+    statusChip.dataset.liveState = liveView.state;
+    controls.append(statusChip);
+    if (liveCopy.sources) {
+      controls.append(insightEl("span", "cockpit-harness", liveCopy.sources));
+    }
+    if (liveCopy.updated) {
+      const updated = insightEl("span", "cockpit-updated", liveCopy.updated);
+      if (liveView.updatedAt !== null) {
+        updated.title = new Date(liveView.updatedAt).toLocaleString();
+      }
+      controls.append(updated);
+    }
     head.append(titleWrap, controls);
-    cockpit.append(head, pulseRangeControls(pulse));
+    cockpit.append(head);
+    if (liveView.state === "stale") {
+      const stale = insightEl("p", "cockpit-live-note", liveCopy.note);
+      stale.setAttribute("role", "status");
+      cockpit.append(stale);
+    }
+    cockpit.append(pulseRangeControls(pulse));
 
     // Row 1: Live Status (Active Agents FIRST!)
     const row1 = insightEl("div", "cockpit-row-block");
-    const tag1 = insightEl("div", "cockpit-row-tag");
+    const tag1 = insightEl("div", `cockpit-row-tag tone-${liveView.tone}`);
     const dot1 = insightEl("i");
-    dot1.style.background = "#34d399";
-    tag1.append(dot1, document.createTextNode(t("insights.liveRow")));
+    dot1.style.background = LIVE_TONE_COLORS[liveView.tone] ?? "#94a3b8";
+    tag1.append(dot1, document.createTextNode(liveCopy.rowTag));
     const liveGrid = insightEl("div", "cockpit-row-live");
 
     // Card 1: Active Agents grouped by model logos
     const agentCard = insightEl("div", "pulse-stat hero-agents");
     const agentTop = insightEl("div", "pulse-stat-top");
     agentTop.append(
-      insightEl("span", "pulse-stat-label", t("insights.liveAgents")),
-      insightEl("span", "pulse-pill emerald", t("insights.liveRunning")),
+      insightEl("span", "pulse-stat-label", liveCopy.title),
+      insightEl("span", `pulse-pill tone-${liveView.tone}`, liveCopy.badge),
     );
     const agentBody = insightEl("div", "agents-layout");
     const agentLeft = insightEl("div", "agents-summary");
     agentLeft.append(
       insightEl("strong", "pulse-stat-value", String(live.activeAgents)),
-      insightEl(
-        "span",
-        "pulse-stat-note",
-        live.activeAgents > 0
-          ? liveFromRuntime
-            ? t("insights.liveAgentsRuntime", {
-                main: live.mainAgents ?? 0,
-                sub: live.subagents ?? 0,
-                orchestrating: live.orchestratingAgents ?? 0,
-                idle: live.idleAgents ?? 0,
-              })
-            : t("insights.liveAgentsNote", { n: live.models.length })
-          : t("insights.liveAgentsIdle"),
-      ),
+      insightEl("span", "pulse-stat-note", liveCopy.note),
     );
-    const modelGrid = insightEl("div", "model-pills");
-    for (const item of live.models) {
-      const chip = insightEl("span", "model-pill");
-      const mdot = insightEl("span", "model-dot");
-      const icon = insightEl("span", "model-icon");
-      icon.innerHTML = MODEL_LOGOS[item.family] ?? MODEL_LOGOS.other;
-      const label =
-        item.family === "other" ? t("insights.modelOther") : item.label;
-      chip.append(
-        mdot,
-        icon,
-        insightEl("span", "model-name", label),
-        insightEl("strong", "model-count", String(item.agents)),
-      );
-      modelGrid.append(chip);
+    const modelArea = insightEl("div", "model-area");
+    if (liveCopy.modelsLabel) {
+      modelArea.append(insightEl("span", "model-source", liveCopy.modelsLabel));
     }
-    agentBody.append(agentLeft, modelGrid);
+    if (models.length > 0) {
+      const modelGrid = insightEl("div", "model-pills");
+      for (const item of models) {
+        const chip = insightEl("span", "model-pill");
+        const mdot = insightEl("span", "model-dot");
+        const icon = insightEl("span", "model-icon");
+        icon.innerHTML = MODEL_LOGOS[item.family] ?? MODEL_LOGOS.other;
+        const label =
+          item.family === "other" ? t("insights.modelOther") : item.label;
+        chip.append(
+          mdot,
+          icon,
+          insightEl("span", "model-name", label),
+          insightEl("strong", "model-count", String(item.agents)),
+        );
+        modelGrid.append(chip);
+      }
+      modelArea.append(modelGrid);
+    } else if (liveCopy.modelsLabel) {
+      modelArea.append(
+        insightEl(
+          "span",
+          "model-source-empty",
+          t("insights.liveBoardModelsEmpty"),
+        ),
+      );
+    }
+    agentBody.append(agentLeft);
+    if (modelArea.childNodes.length > 0) agentBody.append(modelArea);
     agentCard.append(agentTop, agentBody);
     liveGrid.append(agentCard);
 

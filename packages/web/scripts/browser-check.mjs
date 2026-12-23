@@ -894,6 +894,10 @@ async function main() {
         pulseDone: document.querySelector('.pulse-stat.done .pulse-stat-value')?.textContent ?? '',
         pulseDots: document.querySelectorAll('.pulse-svg .scatter-dot').length,
         liveAgents: document.querySelector('.pulse-stat.hero-agents .pulse-stat-value')?.textContent ?? '',
+        liveState: document.querySelector('.cockpit')?.dataset.liveState ?? '',
+        liveTitle: document.querySelector('.pulse-stat.hero-agents .pulse-stat-label')?.textContent ?? '',
+        liveBadge: document.querySelector('.pulse-stat.hero-agents .pulse-pill')?.textContent ?? '',
+        modelLabel: document.querySelector('.model-source')?.textContent ?? '',
         legendPills: document.querySelectorAll('.scatter-pill').length,
         bottomPanels: document.querySelectorAll('.cockpit-bottom, .pulse-win, .pulse-proj-row').length,
         sourceChip: document.querySelector('.cockpit-source-chip')?.textContent ?? '',
@@ -921,10 +925,14 @@ async function main() {
       insights.pulseDone === "11" &&
         insights.pulseDots === 11 &&
         insights.liveAgents === "0" &&
+        insights.liveState === "empty" &&
+        insights.liveTitle === "Doing owners (estimated)" &&
+        insights.liveBadge === "No data" &&
+        insights.modelLabel === "Inferred from events / owners" &&
         insights.legendPills === 4 &&
         insights.bottomPanels === 0 &&
-        insights.sourceChip === "Board-derived",
-      `done=${insights.pulseDone} · ${insights.pulseDots} scatter dots · ${insights.legendPills} legend pills · ${insights.bottomPanels} bottom panels · source="${insights.sourceChip}"`,
+        insights.sourceChip === "No data",
+      `done=${insights.pulseDone} · ${insights.pulseDots} scatter dots · ${insights.legendPills} legend pills · ${insights.bottomPanels} bottom panels · state=${insights.liveState} · title="${insights.liveTitle}" · source="${insights.sourceChip}"`,
     ]);
 
     // Clicking a scatter legend pill hides its dots, and clicking again restores them.

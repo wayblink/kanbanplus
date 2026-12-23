@@ -288,14 +288,14 @@ test("the cockpit collapses to its header and remembers the choice", () => {
   );
   assert.equal(collapsed.props.title, "Expand Live Command Center");
   assert.equal(collapsed.props["aria-label"], "Expand Live Command Center");
-  assert.ok(!JSON.stringify(tree).includes("LIVE STATUS · NOW"));
+  assert.ok(!JSON.stringify(tree).includes("NO DATA · NOW"));
   collapsed.props.onClick();
   tree = panel.render();
   assert.equal(
     controls(tree, "toggle-cockpit")[0].props["aria-expanded"],
     true,
   );
-  assert.ok(JSON.stringify(tree).includes("LIVE STATUS · NOW"));
+  assert.ok(JSON.stringify(tree).includes("NO DATA · NOW"));
 });
 
 test("the cockpit accepts the legacy dsh live source as runtime telemetry", () => {
@@ -315,6 +315,318 @@ test("the cockpit accepts the legacy dsh live source as runtime telemetry", () =
   const text = JSON.stringify(renderPanel({ state }));
   assert.ok(text.includes("1 main · 0 sub-agent"));
   assert.ok(!text.includes("1 model families active"));
+});
+
+test("fresh runtime telemetry names its harness sources and update time", () => {
+  const state = board();
+  const live = {
+    doing: 1,
+    review: 0,
+    todo: 0,
+    activeAgents: 3,
+    mainAgents: 2,
+    subagents: 1,
+    orchestratingAgents: 0,
+    idleAgents: 0,
+    source: "runtime",
+    sources: ["pi", "codex"],
+    models: [
+      { family: "deepseek", label: "DeepSeek", agents: 2, cards: 0 },
+      { family: "gemini", label: "Gemini", agents: 1, cards: 0 },
+    ],
+  };
+  const frame = cockpitFrame(null, live, { done: 3 });
+  const tree = renderPanel({
+    state,
+    cockpit: {
+      status: "ready",
+      data: frame,
+      error: null,
+      receivedAt: Date.now(),
+    },
+  });
+  const text = textOf(tree);
+  for (const expected of [
+    "Active Agents · Runtime",
+    "Runtime live",
+    "Harness sources: pi, codex",
+    "LIVE STATUS · NOW",
+  ]) {
+    assert.ok(
+      text.includes(expected),
+      `missing runtime telemetry text ${expected}`,
+    );
+  }
+  assert.ok(
+    JSON.stringify(tree).includes("DeepSeek 2"),
+    "the runtime model chips stay rendered",
+  );
+  assert.match(text, /Updated \d{2}:\d{2}:\d{2}/);
+  assert.ok(!text.includes("Doing owners (estimated)"));
+  assert.ok(!text.includes("Board estimated"));
+  const root = elementNodes(tree).find(
+    (node) => node.props?.["data-live-state"] !== undefined,
+  );
+  assert.equal(root?.props?.["data-live-state"], "runtime");
+});
+
+test("board fallback labels owners and models as estimates, never live agents", () => {
+  const state = board();
+  const live = {
+    doing: 2,
+    review: 1,
+    todo: 0,
+    activeAgents: 2,
+    runningAgents: 2,
+    mainAgents: 0,
+    subagents: 2,
+    orchestratingAgents: 0,
+    idleAgents: 0,
+    source: "board",
+    models: [{ family: "deepseek", label: "DeepSeek", agents: 2, cards: 2 }],
+  };
+  const frame = cockpitFrame(null, live, { done: 1 });
+  const tree = renderPanel({
+    state,
+    cockpit: {
+      status: "ready",
+      data: frame,
+      error: null,
+      receivedAt: Date.now(),
+    },
+  });
+  const text = textOf(tree);
+  for (const expected of [
+    "Doing owners (estimated)",
+    "Board estimated",
+    "Inferred from events / owners",
+    "BOARD ESTIMATE · NOW",
+    "Inferred from Doing cards and recent events",
+    "Inferred from events / owners",
+  ]) {
+    assert.ok(
+      text.includes(expected),
+      `missing board estimate text ${expected}`,
+    );
+  }
+  assert.ok(!text.includes("Active Agents"));
+  assert.ok(!/\bLIVE\b/.test(text), "no unconditional LIVE label");
+  assert.ok(!text.includes("LIVE STATUS · NOW"));
+  const root = elementNodes(tree).find(
+    (node) => node.props?.["data-live-state"] !== undefined,
+  );
+  assert.equal(root?.props?.["data-live-state"], "board");
+});
+
+test("empty telemetry renders a clear no-data state", () => {
+  const state = board();
+  const live = {
+    doing: 0,
+    review: 0,
+    todo: 0,
+    activeAgents: 0,
+    mainAgents: 0,
+    subagents: 0,
+    orchestratingAgents: 0,
+    idleAgents: 0,
+    source: "board",
+    models: [],
+  };
+  const frame = cockpitFrame(null, live, {
+    done: 0,
+    created: 0,
+    net: 0,
+    activeCards: 0,
+    previous: { done: 0, created: 0 },
+    actors: { humans: 0, agents: 0 },
+  });
+  const tree = renderPanel({
+    state,
+    cockpit: {
+      status: "ready",
+      data: frame,
+      error: null,
+      receivedAt: Date.now(),
+    },
+  });
+  const text = textOf(tree);
+  for (const expected of [
+    "Doing owners (estimated)",
+    "No data",
+    "No runtime snapshot and no Doing cards to estimate.",
+    "NO DATA · NOW",
+  ]) {
+    assert.ok(text.includes(expected), `missing empty state text ${expected}`);
+  }
+  assert.ok(!/\bLIVE\b/.test(text));
+
+  const runtimeLive = { ...live, source: "runtime" };
+  const runtimeTree = renderPanel({
+    state,
+    cockpit: {
+      status: "ready",
+      data: cockpitFrame(null, runtimeLive),
+      error: null,
+      receivedAt: Date.now(),
+    },
+  });
+  const runtimeText = textOf(runtimeTree);
+  assert.ok(runtimeText.includes("Active Agents · Runtime"));
+  assert.ok(runtimeText.includes("No data"));
+  assert.ok(runtimeText.includes("Runtime snapshot reports no active agents."));
+  assert.ok(!/\bLIVE\b/.test(runtimeText));
+
+  const noLiveFrame = {
+    project: null,
+    generatedAt: new Date().toISOString(),
+    live: null,
+    last24h: pulse24h([]),
+  };
+  const missingTree = renderPanel({
+    state,
+    cockpit: {
+      status: "ready",
+      data: noLiveFrame,
+      error: null,
+      receivedAt: Date.now(),
+    },
+  });
+  const missingText = textOf(missingTree);
+  assert.ok(missingText.includes("Agent activity"));
+  assert.ok(missingText.includes("No data"));
+  assert.ok(missingText.includes("No live telemetry for this scope yet."));
+  assert.ok(!/\bLIVE\b/.test(missingText));
+});
+
+test("a failed cockpit refresh keeps the last data and marks it Stale", async () => {
+  const state = board();
+  const live = {
+    doing: 1,
+    review: 0,
+    todo: 0,
+    activeAgents: 2,
+    mainAgents: 1,
+    subagents: 1,
+    orchestratingAgents: 0,
+    idleAgents: 0,
+    source: "runtime",
+    models: [],
+  };
+  const frame = cockpitFrame(null, live, { done: 4 });
+  let cockpitAttempts = 0;
+  const fetchMock = async (url) => {
+    const target = String(url);
+    if (!target.includes("/api/ukb/cockpit")) {
+      return { ok: true, text: async () => JSON.stringify(state) };
+    }
+    cockpitAttempts += 1;
+    if (cockpitAttempts === 1) {
+      return { ok: true, text: async () => JSON.stringify(frame) };
+    }
+    return {
+      ok: false,
+      status: 500,
+      text: async () =>
+        JSON.stringify({
+          error: { code: "server_error", message: "backend down" },
+        }),
+    };
+  };
+  const panel = interactivePanel({
+    state,
+    cockpit: { status: "loading", data: null, error: null },
+    fetch: fetchMock,
+  });
+  let tree = panel.render();
+  let dispose = panel.flushEffects();
+  await flushPromises();
+  tree = panel.render();
+  assert.ok(statText(tree, "Active Agents").includes("2"));
+  assert.ok(textOf(tree).includes("Runtime live"));
+  dispose();
+
+  controls(tree, "reset-pulse-range")[0].props.onClick();
+  tree = panel.render();
+  dispose = panel.flushEffects();
+  await flushPromises();
+  tree = panel.render();
+  const text = textOf(tree);
+  assert.ok(cockpitAttempts >= 2, "the refresh was attempted again");
+  assert.ok(
+    text.includes(
+      "Last successful update; refresh failed: backend down. Data may be out of date.",
+    ),
+    "the retained snapshot explains why it is stale",
+  );
+  assert.ok(text.includes("Stale"));
+  assert.ok(
+    statText(tree, "Active Agents").includes("2"),
+    "last live data is kept",
+  );
+  assert.ok(statText(tree, "Completed").includes("4"), "last history is kept");
+  assert.ok(
+    !text.includes("Runtime live"),
+    "stale data never claims to be live",
+  );
+  assert.ok(!text.includes("LIVE STATUS · NOW"));
+  const root = elementNodes(tree).find(
+    (node) => node.props?.["data-live-state"] !== undefined,
+  );
+  assert.equal(root?.props?.["data-live-state"], "stale");
+  dispose();
+});
+
+test("stale runtime freshness is shown as Stale, never live", () => {
+  const state = board();
+  const live = {
+    doing: 1,
+    review: 0,
+    todo: 0,
+    activeAgents: 2,
+    mainAgents: 1,
+    subagents: 1,
+    orchestratingAgents: 0,
+    idleAgents: 0,
+    source: "runtime",
+    freshness: "stale",
+    models: [],
+  };
+  const tree = renderPanel({
+    state,
+    cockpit: {
+      status: "ready",
+      data: cockpitFrame(null, live, { done: 1 }),
+      error: null,
+      receivedAt: Date.now(),
+    },
+  });
+  const text = textOf(tree);
+  assert.ok(text.includes("Stale"));
+  assert.ok(
+    text.includes("Snapshot no longer fresh; data may be out of date."),
+  );
+  assert.ok(!text.includes("Runtime live"));
+  assert.ok(!text.includes("LIVE STATUS · NOW"));
+  const root = elementNodes(tree).find(
+    (node) => node.props?.["data-live-state"] !== undefined,
+  );
+  assert.equal(root?.props?.["data-live-state"], "stale");
+
+  const { freshness: _freshness, ...liveWithoutMarker } = live;
+  const oldFrame = {
+    ...cockpitFrame(null, liveWithoutMarker, { done: 1 }),
+    generatedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+  };
+  const oldTree = renderPanel({
+    state,
+    cockpit: { status: "ready", data: oldFrame, error: null },
+  });
+  const oldRoot = elementNodes(oldTree).find(
+    (node) => node.props?.["data-live-state"] !== undefined,
+  );
+  assert.equal(oldRoot?.props?.["data-live-state"], "stale");
+  assert.ok(textOf(oldTree).includes("Stale"));
+  assert.ok(!textOf(oldTree).includes("Runtime live"));
 });
 
 test("the cockpit requests and renders an adjustable historical range", async () => {

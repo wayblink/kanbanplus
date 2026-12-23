@@ -2097,6 +2097,7 @@ window.__ModuleLoader__.load({
         key: null,
         targetKey: null,
         rangeLoading: false,
+        receivedAt: null,
       });
       useEffect(() => {
         let alive = true;
@@ -2118,6 +2119,7 @@ window.__ModuleLoader__.load({
               key: null,
               targetKey: key,
               rangeLoading: false,
+              receivedAt: null,
             };
           }
           const sameRange = current.key === key;
@@ -2149,6 +2151,7 @@ window.__ModuleLoader__.load({
                 key: keepsScope ? current.key : null,
                 targetKey: key,
                 rangeLoading: false,
+                receivedAt: keepsScope ? (current.receivedAt ?? null) : null,
               };
             }
             return {
@@ -2158,6 +2161,7 @@ window.__ModuleLoader__.load({
               key,
               targetKey: key,
               rangeLoading: false,
+              receivedAt: Date.now(),
             };
           });
         };
@@ -2704,6 +2708,26 @@ window.__ModuleLoader__.load({
   flex-shrink: 0;
   animation: kp-live-glow 2.4s ease-in-out infinite;
 }
+.kp-cockpit .kp-live-dot.kp-dot-board {
+  background: #94a3b8;
+  box-shadow: 0 0 0 4px rgba(148, 163, 184, 0.16);
+  animation: none;
+}
+.kp-cockpit .kp-live-dot.kp-dot-stale {
+  background: #fbbf24;
+  box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.16);
+  animation: none;
+}
+.kp-cockpit .kp-live-dot.kp-dot-pending {
+  background: #38bdf8;
+  box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.16);
+  animation: none;
+}
+.kp-cockpit .kp-live-dot.kp-dot-empty {
+  background: #64748b;
+  box-shadow: 0 0 0 4px rgba(100, 116, 139, 0.18);
+  animation: none;
+}
 @keyframes kp-live-glow {
   0%, 100% { box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.18), 0 0 12px #34d399; }
   50% { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0.07), 0 0 18px #34d399; }
@@ -2715,6 +2739,38 @@ window.__ModuleLoader__.load({
   font-weight: 750;
   letter-spacing: -0.015em;
   color: var(--dsw-alias-label-primary, #f8fafc);
+}
+.kp-cockpit .kp-head-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px 9px;
+}
+.kp-cockpit .kp-source-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  background: rgba(56, 189, 248, 0.1);
+  color: #7dd3fc;
+  font-size: 10.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.kp-cockpit .kp-updated {
+  color: #94a3b8;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kp-cockpit .kp-live-note {
+  margin: 0 0 12px;
+  padding: 8px 11px;
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  border-radius: 9px;
+  background: rgba(251, 191, 36, 0.1);
+  color: #fcd34d;
+  font: 500 11.5px/1.45 inherit;
 }
 .kp-cockpit .kp-collapse {
   position: absolute;
@@ -2905,6 +2961,26 @@ window.__ModuleLoader__.load({
   color: color-mix(in srgb, var(--dsw-alias-brand-primary, #a78bfa) 70%, var(--dsw-alias-label-primary, #c4b5fd));
   border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #a78bfa) 28%, transparent);
 }
+.kp-cockpit .kp-pill-board {
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+.kp-cockpit .kp-pill-stale {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fcd34d;
+  border: 1px solid rgba(251, 191, 36, 0.32);
+}
+.kp-cockpit .kp-pill-pending {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+.kp-cockpit .kp-pill-empty {
+  background: rgba(100, 116, 139, 0.18);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+}
 .kp-cockpit .kp-agents-layout {
   display: flex;
   flex-wrap: wrap;
@@ -2922,6 +2998,28 @@ window.__ModuleLoader__.load({
   gap: 7px;
   min-width: 0;
   max-width: 100%;
+}
+.kp-cockpit .kp-model-area {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+.kp-cockpit .kp-model-area .kp-model-pills {
+  flex: 1 1 auto;
+}
+.kp-cockpit .kp-model-source {
+  color: #94a3b8;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.kp-cockpit .kp-model-source-empty {
+  color: #94a3b8;
+  font-size: 11px;
 }
 .kp-cockpit .kp-model-pill {
   display: inline-flex;
@@ -3454,12 +3552,206 @@ window.__ModuleLoader__.load({
       transitionsList: [],
     };
 
+    /** Runtime snapshots are trusted for the same 60s as the telemetry reader. */
+    const LIVE_STALE_AFTER_MS = 60_000;
+    const LIVE_TONE_COLORS = {
+      runtime: "#34d399",
+      board: "#94a3b8",
+      stale: "#fbbf24",
+      pending: "#38bdf8",
+      empty: "#64748b",
+    };
+
+    function liveModelsOfCockpit(live) {
+      if (Array.isArray(live?.models)) return live.models;
+      if (Array.isArray(live?.activeModels)) return live.activeModels;
+      return [];
+    }
+
+    function cockpitTimestamp(value) {
+      if (typeof value === "number" && Number.isFinite(value)) return value;
+      if (typeof value === "string" && value !== "") {
+        const parsed = Date.parse(value);
+        if (Number.isFinite(parsed)) return parsed;
+      }
+      return null;
+    }
+
+    /** Harness ids behind runtime telemetry; generic `runtime` is not a vendor. */
+    function cockpitHarnessSources(live) {
+      const raw = live?.sources ?? live?.harnesses;
+      const sources = [];
+      if (Array.isArray(raw)) {
+        for (const item of raw) {
+          const name =
+            typeof item === "string"
+              ? item
+              : (item?.source ?? item?.harness ?? item?.name ?? item?.id);
+          if (typeof name === "string" && name.trim() !== "") {
+            sources.push(name.trim());
+          }
+        }
+      } else if (raw && typeof raw === "object") {
+        for (const key of Object.keys(raw)) {
+          if (key.trim() !== "") sources.push(key.trim());
+        }
+      }
+      if (sources.length === 0 && typeof live?.source === "string") {
+        const source = live.source.trim();
+        if (source !== "" && source !== "runtime" && source !== "board") {
+          sources.push(source);
+        }
+      }
+      return [...new Set(sources)];
+    }
+
+    function cockpitClockTime(timestamp) {
+      const date = new Date(timestamp);
+      if (!Number.isFinite(date.getTime())) return "";
+      const pad = (value) => String(value).padStart(2, "0");
+      return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    }
+
+    /**
+     * What the live row may say. Retained data after a failed refresh, an
+     * expired runtime snapshot and an empty row are distinct from live data.
+     */
+    function cockpitLiveView({ live, frame, receivedAt, loading, error }) {
+      const hasLive = live !== null && typeof live === "object";
+      const runtimeSource =
+        hasLive && (live.source === "runtime" || live.source === "dsh");
+      const models = hasLive ? liveModelsOfCockpit(live) : [];
+      const activeAgents = hasLive ? Number(live.activeAgents) || 0 : 0;
+      const empty = !hasLive || (activeAgents === 0 && models.length === 0);
+      const marker = String(
+        live?.freshness ?? live?.status ?? "",
+      ).toLowerCase();
+      const markedStale =
+        marker === "stale" ||
+        marker === "expired" ||
+        marker === "outdated" ||
+        live?.fresh === false ||
+        live?.stale === true;
+      const lastUpdated =
+        cockpitTimestamp(live?.updatedAt) ??
+        cockpitTimestamp(frame?.generatedAt) ??
+        cockpitTimestamp(receivedAt);
+      const ageBase = cockpitTimestamp(receivedAt) ?? lastUpdated;
+      const ageStale =
+        runtimeSource &&
+        ageBase !== null &&
+        Date.now() - ageBase > LIVE_STALE_AFTER_MS;
+      const staleReason = error
+        ? "error"
+        : markedStale
+          ? "freshness"
+          : ageStale
+            ? "age"
+            : null;
+      const stale = hasLive && staleReason !== null;
+
+      let state = "board";
+      if (stale) state = "stale";
+      else if (loading) state = "refreshing";
+      else if (empty) state = "empty";
+      else if (runtimeSource) state = "runtime";
+
+      const tone =
+        state === "runtime"
+          ? "runtime"
+          : state === "board"
+            ? "board"
+            : state === "stale"
+              ? "stale"
+              : state === "empty"
+                ? "empty"
+                : "pending";
+      const badge =
+        state === "runtime"
+          ? "Runtime live"
+          : state === "board"
+            ? "Board estimated"
+            : state === "stale"
+              ? "Stale"
+              : state === "refreshing"
+                ? hasLive
+                  ? "Refreshing…"
+                  : "Loading…"
+                : "No data";
+      const title = !hasLive
+        ? "Agent activity"
+        : runtimeSource
+          ? "Active Agents · Runtime"
+          : "Doing owners (estimated)";
+
+      let note = "Inferred from Doing cards and recent events";
+      if (state === "stale") {
+        note =
+          staleReason === "error"
+            ? `Last successful update; refresh failed: ${error}. Data may be out of date.`
+            : "Snapshot no longer fresh; data may be out of date.";
+      } else if (state === "refreshing") {
+        note = hasLive ? "Refreshing data…" : "Loading live status…";
+      } else if (state === "empty") {
+        if (error && !hasLive) note = `Could not load live status: ${error}`;
+        else if (!hasLive) note = "No live telemetry or Doing cards yet.";
+        else if (runtimeSource) {
+          note = "Runtime snapshot reports no active agents.";
+        } else {
+          note = "No runtime snapshot and no Doing cards to estimate.";
+        }
+      } else if (runtimeSource) {
+        note = `${Number(live.mainAgents) || 0} main · ${Number(live.subagents) || 0} sub-agent · ${Number(live.orchestratingAgents) || 0} orchestrating · ${Number(live.idleAgents) || 0} idle`;
+      }
+
+      const sources = runtimeSource ? cockpitHarnessSources(live) : [];
+      const sourcesLabel =
+        sources.length === 0
+          ? ""
+          : sources.length === 1
+            ? `Harness source: ${sources[0]}`
+            : `Harness sources: ${sources.join(", ")}`;
+      const rowTag =
+        state === "runtime"
+          ? "LIVE STATUS · NOW"
+          : state === "board"
+            ? "BOARD ESTIMATE · NOW"
+            : state === "stale"
+              ? "STALE · LAST KNOWN"
+              : state === "refreshing"
+                ? hasLive
+                  ? "REFRESHING · NOW"
+                  : "LOADING · NOW"
+                : "NO DATA · NOW";
+      return {
+        state,
+        tone,
+        runtime: runtimeSource,
+        hasLive,
+        empty,
+        stale,
+        staleReason,
+        title,
+        badge,
+        note,
+        modelsLabel: runtimeSource ? "" : "Inferred from events / owners",
+        sourcesLabel,
+        updatedLabel:
+          lastUpdated === null
+            ? ""
+            : `Updated ${cockpitClockTime(lastUpdated)}`,
+        rowTag,
+      };
+    }
+
     function renderCockpit({
       data,
       live: liveInput,
       pulse: pulseInput,
       historyLoading = false,
       historyError = null,
+      refreshing = false,
+      receivedAt = null,
       hiddenActions,
       setHiddenActions,
       tip,
@@ -3489,7 +3781,14 @@ window.__ModuleLoader__.load({
               models: [],
             };
       const hidden = hiddenActions instanceof Set ? hiddenActions : new Set();
-      const models = Array.isArray(live.models) ? live.models : [];
+      const liveView = cockpitLiveView({
+        live: liveData,
+        frame: data,
+        receivedAt,
+        loading: refreshing || historyLoading,
+        error: historyError,
+      });
+      const models = liveModelsOfCockpit(liveData);
       const transitions = Array.isArray(pulse.transitionsList)
         ? pulse.transitionsList
         : [];
@@ -3501,10 +3800,6 @@ window.__ModuleLoader__.load({
         pulse.actors && typeof pulse.actors === "object"
           ? pulse.actors
           : { humans: 0, agents: 0 };
-      const source =
-        live.source === "runtime" || live.source === "dsh"
-          ? "runtime"
-          : "board";
       const done = Number(pulse.done) || 0;
       const created = Number(pulse.created) || 0;
       const net = Number(pulse.net) || 0;
@@ -3555,12 +3850,10 @@ window.__ModuleLoader__.load({
           h("span", { className: "kp-stat-note" }, note),
         );
 
-      const agentNote =
-        source === "runtime"
-          ? `${Number(live.mainAgents) || 0} main · ${Number(live.subagents) || 0} sub-agent · ${Number(live.orchestratingAgents) || 0} orchestrating · ${Number(live.idleAgents) || 0} idle`
-          : models.length > 0
-            ? `${models.length} model families active`
-            : "No active agents";
+      const livePillClass =
+        liveView.tone === "runtime"
+          ? "kp-pill-emerald"
+          : `kp-pill-${liveView.tone}`;
 
       const agentCard = h(
         "div",
@@ -3568,8 +3861,8 @@ window.__ModuleLoader__.load({
         h(
           "div",
           { className: "kp-stat-top" },
-          h("span", { className: "kp-stat-label" }, "Active Agents"),
-          h("span", { className: "kp-pill kp-pill-emerald" }, "LIVE"),
+          h("span", { className: "kp-stat-label" }, liveView.title),
+          h("span", { className: `kp-pill ${livePillClass}` }, liveView.badge),
         ),
         h(
           "div",
@@ -3582,35 +3875,58 @@ window.__ModuleLoader__.load({
               { className: "kp-stat-value" },
               String(Number(live.activeAgents) || 0),
             ),
-            h("span", { className: "kp-stat-note" }, agentNote),
+            h("span", { className: "kp-stat-note" }, liveView.note),
           ),
-          models.length > 0
+          models.length > 0 || liveView.modelsLabel
             ? h(
                 "div",
-                { className: "kp-model-pills" },
-                ...models.map((model) => {
-                  const family = model.family ?? "other";
-                  const label =
-                    family === "other" ? "Other" : (model.label ?? family);
-                  const count = Number(model.agents) || 0;
-                  return h(
-                    "span",
-                    {
-                      key: family,
-                      className: "kp-model-pill",
-                      title: `${label} ${count}`,
-                      "aria-label": `${label} ${count}`,
-                    },
-                    h("span", { className: "kp-model-dot" }),
-                    h(
+                { className: "kp-model-area" },
+                liveView.modelsLabel
+                  ? h(
                       "span",
-                      { className: "kp-model-icon" },
-                      modelLogo(family),
+                      { className: "kp-model-source" },
+                      liveView.modelsLabel,
+                    )
+                  : null,
+                models.length > 0
+                  ? h(
+                      "div",
+                      { className: "kp-model-pills" },
+                      ...models.map((model) => {
+                        const family = model.family ?? "other";
+                        const label =
+                          family === "other"
+                            ? "Other"
+                            : (model.label ?? family);
+                        const count = Number(model.agents) || 0;
+                        return h(
+                          "span",
+                          {
+                            key: family,
+                            className: "kp-model-pill",
+                            title: `${label} ${count}`,
+                            "aria-label": `${label} ${count}`,
+                          },
+                          h("span", { className: "kp-model-dot" }),
+                          h(
+                            "span",
+                            { className: "kp-model-icon" },
+                            modelLogo(family),
+                          ),
+                          h("span", { className: "kp-model-name" }, label),
+                          h(
+                            "strong",
+                            { className: "kp-model-count" },
+                            String(count),
+                          ),
+                        );
+                      }),
+                    )
+                  : h(
+                      "span",
+                      { className: "kp-model-source-empty" },
+                      "No model families inferred yet",
                     ),
-                    h("span", { className: "kp-model-name" }, label),
-                    h("strong", { className: "kp-model-count" }, String(count)),
-                  );
-                }),
               )
             : null,
         ),
@@ -3622,8 +3938,12 @@ window.__ModuleLoader__.load({
         h(
           "div",
           { className: "kp-row-tag" },
-          h("i", { style: { background: "#34d399" } }),
-          "LIVE STATUS · NOW",
+          h("i", {
+            style: {
+              background: LIVE_TONE_COLORS[liveView.tone] ?? "#94a3b8",
+            },
+          }),
+          liveView.rowTag,
         ),
         h(
           "div",
@@ -3657,20 +3977,40 @@ window.__ModuleLoader__.load({
               "div",
               {
                 className: "kp-row-block kp-live-unavailable",
-                "data-live-state": "unavailable",
+                "data-live-state": liveView.state,
               },
               h(
                 "div",
                 { className: "kp-row-tag" },
-                h("i", { style: { background: "#34d399" } }),
-                "LIVE STATUS · NOW",
+                h("i", {
+                  style: {
+                    background: LIVE_TONE_COLORS[liveView.tone] ?? "#94a3b8",
+                  },
+                }),
+                liveView.rowTag,
               ),
               h(
-                "p",
-                { className: "kp-history-message", role: "status" },
-                historyLoading
-                  ? "Loading live status…"
-                  : "Live status is unavailable until the cockpit request succeeds.",
+                "div",
+                { className: "kp-stat kp-hero-agents" },
+                h(
+                  "div",
+                  { className: "kp-stat-top" },
+                  h("span", { className: "kp-stat-label" }, liveView.title),
+                  h(
+                    "span",
+                    { className: `kp-pill ${livePillClass}` },
+                    liveView.badge,
+                  ),
+                ),
+                h(
+                  "p",
+                  { className: "kp-history-message", role: "status" },
+                  historyLoading
+                    ? "Loading live status…"
+                    : historyError
+                      ? `Could not load live status: ${historyError}`
+                      : "No live telemetry for this scope yet.",
+                ),
               ),
             )
           : liveRow;
@@ -4136,7 +4476,7 @@ window.__ModuleLoader__.load({
 
       return h(
         "div",
-        { className: "kp-cockpit" },
+        { className: "kp-cockpit", "data-live-state": liveView.state },
         h(
           "section",
           { className: collapsed ? "kp-panel is-collapsed" : "kp-panel" },
@@ -4159,13 +4499,42 @@ window.__ModuleLoader__.load({
             h(
               "div",
               { className: "kp-title" },
-              h("span", { className: "kp-live-dot" }),
+              h("span", {
+                className: `kp-live-dot kp-dot-${liveView.tone}`,
+              }),
               h("h2", { className: "kp-heading" }, "Live Command Center"),
             ),
+            liveView.sourcesLabel || liveView.updatedLabel
+              ? h(
+                  "div",
+                  { className: "kp-head-meta" },
+                  liveView.sourcesLabel
+                    ? h(
+                        "span",
+                        { className: "kp-source-chip" },
+                        liveView.sourcesLabel,
+                      )
+                    : null,
+                  liveView.updatedLabel
+                    ? h(
+                        "span",
+                        { className: "kp-updated" },
+                        liveView.updatedLabel,
+                      )
+                    : null,
+                )
+              : null,
           ),
           ...(collapsed
             ? []
             : [
+                liveView.state === "stale"
+                  ? h(
+                      "p",
+                      { className: "kp-live-note", role: "status" },
+                      liveView.note,
+                    )
+                  : null,
                 rangeControls,
                 liveRowView,
                 historyError && hasPulse
@@ -4602,6 +4971,10 @@ window.__ModuleLoader__.load({
               pulse,
               historyLoading,
               historyError,
+              refreshing:
+                cockpit?.status === "loading" || cockpit?.rangeLoading === true,
+              receivedAt:
+                cockpit?.receivedAt ?? scopedFrame?.generatedAt ?? null,
               hiddenActions,
               setHiddenActions,
               tip,

@@ -2305,6 +2305,26 @@ button.icon-only:hover:not(:disabled) {
   flex-shrink: 0;
 }
 
+.cockpit-live-dot.tone-board {
+  background: #94a3b8;
+  box-shadow: 0 0 0 4px rgba(148, 163, 184, 0.16);
+}
+
+.cockpit-live-dot.tone-stale {
+  background: #fbbf24;
+  box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.16);
+}
+
+.cockpit-live-dot.tone-pending {
+  background: #38bdf8;
+  box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.16);
+}
+
+.cockpit-live-dot.tone-empty {
+  background: #64748b;
+  box-shadow: 0 0 0 4px rgba(100, 116, 139, 0.18);
+}
+
 .cockpit-heading {
   margin: 0;
   font-size: 16px;
@@ -2384,6 +2404,17 @@ button.icon-only:hover:not(:disabled) {
   font-size: 12px;
 }
 
+.cockpit-live-note {
+  margin: 0 0 14px;
+  padding: 8px 11px;
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  border-radius: 9px;
+  background: rgba(251, 191, 36, 0.1);
+  color: #fcd34d;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .cockpit-select {
   padding: 5px 26px 5px 10px;
   border-radius: 9px;
@@ -2422,10 +2453,49 @@ button.icon-only:hover:not(:disabled) {
   white-space: nowrap;
 }
 
-.cockpit-source-chip.runtime {
+.cockpit-source-chip.runtime,
+.cockpit-source-chip.tone-runtime {
   border-color: rgba(96, 165, 250, 0.42);
   background: rgba(59, 130, 246, 0.16);
   color: #93c5fd;
+}
+
+.cockpit-source-chip.tone-board {
+  border-color: rgba(148, 163, 184, 0.32);
+  background: rgba(148, 163, 184, 0.12);
+  color: #cbd5e1;
+}
+
+.cockpit-source-chip.tone-stale {
+  border-color: rgba(251, 191, 36, 0.4);
+  background: rgba(251, 191, 36, 0.12);
+  color: #fcd34d;
+}
+
+.cockpit-source-chip.tone-pending {
+  border-color: rgba(56, 189, 248, 0.4);
+  background: rgba(56, 189, 248, 0.12);
+  color: #7dd3fc;
+}
+
+.cockpit-source-chip.tone-empty {
+  border-color: rgba(148, 163, 184, 0.28);
+  background: rgba(100, 116, 139, 0.16);
+  color: #cbd5e1;
+}
+
+.cockpit-harness {
+  color: #93c5fd;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cockpit-updated {
+  color: #94a3b8;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .cockpit-row-block {
@@ -2559,6 +2629,36 @@ button.icon-only:hover:not(:disabled) {
   border: 1px solid rgba(167, 139, 250, 0.28);
 }
 
+.pulse-pill.tone-runtime {
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.28);
+}
+
+.pulse-pill.tone-board {
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.pulse-pill.tone-stale {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fcd34d;
+  border: 1px solid rgba(251, 191, 36, 0.32);
+}
+
+.pulse-pill.tone-pending {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.pulse-pill.tone-empty {
+  background: rgba(100, 116, 139, 0.18);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+}
+
 .agents-layout {
   display: flex;
   flex-wrap: wrap;
@@ -2580,6 +2680,32 @@ button.icon-only:hover:not(:disabled) {
   min-width: 0;
   max-width: 100%;
   gap: 7px;
+}
+
+.model-area {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.model-area .model-pills {
+  flex: 1 1 auto;
+}
+
+.model-source {
+  color: #94a3b8;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.model-source-empty {
+  color: #94a3b8;
+  font-size: 11px;
 }
 
 .model-pill {

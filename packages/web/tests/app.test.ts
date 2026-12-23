@@ -8,6 +8,7 @@ import {
   EVENT_MAX_PAGE_SIZE,
   EVENT_MIN_PAGE_SIZE,
   I18N,
+  LIVE_STALE_AFTER_MS,
   LANGUAGES,
   MODEL_LOGOS,
   actionForColumn,
@@ -25,6 +26,8 @@ import {
   fitPageSize,
   formatRelativeTime,
   isRuntimeLiveSource,
+  liveCockpitCopy,
+  liveCockpitStatus,
   markdownToHtml,
   matchesEvent,
   mergeEvents,
@@ -78,6 +81,227 @@ describe("live source compatibility", () => {
       className: "cockpit-source-chip board",
       labelKey: "insights.liveSourceBoard",
     });
+  });
+});
+
+describe("live cockpit status", () => {
+  const now = Date.UTC(2026, 11, 23, 12, 0, 0);
+
+  it("shows fresh runtime telemetry with its harness sources and timestamps", () => {
+    const view = liveCockpitStatus({
+      live: {
+        source: "runtime",
+        activeAgents: 3,
+        mainAgents: 2,
+        subagents: 1,
+        orchestratingAgents: 0,
+        idleAgents: 0,
+        sources: ["pi", "codex"],
+        models: [
+          { family: "deepseek", label: "DeepSeek", agents: 2, cards: 0 },
+          { family: "gemini", label: "Gemini", agents: 1, cards: 0 },
+        ],
+      },
+      receivedAt: now,
+      now,
+    });
+    expect(view.state).toBe("runtime");
+    expect(view.titleKey).toBe("insights.liveAgentsRuntime");
+    expect(view.badgeKey).toBe("insights.liveSourceRuntime");
+    expect(view.modelsLabelKey).toBeNull();
+    expect(view.sources).toEqual(["pi", "codex"]);
+    expect(view.updatedAt).toBe(now);
+    const en = liveCockpitCopy(view, "en");
+    const zh = liveCockpitCopy(view, "zh");
+    expect(en.title).toBe("Active Agents · Runtime");
+    expect(zh.title).toBe("活跃 Agent · Runtime");
+    expect(en.badge).toBe("Runtime live");
+    expect(zh.badge).toBe("实时");
+    expect(en.sources).toBe("Harness sources: pi, codex");
+    expect(zh.sources).toBe("来源 Harness：pi, codex");
+    expect(en.updated).toMatch(/^Updated \d{2}:\d{2}:\d{2}$/);
+    expect(zh.updated).toMatch(/^更新于 \d{2}:\d{2}:\d{2}$/);
+  });
+
+  it("names a legacy dsh source without pretending every harness is DSH", () => {
+    const view = liveCockpitStatus({
+      live: {
+        source: "dsh",
+        activeAgents: 1,
+        mainAgents: 1,
+        models: [],
+      },
+      receivedAt: now,
+      now,
+    });
+    expect(view.state).toBe("runtime");
+    expect(view.sources).toEqual(["dsh"]);
+    expect(liveCockpitCopy(view, "en").sources).toBe("Harness sources: dsh");
+    const generic = liveCockpitStatus({
+      live: { source: "runtime", activeAgents: 1, models: [] },
+      receivedAt: now,
+      now,
+    });
+    expect(generic.sources).toEqual([]);
+    expect(liveCockpitCopy(generic, "en").sources).toBe("");
+  });
+
+  it("labels board fallback as estimated owners and inferred models", () => {
+    const view = liveCockpitStatus({
+      live: {
+        source: "board",
+        activeAgents: 2,
+        runningAgents: 2,
+        models: [
+          { family: "deepseek", label: "DeepSeek", agents: 2, cards: 2 },
+        ],
+      },
+      receivedAt: now,
+      now,
+    });
+    expect(view.state).toBe("board");
+    expect(view.titleKey).toBe("insights.liveAgentsBoard");
+    expect(view.badgeKey).toBe("insights.liveSourceBoard");
+    expect(view.modelsLabelKey).toBe("insights.liveBoardModels");
+    const en = liveCockpitCopy(view, "en");
+    const zh = liveCockpitCopy(view, "zh");
+    expect(en.title).toBe("Doing owners (estimated)");
+    expect(zh.title).toBe("执行中卡片负责人（估算）");
+    expect(en.title).not.toContain("Active Agents");
+    expect(en.badge).toBe("Board estimated");
+    expect(zh.badge).toBe("看板推断");
+    expect(en.modelsLabel).toBe("Inferred from events / owners");
+    expect(zh.modelsLabel).toBe("事件/负责人推断");
+    expect(en.rowTag).toBe("Board estimate · NOW");
+  });
+
+  it("renders a clear no-data state when no owners or agents exist", () => {
+    const boardEmpty = liveCockpitStatus({
+      live: { source: "board", activeAgents: 0, models: [] },
+      receivedAt: now,
+      now,
+    });
+    expect(boardEmpty.state).toBe("empty");
+    expect(boardEmpty.badgeKey).toBe("insights.liveStatusEmpty");
+    const en = liveCockpitCopy(boardEmpty, "en");
+    const zh = liveCockpitCopy(boardEmpty, "zh");
+    expect(en.title).toBe("Doing owners (estimated)");
+    expect(en.badge).toBe("No data");
+    expect(zh.badge).toBe("无数据");
+    expect(en.note).toBe("No runtime snapshot and no Doing cards to estimate.");
+    expect(zh.note).toBe("无运行时快照，也没有可推断的 Doing 卡片。");
+    expect(en.rowTag).toBe("No data · NOW");
+
+    const runtimeEmpty = liveCockpitStatus({
+      live: { source: "runtime", activeAgents: 0, models: [] },
+      receivedAt: now,
+      now,
+    });
+    expect(runtimeEmpty.state).toBe("empty");
+    expect(liveCockpitCopy(runtimeEmpty, "en").title).toBe(
+      "Active Agents · Runtime",
+    );
+    expect(liveCockpitCopy(runtimeEmpty, "en").note).toBe(
+      "Runtime snapshot reports no active agents.",
+    );
+
+    const missing = liveCockpitStatus({ live: null, now });
+    expect(missing.state).toBe("empty");
+    expect(missing.hasLive).toBe(false);
+    expect(liveCockpitCopy(missing, "en").title).toBe("Agent activity");
+    expect(liveCockpitCopy(missing, "en").badge).toBe("No data");
+    expect(liveCockpitCopy(missing, "en").note).toBe(
+      "No live telemetry or Doing cards yet.",
+    );
+  });
+
+  it("marks retained data stale when a refresh fails", () => {
+    const view = liveCockpitStatus({
+      live: { source: "runtime", activeAgents: 2, models: [] },
+      error: "backend down",
+      receivedAt: now,
+      now,
+    });
+    expect(view.state).toBe("stale");
+    expect(view.staleReason).toBe("error");
+    expect(view.badgeKey).toBe("insights.liveStatusStale");
+    const en = liveCockpitCopy(view, "en");
+    const zh = liveCockpitCopy(view, "zh");
+    expect(en.badge).toBe("Stale");
+    expect(zh.badge).toBe("陈旧");
+    expect(en.note).toBe(
+      "Last successful update; refresh failed: backend down. Data may be out of date.",
+    );
+    expect(zh.note).toBe(
+      "显示上次成功的数据；刷新失败：backend down。数据可能已过时。",
+    );
+    expect(en.rowTag).toBe("Stale · last known");
+  });
+
+  it("marks an expired runtime snapshot stale but never a board estimate", () => {
+    const marked = liveCockpitStatus({
+      live: {
+        source: "runtime",
+        activeAgents: 2,
+        models: [],
+        freshness: "stale",
+      },
+      receivedAt: now,
+      now,
+    });
+    expect(marked.state).toBe("stale");
+    expect(marked.staleReason).toBe("freshness");
+
+    const oldRuntime = liveCockpitStatus({
+      live: { source: "runtime", activeAgents: 2, models: [] },
+      receivedAt: now - LIVE_STALE_AFTER_MS - 1,
+      now,
+    });
+    expect(oldRuntime.state).toBe("stale");
+    expect(oldRuntime.staleReason).toBe("age");
+    expect(liveCockpitCopy(oldRuntime, "en").note).toBe(
+      "Snapshot no longer fresh; data may be out of date.",
+    );
+
+    const oldBoard = liveCockpitStatus({
+      live: { source: "board", activeAgents: 2, models: [] },
+      receivedAt: now - LIVE_STALE_AFTER_MS - 1,
+      now,
+    });
+    expect(oldBoard.state).toBe("board");
+  });
+
+  it("distinguishes refreshing and reconnecting from live and stale", () => {
+    const refreshing = liveCockpitStatus({
+      live: { source: "runtime", activeAgents: 2, models: [] },
+      loading: true,
+      receivedAt: now,
+      now,
+    });
+    expect(refreshing.state).toBe("refreshing");
+    expect(liveCockpitCopy(refreshing, "en").badge).toBe("Refreshing…");
+    expect(liveCockpitCopy(refreshing, "zh").badge).toBe("刷新中…");
+    expect(liveCockpitCopy(refreshing, "en").title).toBe(
+      "Active Agents · Runtime",
+    );
+
+    const reconnecting = liveCockpitStatus({
+      live: { source: "runtime", activeAgents: 2, models: [] },
+      reconnecting: true,
+      receivedAt: now,
+      now,
+    });
+    expect(reconnecting.state).toBe("reconnecting");
+    expect(liveCockpitCopy(reconnecting, "en").badge).toBe("Reconnecting…");
+    expect(liveCockpitCopy(reconnecting, "zh").badge).toBe("重连中…");
+    expect(liveCockpitCopy(reconnecting, "en").note).toBe(
+      "Live stream reconnecting; showing the last data.",
+    );
+
+    const loadingEmpty = liveCockpitStatus({ live: null, loading: true, now });
+    expect(loadingEmpty.state).toBe("refreshing");
+    expect(liveCockpitCopy(loadingEmpty, "en").badge).toBe("Loading…");
+    expect(liveCockpitCopy(loadingEmpty, "en").title).toBe("Agent activity");
   });
 });
 
@@ -730,6 +954,43 @@ describe("documentation in both languages", () => {
       expect(text).toContain("--auth on|off");
       expect(text).toContain("--open-access");
       expect(text).toMatch(/legacy|旧/);
+    }
+  });
+
+  it("explains runtime telemetry and the estimated board fallback", () => {
+    for (const [lang, docs] of [
+      ["en", DOCS.en],
+      ["zh", DOCS.zh],
+    ] as const) {
+      const section = docs.find((entry) => entry.id === "insights");
+      expect(section, `${lang} insights docs`).toBeDefined();
+      const text = JSON.stringify(section);
+      if (lang === "en") {
+        for (const expected of [
+          "Runtime live",
+          "Doing owners (estimated)",
+          "Inferred from events",
+          "Stale",
+          "No data",
+          "harness",
+        ]) {
+          expect(text).toContain(expected);
+        }
+        expect(text).not.toMatch(/must (install|have) DSH/i);
+      } else {
+        for (const expected of [
+          "实时",
+          "看板推断",
+          "执行中卡片负责人（估算）",
+          "事件/负责人推断",
+          "陈旧",
+          "无数据",
+          "Harness",
+        ]) {
+          expect(text).toContain(expected);
+        }
+        expect(text).not.toContain("必须先装");
+      }
     }
   });
 });
