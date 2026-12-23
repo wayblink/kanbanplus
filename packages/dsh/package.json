@@ -17,7 +17,8 @@
   "homepage": "https://github.com/wayblink/kanbanplus#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/wayblink/kanbanplus.git"
+    "url": "git+https://github.com/wayblink/kanbanplus.git",
+    "directory": "packages/dsh"
   },
   "exports": {
     ".": "./index.js",
