@@ -26,9 +26,9 @@ window.__ModuleLoader__.load({
       text2:
         "var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 70%, transparent))",
       text3:
-        "var(--dsw-alias-label-tertiary, color-mix(in srgb, currentColor 52%, transparent))",
+        "var(--kp-muted-text, var(--dsw-alias-label-tertiary, color-mix(in srgb, currentColor 52%, transparent)))",
       caption:
-        "var(--dsw-alias-label-caption, color-mix(in srgb, currentColor 45%, transparent))",
+        "var(--kp-muted-text, var(--dsw-alias-label-caption, color-mix(in srgb, currentColor 45%, transparent)))",
       base: "var(--dsw-alias-bg-base, transparent)",
       layer1:
         "var(--dsw-alias-bg-layer-1, color-mix(in srgb, currentColor 4%, transparent))",
@@ -43,15 +43,24 @@ window.__ModuleLoader__.load({
         "var(--dsw-alias-border-l3, color-mix(in srgb, currentColor 26%, transparent))",
       hover:
         "var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, currentColor 7%, transparent))",
-      accent: "var(--dsw-alias-brand-primary, currentColor)",
+      accent:
+        "var(--kp-accent-text, var(--dsw-alias-brand-primary, currentColor))",
       business:
-        "var(--dsw-alias-state-business-primary, color-mix(in srgb, currentColor 72%, transparent))",
+        "var(--kp-accent-text, var(--dsw-alias-state-business-primary, color-mix(in srgb, currentColor 72%, transparent)))",
       success:
-        "var(--dsw-alias-state-success-primary, color-mix(in srgb, currentColor 62%, transparent))",
-      warn: "var(--dsw-alias-state-warn-primary, color-mix(in srgb, currentColor 55%, transparent))",
+        "var(--kp-success-text, var(--dsw-alias-state-success-primary, color-mix(in srgb, currentColor 62%, transparent)))",
+      warn: "var(--kp-warn-text, var(--dsw-alias-state-warn-primary, color-mix(in srgb, currentColor 55%, transparent)))",
       danger:
-        "var(--dsw-alias-state-error-primary, color-mix(in srgb, currentColor 80%, transparent))",
+        "var(--kp-danger-text, var(--dsw-alias-state-error-primary, color-mix(in srgb, currentColor 80%, transparent)))",
     };
+
+    // Host semantic colors are designed for fills and icons, not 10–12px text.
+    // Mixing them toward the Host label color keeps small panel text readable
+    // in both built-in themes without changing the Tool view or composer chip.
+    const PANEL_TEXT_MIX = 55;
+    function panelTextColor(token) {
+      return `color-mix(in srgb, ${token} ${PANEL_TEXT_MIX}%, var(--dsw-alias-label-primary, currentColor))`;
+    }
 
     // The sidebar is a purpose-built command surface. Keeping one fixed midnight
     // palette here makes the console, cockpit and board read as one instrument
@@ -76,10 +85,39 @@ window.__ModuleLoader__.load({
       danger: "#fb7185",
     };
 
+    // An explicit light palette is required rather than only removing `dark`:
+    // the Host may itself be dark, while the user asks this panel to stay light.
+    const LIGHT = {
+      text: "#172033",
+      text2: "#526077",
+      text3: "#4b5563",
+      caption: "#5f6b7a",
+      base: "#f3f6fb",
+      layer1: "rgba(71, 85, 105, 0.06)",
+      layer2: "rgba(71, 85, 105, 0.10)",
+      card: "rgba(255, 255, 255, 0.82)",
+      border1: "rgba(71, 85, 105, 0.14)",
+      border2: "rgba(71, 85, 105, 0.22)",
+      border3: "rgba(71, 85, 105, 0.32)",
+      hover: "rgba(71, 85, 105, 0.08)",
+      accent: "#0369a1",
+      business: "#0369a1",
+      success: "#047857",
+      warn: "#b45309",
+      danger: "#be123c",
+    };
+
     const TAB_KIND = "ukb-board";
     const TAB_ID = "@wayblink/kanbanplus-dsh/board";
     const COCKPIT_COLLAPSED_KEY = "ukb.panel.cockpit.collapsed";
     const PULSE_RANGE_KEY = "ukb.panel.cockpit.range";
+    const THEME_MODE_KEY = "ukb.panel.theme";
+    const THEME_MODES = ["system", "light", "dark"];
+    const THEME_LABEL = {
+      system: "Follow DSH",
+      light: "Light",
+      dark: "Dark",
+    };
 
     // Flow order: work first, history third-from-last, the shelf last — the same
     // order the `ukb web` board uses.
@@ -156,6 +194,7 @@ window.__ModuleLoader__.load({
           className: options.className,
           title: label,
           "aria-label": label,
+          "data-action": options.action,
           style: {
             display: "inline-flex",
             alignItems: "center",
@@ -175,6 +214,98 @@ window.__ModuleLoader__.load({
         },
         label,
       );
+    }
+
+    function readThemeMode() {
+      try {
+        const saved = globalThis.localStorage?.getItem(THEME_MODE_KEY);
+        return THEME_MODES.includes(saved) ? saved : "system";
+      } catch {
+        return "system";
+      }
+    }
+
+    function writeThemeMode(mode) {
+      try {
+        if (mode === "system") {
+          globalThis.localStorage?.removeItem?.(THEME_MODE_KEY);
+        } else {
+          globalThis.localStorage?.setItem(THEME_MODE_KEY, mode);
+        }
+      } catch {
+        // A blocked storage API must not make the theme control unusable.
+      }
+    }
+
+    function hostColorScheme(ctx) {
+      try {
+        const theme = ctx?.theme ?? ctx?.get?.("theme");
+        return theme?.getTheme().active.colorScheme === "dark"
+          ? "dark"
+          : "light";
+      } catch {
+        return "light";
+      }
+    }
+
+    /** Panel-local theme choice; `system` follows the Host's theme/change event. */
+    function usePanelTheme() {
+      const [mode, setMode] = useState(readThemeMode);
+      const [hostScheme, setHostScheme] = useState(() =>
+        hostColorScheme(ctxRef.current),
+      );
+      useEffect(() => {
+        const ctx = ctxRef.current;
+        if (typeof ctx?.on !== "function") return undefined;
+        return ctx.on("theme/change", (snapshot) => {
+          setHostScheme(
+            snapshot?.active?.colorScheme === "dark" ? "dark" : "light",
+          );
+        });
+      }, []);
+      const dark =
+        mode === "dark" || (mode === "system" && hostScheme === "dark");
+      const cycleMode = useCallback(() => {
+        setMode((current) => {
+          const next =
+            THEME_MODES[
+              (THEME_MODES.indexOf(current) + 1) % THEME_MODES.length
+            ];
+          writeThemeMode(next);
+          return next;
+        });
+      }, []);
+      return { mode, dark, cycleMode };
+    }
+
+    /**
+     * Explicit modes override Host aliases only inside this panel. Follow mode
+     * inherits them unchanged, including third-party DSH themes.
+     */
+    function panelThemeStyle(mode, dark) {
+      if (mode === "system") return { colorScheme: dark ? "dark" : "light" };
+      const palette = dark ? DARK : LIGHT;
+      return {
+        colorScheme: dark ? "dark" : "light",
+        "--dsw-alias-label-primary": palette.text,
+        "--dsw-alias-label-secondary": palette.text2,
+        "--dsw-alias-label-tertiary": palette.text3,
+        "--dsw-alias-label-caption": palette.caption,
+        "--dsw-alias-bg-base": palette.base,
+        "--dsw-alias-bg-overlay": dark ? "#0f172a" : "#ffffff",
+        "--dsw-alias-bg-layer-1": palette.layer1,
+        "--dsw-alias-bg-layer-2": palette.layer2,
+        "--dsw-alias-card-fill": palette.card,
+        "--dsw-alias-border-l1": palette.border1,
+        "--dsw-alias-border-l2": palette.border2,
+        "--dsw-alias-border-l3": palette.border3,
+        "--dsw-alias-interactive-bg-hover": palette.hover,
+        "--dsw-alias-brand-primary": palette.accent,
+        "--dsw-alias-state-business-primary": palette.business,
+        "--dsw-alias-state-success-primary": palette.success,
+        "--dsw-alias-state-warn-primary": palette.warn,
+        "--dsw-alias-state-error-primary": palette.danger,
+      };
     }
 
     function projectSelect(
@@ -279,7 +410,7 @@ window.__ModuleLoader__.load({
       return h(
         "div",
         {
-          className: dark ? "kp-search" : undefined,
+          className: "kp-search",
           style: {
             display: "flex",
             alignItems: "center",
@@ -837,7 +968,9 @@ window.__ModuleLoader__.load({
       return h(
         "div",
         {
-          className: dark ? "kp-card-detail-dark" : undefined,
+          className: dark
+            ? "kp-card-detail kp-card-detail-dark"
+            : "kp-card-detail",
           style: {
             display: "flex",
             flexDirection: "column",
@@ -1062,7 +1195,7 @@ window.__ModuleLoader__.load({
           key: String(card.id),
           "data-card": card.id,
           "data-depth": depth,
-          className: dark ? "kp-card-line kp-card-line-dark" : undefined,
+          className: dark ? "kp-card-line kp-card-line-dark" : "kp-card-line",
           role: "button",
           tabIndex: 0,
           title: typeof card.title === "string" ? card.title : "",
@@ -1417,7 +1550,7 @@ window.__ModuleLoader__.load({
         "section",
         {
           key: state,
-          className: dark ? "kp-section kp-section-dark" : undefined,
+          className: dark ? "kp-section kp-section-dark" : "kp-section",
           style: {
             "--kp-accent": color,
             display: "flex",
@@ -1436,7 +1569,7 @@ window.__ModuleLoader__.load({
           {
             className: dark
               ? "kp-section-head kp-section-head-dark"
-              : undefined,
+              : "kp-section-head",
             onClick: () => options?.onToggleSection?.(state),
             role: "button",
             tabIndex: 0,
@@ -1475,7 +1608,7 @@ window.__ModuleLoader__.load({
                 font: "700 11px/1.2 inherit",
                 letterSpacing: "0.06em",
                 textTransform: "uppercase",
-                color: dark ? "#dbe7f7" : color,
+                color: P.text,
               },
             },
             STATE_LABEL[state] ?? state,
@@ -1485,7 +1618,7 @@ window.__ModuleLoader__.load({
             {
               style: {
                 font: "600 10.5px/1 inherit",
-                color: dark ? "#dbe7f7" : color,
+                color: P.text,
                 background: `color-mix(in srgb, ${color} 16%, transparent)`,
                 border: `1px solid color-mix(in srgb, ${color} 30%, transparent)`,
                 borderRadius: 999,
@@ -2340,28 +2473,44 @@ window.__ModuleLoader__.load({
   isolation: isolate;
   container-type: inline-size;
   container-name: kp-board;
+  --kp-muted-text: var(--dsw-alias-label-secondary, #94a3b8);
+  --kp-accent-text: ${panelTextColor("var(--dsw-alias-brand-primary, #38bdf8)")};
+  --kp-success-text: ${panelTextColor("var(--dsw-alias-state-success-primary, #22c55e)")};
+  --kp-warn-text: ${panelTextColor("var(--dsw-alias-state-warn-primary, #f59e0b)")};
+  --kp-danger-text: ${panelTextColor("var(--dsw-alias-state-error-primary, #ef4444)")};
   background:
-    radial-gradient(ellipse 80% 32% at 12% 0%, rgba(79, 70, 229, 0.16), transparent 72%),
-    radial-gradient(ellipse 65% 24% at 92% 4%, rgba(16, 185, 129, 0.08), transparent 70%),
-    #080d18;
-  scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+    radial-gradient(ellipse 80% 32% at 12% 0%, color-mix(in srgb, var(--dsw-alias-brand-primary, #6366f1) 16%, transparent), transparent 72%),
+    radial-gradient(ellipse 65% 24% at 92% 4%, color-mix(in srgb, var(--dsw-alias-state-success-primary, #10b981) 8%, transparent), transparent 70%),
+    var(--dsw-alias-bg-base, #080d18);
+  scrollbar-color: color-mix(in srgb, var(--dsw-alias-label-secondary, #94a3b8) 28%, transparent) transparent;
 }
 .kp-board-shell .kp-console {
   position: relative;
   margin: 12px 12px 0;
   padding: 12px 12px 10px;
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(148, 163, 184, 0.2));
   border-radius: 16px;
   background:
-    radial-gradient(ellipse 70% 100% at 0% 0%, rgba(79, 70, 229, 0.16), transparent 68%),
-    linear-gradient(180deg, rgba(18, 27, 46, 0.96), rgba(10, 16, 29, 0.96));
-  box-shadow: 0 16px 34px rgba(2, 6, 23, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    radial-gradient(ellipse 70% 100% at 0% 0%, color-mix(in srgb, var(--dsw-alias-brand-primary, #6366f1) 16%, transparent), transparent 68%),
+    linear-gradient(180deg, var(--dsw-alias-bg-layer-2, rgba(18, 27, 46, 0.96)), var(--dsw-alias-bg-layer-1, rgba(10, 16, 29, 0.96)));
+  box-shadow: 0 16px 34px rgba(15, 23, 42, 0.16), inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary, #fff) 6%, transparent);
 }
 .kp-board-shell .kp-console-head {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+.kp-board-shell .kp-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.kp-board-shell .kp-theme-toggle {
+  color: var(--kp-accent-text, var(--dsw-alias-brand-primary, #7dd3fc)) !important;
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #7dd3fc) 28%, transparent) !important;
+  white-space: nowrap;
 }
 .kp-board-shell .kp-brand {
   display: flex;
@@ -2377,11 +2526,11 @@ window.__ModuleLoader__.load({
   width: 32px;
   height: 32px;
   flex: 0 0 auto;
-  border: 1px solid rgba(125, 211, 252, 0.32);
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #7dd3fc) 32%, transparent);
   border-radius: 10px;
-  background: linear-gradient(145deg, rgba(56, 189, 248, 0.2), rgba(79, 70, 229, 0.22));
-  color: #bae6fd;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 18px rgba(56, 189, 248, 0.1);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 20%, transparent), color-mix(in srgb, var(--dsw-alias-brand-primary, #4f46e5) 22%, transparent));
+  color: var(--dsw-alias-brand-primary, #bae6fd);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary, #fff) 10%, transparent), 0 0 18px color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 10%, transparent);
 }
 .kp-board-shell .kp-brand-copy {
   display: flex;
@@ -2390,7 +2539,7 @@ window.__ModuleLoader__.load({
   min-width: 0;
 }
 .kp-board-shell .kp-brand-title {
-  color: #f8fafc;
+  color: var(--dsw-alias-label-primary, #f8fafc);
   font-size: 14px;
   font-weight: 750;
   line-height: 1.15;
@@ -2401,7 +2550,7 @@ window.__ModuleLoader__.load({
   align-items: center;
   gap: 6px;
   min-width: 0;
-  color: #8194b1;
+  color: var(--kp-muted-text, var(--dsw-alias-label-tertiary, #8194b1));
   font-size: 10.5px;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
@@ -2411,17 +2560,17 @@ window.__ModuleLoader__.load({
   height: 3px;
   flex: 0 0 auto;
   border-radius: 999px;
-  background: #475569;
+  background: var(--dsw-alias-border-l3, #475569);
 }
 .kp-board-shell .kp-fullboard {
   flex: 0 0 auto;
-  border-color: rgba(125, 211, 252, 0.28) !important;
-  background: rgba(56, 189, 248, 0.08) !important;
-  color: #bae6fd !important;
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #7dd3fc) 28%, transparent) !important;
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 8%, transparent) !important;
+  color: var(--kp-accent-text, var(--dsw-alias-brand-primary, #bae6fd)) !important;
 }
 .kp-board-shell .kp-fullboard:hover {
-  border-color: rgba(125, 211, 252, 0.5) !important;
-  background: rgba(56, 189, 248, 0.15) !important;
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #7dd3fc) 50%, transparent) !important;
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 15%, transparent) !important;
 }
 .kp-board-shell .kp-filterbar {
   display: flex;
@@ -2430,7 +2579,7 @@ window.__ModuleLoader__.load({
   gap: 7px;
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid rgba(148, 163, 184, 0.12);
+  border-top: 1px solid var(--dsw-alias-border-l1, rgba(148, 163, 184, 0.12));
 }
 .kp-board-shell .kp-search { flex: 1 1 100% !important; }
 .kp-board-shell .kp-project-filter {
@@ -2443,7 +2592,7 @@ window.__ModuleLoader__.load({
 }
 .kp-board-shell .kp-project-label {
   margin-right: 2px;
-  color: #8194b1 !important;
+  color: var(--kp-muted-text, var(--dsw-alias-label-tertiary, #8194b1)) !important;
   font-size: 9px !important;
   font-weight: 700 !important;
   letter-spacing: 0.09em !important;
@@ -2452,41 +2601,48 @@ window.__ModuleLoader__.load({
   transition: border-color 120ms ease, background 120ms ease;
 }
 .kp-board-shell .kp-search label:focus-within {
-  border-color: rgba(125, 211, 252, 0.52);
-  background: rgba(56, 189, 248, 0.07);
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #7dd3fc) 52%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 7%, transparent);
 }
 .kp-board-shell .kp-board-scroll {
-  scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+  scrollbar-color: color-mix(in srgb, var(--dsw-alias-label-secondary, #94a3b8) 28%, transparent) transparent;
 }
-.kp-board-shell .kp-section-dark {
-  border-color: rgba(148, 163, 184, 0.15) !important;
+.kp-board-shell .kp-section-dark,
+.kp-board-shell[data-kp-theme="dark"] .kp-section {
+  border-color: var(--dsw-alias-border-l1, rgba(148, 163, 184, 0.15)) !important;
   border-left-color: var(--kp-accent) !important;
-  background: linear-gradient(180deg, rgba(17, 26, 44, 0.82), rgba(10, 16, 29, 0.82)) !important;
-  box-shadow: 0 10px 24px rgba(2, 6, 23, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.025);
+  background: linear-gradient(180deg, var(--dsw-alias-bg-layer-2, rgba(17, 26, 44, 0.82)), var(--dsw-alias-bg-layer-1, rgba(10, 16, 29, 0.82))) !important;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12), inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary, #fff) 2.5%, transparent);
 }
-.kp-board-shell .kp-section-head-dark {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--kp-accent) 13%, transparent), rgba(148, 163, 184, 0.035)) !important;
-  border-bottom-color: rgba(148, 163, 184, 0.12) !important;
+.kp-board-shell .kp-section-head-dark,
+.kp-board-shell[data-kp-theme="dark"] .kp-section-head {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--kp-accent) 13%, transparent), var(--dsw-alias-bg-layer-1, rgba(148, 163, 184, 0.035))) !important;
+  border-bottom-color: var(--dsw-alias-border-l1, rgba(148, 163, 184, 0.12)) !important;
 }
-.kp-board-shell .kp-section-head-dark:hover {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--kp-accent) 18%, transparent), rgba(148, 163, 184, 0.06)) !important;
+.kp-board-shell .kp-section-head-dark:hover,
+.kp-board-shell[data-kp-theme="dark"] .kp-section-head:hover {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--kp-accent) 18%, transparent), var(--dsw-alias-interactive-bg-hover, rgba(148, 163, 184, 0.06))) !important;
 }
-.kp-board-shell .kp-card-line-dark {
+.kp-board-shell .kp-card-line-dark,
+.kp-board-shell[data-kp-theme="dark"] .kp-card-line {
   border: 1px solid transparent;
   transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
 }
-.kp-board-shell .kp-card-line-dark:hover {
-  border-color: rgba(148, 163, 184, 0.14);
-  background: rgba(148, 163, 184, 0.08) !important;
+.kp-board-shell .kp-card-line-dark:hover,
+.kp-board-shell[data-kp-theme="dark"] .kp-card-line:hover {
+  border-color: var(--dsw-alias-border-l1, rgba(148, 163, 184, 0.14));
+  background: var(--dsw-alias-interactive-bg-hover, rgba(148, 163, 184, 0.08)) !important;
 }
-.kp-board-shell .kp-card-line-dark:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--kp-accent) 72%, white);
+.kp-board-shell .kp-card-line-dark:focus-visible,
+.kp-board-shell[data-kp-theme="dark"] .kp-card-line:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--kp-accent) 72%, var(--dsw-alias-label-primary, white));
   outline-offset: 1px;
 }
-.kp-board-shell .kp-card-detail-dark {
-  border-color: rgba(148, 163, 184, 0.16) !important;
-  background: rgba(2, 6, 23, 0.52) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025);
+.kp-board-shell .kp-card-detail-dark,
+.kp-board-shell[data-kp-theme="dark"] .kp-card-detail {
+  border-color: var(--dsw-alias-border-l2, rgba(148, 163, 184, 0.16)) !important;
+  background: var(--dsw-alias-bg-base, rgba(2, 6, 23, 0.52)) !important;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary, #fff) 2.5%, transparent);
 }
 @container kp-board (max-width: 340px) {
   .kp-board-shell .kp-project-label { display: none !important; }
@@ -2496,7 +2652,7 @@ window.__ModuleLoader__.load({
   box-sizing: border-box;
   padding: 10px 12px 0;
   min-width: 0;
-  color: #f8fafc;
+  color: var(--dsw-alias-label-primary, #f8fafc);
   font-family: inherit;
   container-type: inline-size;
   container-name: kp-cockpit;
@@ -2506,13 +2662,13 @@ window.__ModuleLoader__.load({
   position: relative;
   padding: 22px 24px 20px;
   border-radius: 18px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(148, 163, 184, 0.22));
   background:
-    radial-gradient(ellipse 55% 60% at 14% 0%, rgba(79, 70, 229, 0.24), transparent 65%),
-    radial-gradient(ellipse 45% 55% at 88% 10%, rgba(16, 185, 129, 0.17), transparent 60%),
-    linear-gradient(180deg, #0d1323 0%, #090e1a 100%);
-  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  color: #f8fafc;
+    radial-gradient(ellipse 55% 60% at 14% 0%, color-mix(in srgb, var(--dsw-alias-brand-primary, #4f46e5) 24%, transparent), transparent 65%),
+    radial-gradient(ellipse 45% 55% at 88% 10%, color-mix(in srgb, var(--dsw-alias-state-success-primary, #10b981) 17%, transparent), transparent 60%),
+    linear-gradient(180deg, var(--dsw-alias-bg-layer-2, #0d1323) 0%, var(--dsw-alias-bg-layer-1, #090e1a) 100%);
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.14), inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary, #fff) 8%, transparent);
+  color: var(--dsw-alias-label-primary, #f8fafc);
 }
 .kp-cockpit .kp-panel.is-collapsed { padding: 10px 14px; }
 .kp-cockpit .kp-head {
@@ -2525,7 +2681,7 @@ window.__ModuleLoader__.load({
   padding-right: 44px;
   padding-bottom: 14px;
   margin-bottom: 14px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(148, 163, 184, 0.14));
 }
 .kp-cockpit .kp-panel.is-collapsed .kp-head {
   padding-bottom: 0;
@@ -2558,7 +2714,7 @@ window.__ModuleLoader__.load({
   line-height: 1.25;
   font-weight: 750;
   letter-spacing: -0.015em;
-  color: #f8fafc;
+  color: var(--dsw-alias-label-primary, #f8fafc);
 }
 .kp-cockpit .kp-collapse {
   position: absolute;
@@ -2574,7 +2730,7 @@ window.__ModuleLoader__.load({
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #94a3b8;
+  color: var(--kp-muted-text, var(--dsw-alias-label-secondary, #94a3b8));
   font-size: 16px;
   font-weight: 600;
   line-height: 1;
@@ -2585,8 +2741,8 @@ window.__ModuleLoader__.load({
   right: 8px;
 }
 .kp-cockpit .kp-collapse:hover {
-  background: rgba(148, 163, 184, 0.12);
-  color: #e2e8f0;
+  background: var(--dsw-alias-interactive-bg-hover, rgba(148, 163, 184, 0.12));
+  color: var(--dsw-alias-label-primary, #e2e8f0);
 }
 .kp-cockpit .kp-range {
   display: flex;
@@ -2601,7 +2757,7 @@ window.__ModuleLoader__.load({
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  color: #94a3b8;
+  color: var(--dsw-alias-label-secondary, #94a3b8);
   font-size: 10.5px;
   font-weight: 600;
 }
@@ -2609,49 +2765,49 @@ window.__ModuleLoader__.load({
   width: 100%;
   min-width: 0;
   padding: 6px 7px;
-  border: 1px solid rgba(148, 163, 184, 0.24);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(148, 163, 184, 0.24));
   border-radius: 7px;
   outline: none;
-  background: rgba(2, 6, 23, 0.55);
-  color: #e2e8f0;
+  background: var(--dsw-alias-bg-base, rgba(2, 6, 23, 0.55));
+  color: var(--dsw-alias-label-primary, #e2e8f0);
   font: 500 11px/1.2 inherit;
-  color-scheme: dark;
+  color-scheme: inherit;
 }
-.kp-cockpit .kp-range input:focus { border-color: #38bdf8; }
+.kp-cockpit .kp-range input:focus { border-color: var(--dsw-alias-brand-primary, #38bdf8); }
 .kp-cockpit .kp-range-apply,
 .kp-cockpit .kp-range-reset {
   height: 29px;
   padding: 0 10px;
-  border: 1px solid rgba(148, 163, 184, 0.24);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(148, 163, 184, 0.24));
   border-radius: 7px;
-  background: rgba(148, 163, 184, 0.1);
-  color: #cbd5e1;
+  background: var(--dsw-alias-bg-layer-1, rgba(148, 163, 184, 0.1));
+  color: var(--dsw-alias-label-primary, #cbd5e1);
   font: 600 11px/1 inherit;
   cursor: pointer;
 }
-.kp-cockpit .kp-range-apply { border-color: rgba(56, 189, 248, 0.4); color: #7dd3fc; }
+.kp-cockpit .kp-range-apply { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 40%, transparent); color: var(--kp-accent-text, var(--dsw-alias-brand-primary, #7dd3fc)); }
 .kp-cockpit .kp-range-error {
   flex: 1 1 100%;
-  color: #fca5a5;
+  color: var(--kp-danger-text, var(--dsw-alias-state-error-primary, #fca5a5));
   font-size: 11px;
 }
 .kp-cockpit .kp-history-message {
   margin: 0;
-  color: #94a3b8;
+  color: var(--dsw-alias-label-secondary, #94a3b8);
   font: 500 11.5px/1.5 inherit;
 }
 .kp-cockpit .kp-history-state .kp-history-message {
   padding: 10px 12px;
-  border: 1px dashed rgba(148, 163, 184, 0.24);
+  border: 1px dashed var(--dsw-alias-border-l2, rgba(148, 163, 184, 0.24));
   border-radius: 9px;
 }
 .kp-cockpit .kp-history-state[data-history-state="error"] .kp-history-message {
-  border-color: rgba(248, 113, 113, 0.35);
-  color: #fca5a5;
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #f87171) 35%, transparent);
+  color: var(--kp-danger-text, var(--dsw-alias-state-error-primary, #fca5a5));
 }
 .kp-cockpit .kp-history-error {
   margin: 0 0 10px;
-  color: #fca5a5;
+  color: var(--kp-danger-text, var(--dsw-alias-state-error-primary, #fca5a5));
   font-size: 11px;
 }
 .kp-cockpit .kp-row-block { margin-bottom: 12px; }
@@ -2664,7 +2820,7 @@ window.__ModuleLoader__.load({
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #94a3b8;
+  color: var(--dsw-alias-label-secondary, #94a3b8);
 }
 .kp-cockpit .kp-row-tag i {
   display: inline-block;
@@ -2686,16 +2842,16 @@ window.__ModuleLoader__.load({
   min-width: 0;
   padding: 13px 15px;
   border-radius: 13px;
-  border: 1px solid rgba(148, 163, 184, 0.15);
-  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--dsw-alias-border-l1, rgba(148, 163, 184, 0.15));
+  background: color-mix(in srgb, var(--dsw-alias-label-primary, #fff) 4.5%, transparent);
 }
 .kp-cockpit .kp-hero-agents {
-  border-color: rgba(129, 140, 248, 0.38);
-  background: linear-gradient(125deg, rgba(79, 70, 229, 0.2) 0%, rgba(56, 189, 248, 0.08) 55%, rgba(255, 255, 255, 0.04) 100%);
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #818cf8) 38%, transparent);
+  background: linear-gradient(125deg, color-mix(in srgb, var(--dsw-alias-brand-primary, #4f46e5) 20%, transparent) 0%, color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 8%, transparent) 55%, color-mix(in srgb, var(--dsw-alias-label-primary, #fff) 4%, transparent) 100%);
 }
 .kp-cockpit .kp-hero-done {
-  border-color: rgba(52, 211, 153, 0.38);
-  background: linear-gradient(125deg, rgba(16, 185, 129, 0.2) 0%, rgba(52, 211, 153, 0.06) 65%, rgba(255, 255, 255, 0.035) 100%);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, #34d399) 38%, transparent);
+  background: linear-gradient(125deg, color-mix(in srgb, var(--dsw-alias-state-success-primary, #10b981) 20%, transparent) 0%, color-mix(in srgb, var(--dsw-alias-state-success-primary, #34d399) 6%, transparent) 65%, color-mix(in srgb, var(--dsw-alias-label-primary, #fff) 3.5%, transparent) 100%);
 }
 .kp-cockpit .kp-stat-top {
   display: flex;
@@ -2708,7 +2864,7 @@ window.__ModuleLoader__.load({
   display: block;
   font-size: 11.5px;
   line-height: 1.35;
-  color: #94a3b8;
+  color: var(--dsw-alias-label-secondary, #94a3b8);
 }
 .kp-cockpit .kp-stat-note {
   margin-top: 3px;
@@ -2722,11 +2878,11 @@ window.__ModuleLoader__.load({
   font-weight: 800;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
-  color: #ffffff;
+  color: var(--dsw-alias-label-primary, #ffffff);
 }
-.kp-cockpit .kp-emerald { color: #34d399; }
-.kp-cockpit .kp-sky { color: #38bdf8; }
-.kp-cockpit .kp-violet { color: #c4b5fd; }
+.kp-cockpit .kp-emerald { color: var(--kp-success-text, var(--dsw-alias-state-success-primary, #34d399)); }
+.kp-cockpit .kp-sky { color: var(--kp-accent-text, var(--dsw-alias-brand-primary, #38bdf8)); }
+.kp-cockpit .kp-violet { color: color-mix(in srgb, var(--dsw-alias-brand-primary, #a78bfa) 70%, var(--dsw-alias-label-primary, #c4b5fd)); }
 .kp-cockpit .kp-pill {
   padding: 2px 8px;
   border-radius: 999px;
@@ -2735,19 +2891,19 @@ window.__ModuleLoader__.load({
   white-space: nowrap;
 }
 .kp-cockpit .kp-pill-emerald {
-  background: rgba(52, 211, 153, 0.16);
-  color: #6ee7b7;
-  border: 1px solid rgba(52, 211, 153, 0.28);
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #34d399) 16%, transparent);
+  color: var(--kp-success-text, var(--dsw-alias-state-success-primary, #6ee7b7));
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary, #34d399) 28%, transparent);
 }
 .kp-cockpit .kp-pill-sky {
-  background: rgba(56, 189, 248, 0.14);
-  color: #7dd3fc;
-  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 14%, transparent);
+  color: var(--kp-accent-text, var(--dsw-alias-brand-primary, #7dd3fc));
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 28%, transparent);
 }
 .kp-cockpit .kp-pill-violet {
-  background: rgba(167, 139, 250, 0.15);
-  color: #c4b5fd;
-  border: 1px solid rgba(167, 139, 250, 0.28);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #a78bfa) 15%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-brand-primary, #a78bfa) 70%, var(--dsw-alias-label-primary, #c4b5fd));
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #a78bfa) 28%, transparent);
 }
 .kp-cockpit .kp-agents-layout {
   display: flex;
@@ -2774,8 +2930,8 @@ window.__ModuleLoader__.load({
   min-width: 0;
   padding: 5px 9px;
   border-radius: 9px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(148, 163, 184, 0.22));
+  background: var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.68));
 }
 .kp-cockpit .kp-model-dot {
   width: 6px;
@@ -2793,22 +2949,22 @@ window.__ModuleLoader__.load({
 .kp-cockpit .kp-model-name {
   font-size: 11px;
   font-weight: 600;
-  color: #cbd5e1;
+  color: var(--dsw-alias-label-primary, #cbd5e1);
   white-space: nowrap;
 }
 .kp-cockpit .kp-model-count {
   margin-left: auto;
   font-size: 14px;
   font-weight: 800;
-  color: #ffffff;
+  color: var(--dsw-alias-label-primary, #ffffff);
   font-variant-numeric: tabular-nums;
 }
 .kp-cockpit .kp-scatter-box {
   margin-top: 14px;
   padding: 14px 16px 10px;
   border-radius: 14px;
-  border: 1px solid rgba(148, 163, 184, 0.14);
-  background: rgba(2, 6, 23, 0.46);
+  border: 1px solid var(--dsw-alias-border-l1, rgba(148, 163, 184, 0.14));
+  background: var(--dsw-alias-bg-base, rgba(2, 6, 23, 0.46));
 }
 .kp-cockpit .kp-scatter-top {
   display: flex;
@@ -2828,7 +2984,7 @@ window.__ModuleLoader__.load({
   margin-right: 4px;
   font-size: 12.5px;
   font-weight: 700;
-  color: #e2e8f0;
+  color: var(--dsw-alias-label-primary, #e2e8f0);
 }
 .kp-cockpit .kp-scatter-pill {
   display: inline-flex;
@@ -2836,9 +2992,9 @@ window.__ModuleLoader__.load({
   gap: 6px;
   padding: 4px 10px;
   border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  background: rgba(255, 255, 255, 0.06);
-  color: #e2e8f0;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(148, 163, 184, 0.24));
+  background: color-mix(in srgb, var(--dsw-alias-label-primary, #fff) 6%, transparent);
+  color: var(--dsw-alias-label-primary, #e2e8f0);
   font-family: inherit;
   font-size: 11.5px;
   font-weight: 600;
@@ -2846,7 +3002,7 @@ window.__ModuleLoader__.load({
   cursor: pointer;
   transition: opacity 120ms ease, border-color 120ms ease;
 }
-.kp-cockpit .kp-scatter-pill:hover { border-color: rgba(255, 255, 255, 0.42); }
+.kp-cockpit .kp-scatter-pill:hover { border-color: color-mix(in srgb, var(--dsw-alias-label-primary, #fff) 42%, transparent); }
 .kp-cockpit .kp-scatter-pill.kp-off {
   opacity: 0.36;
   background: transparent;
@@ -2859,19 +3015,19 @@ window.__ModuleLoader__.load({
   border-radius: 50%;
 }
 .kp-cockpit .kp-scatter-pill-cnt {
-  color: #94a3b8;
+  color: var(--dsw-alias-label-secondary, #94a3b8);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 .kp-cockpit .kp-scatter-hint {
   font-size: 11px;
-  color: #64748b;
+  color: var(--kp-muted-text, var(--dsw-alias-label-tertiary, #64748b));
 }
 .kp-cockpit .kp-scatter-empty {
   margin: 20px 0;
   text-align: center;
   font-size: 12.5px;
-  color: #94a3b8;
+  color: var(--dsw-alias-label-secondary, #94a3b8);
 }
 .kp-cockpit .kp-scatter-wrap { position: relative; }
 .kp-cockpit .kp-pulse-svg {
@@ -2881,37 +3037,37 @@ window.__ModuleLoader__.load({
   overflow: visible;
 }
 .kp-cockpit .kp-scatter-grid {
-  stroke: rgba(148, 163, 184, 0.11);
+  stroke: color-mix(in srgb, var(--dsw-alias-label-secondary, #94a3b8) 11%, transparent);
   stroke-width: 1;
 }
 .kp-cockpit .kp-scatter-now {
-  stroke: rgba(148, 163, 184, 0.32);
+  stroke: color-mix(in srgb, var(--dsw-alias-label-secondary, #94a3b8) 32%, transparent);
   stroke-width: 1;
   stroke-dasharray: 4 4;
 }
 .kp-cockpit .kp-scatter-axis {
-  stroke: rgba(148, 163, 184, 0.14);
+  stroke: color-mix(in srgb, var(--dsw-alias-label-secondary, #94a3b8) 14%, transparent);
   stroke-width: 1;
   stroke-dasharray: 2 4;
 }
 .kp-cockpit .kp-scatter-tick {
-  fill: #64748b;
+  fill: var(--kp-muted-text, var(--dsw-alias-label-tertiary, #64748b));
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 .kp-cockpit .kp-scatter-dot { cursor: pointer; outline: none; }
 .kp-cockpit .kp-scatter-dot:focus-visible .kp-scatter-core {
-  stroke: #ffffff;
+  stroke: var(--dsw-alias-label-primary, #ffffff);
   stroke-width: 1.8;
 }
 .kp-cockpit .kp-scatter-core {
-  stroke: rgba(15, 23, 42, 0.6);
+  stroke: color-mix(in srgb, var(--dsw-alias-bg-base, #0f172a) 60%, transparent);
   stroke-width: 1;
   transition: r 100ms ease, stroke-width 100ms ease;
 }
 .kp-cockpit .kp-scatter-dot:hover .kp-scatter-core,
 .kp-cockpit .kp-scatter-dot:focus-visible .kp-scatter-core {
-  stroke: #ffffff;
+  stroke: var(--dsw-alias-label-primary, #ffffff);
   stroke-width: 1.8;
 }
 .kp-cockpit .kp-scatter-tooltip {
@@ -2921,10 +3077,10 @@ window.__ModuleLoader__.load({
   max-width: calc(100% - 16px);
   padding: 11px 13px;
   border-radius: 12px;
-  border: 1px solid rgba(52, 211, 153, 0.45);
-  background: rgba(15, 23, 42, 0.95);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
-  color: #f8fafc;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary, #34d399) 45%, transparent);
+  background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.95)));
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.24);
+  color: var(--dsw-alias-label-primary, #f8fafc);
   pointer-events: none;
 }
 .kp-cockpit .kp-tip-top {
@@ -2938,13 +3094,13 @@ window.__ModuleLoader__.load({
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
   font-weight: 700;
-  color: #94a3b8;
+  color: var(--dsw-alias-label-secondary, #94a3b8);
 }
 .kp-cockpit .kp-tip-proj {
   padding: 2px 7px;
   border-radius: 6px;
-  background: rgba(56, 189, 248, 0.16);
-  color: #7dd3fc;
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 16%, transparent);
+  color: var(--kp-accent-text, var(--dsw-alias-brand-primary, #7dd3fc));
   font-size: 10.5px;
   font-weight: 600;
 }
@@ -2953,7 +3109,7 @@ window.__ModuleLoader__.load({
   font-size: 12.5px;
   font-weight: 650;
   line-height: 1.4;
-  color: #f8fafc;
+  color: var(--dsw-alias-label-primary, #f8fafc);
   overflow-wrap: anywhere;
 }
 .kp-cockpit .kp-tip-flow {
@@ -2967,30 +3123,30 @@ window.__ModuleLoader__.load({
 .kp-cockpit .kp-tip-state {
   padding: 2px 7px;
   border-radius: 5px;
-  background: rgba(148, 163, 184, 0.18);
-  color: #e2e8f0;
+  background: color-mix(in srgb, var(--dsw-alias-label-secondary, #94a3b8) 18%, transparent);
+  color: var(--dsw-alias-label-primary, #e2e8f0);
 }
 .kp-cockpit .kp-tip-to-done {
-  background: rgba(52, 211, 153, 0.18);
-  color: #6ee7b7;
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #34d399) 18%, transparent);
+  color: var(--kp-success-text, var(--dsw-alias-state-success-primary, #6ee7b7));
 }
 .kp-cockpit .kp-tip-to-review {
-  background: rgba(167, 139, 250, 0.18);
-  color: #c4b5fd;
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #a78bfa) 18%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-brand-primary, #a78bfa) 70%, var(--dsw-alias-label-primary, #c4b5fd));
 }
 .kp-cockpit .kp-tip-to-doing {
-  background: rgba(56, 189, 248, 0.18);
-  color: #7dd3fc;
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 18%, transparent);
+  color: var(--kp-accent-text, var(--dsw-alias-brand-primary, #7dd3fc));
 }
-.kp-cockpit .kp-tip-arrow { color: #64748b; }
+.kp-cockpit .kp-tip-arrow { color: var(--kp-muted-text, var(--dsw-alias-label-tertiary, #64748b)); }
 .kp-cockpit .kp-tip-foot {
   display: flex;
   justify-content: space-between;
   gap: 8px;
   padding-top: 6px;
-  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  border-top: 1px solid var(--dsw-alias-border-l2, rgba(148, 163, 184, 0.16));
   font-size: 10.5px;
-  color: #94a3b8;
+  color: var(--dsw-alias-label-secondary, #94a3b8);
 }
 @container kp-cockpit (max-width: 760px) {
   .kp-cockpit .kp-row-live,
@@ -4134,6 +4290,11 @@ window.__ModuleLoader__.load({
       const [tip, setTip] = useState(null);
       const [cockpitCollapsed, setCockpitCollapsed] =
         useState(readCockpitCollapsed);
+      const { mode: themeMode, dark, cycleMode: cycleTheme } = usePanelTheme();
+      // Follow mode must keep the Host's live tokens, including third-party
+      // dark themes. Only explicit modes select a fixed panel palette.
+      const fixedDark = themeMode !== "system" && dark;
+      const P = fixedDark ? DARK : T;
       const toggleCockpit = useCallback(() => {
         setCockpitCollapsed((current) => {
           const next = !current;
@@ -4273,13 +4434,16 @@ window.__ModuleLoader__.load({
         "div",
         {
           className: "kp-board-shell",
+          "data-kp-theme": dark ? "dark" : "light",
+          "data-kp-theme-mode": themeMode,
           style: {
             display: "flex",
             flexDirection: "column",
             height: "100%",
             minHeight: 0,
-            background: DARK.base,
-            color: DARK.text,
+            background: P.base,
+            color: P.text,
+            ...panelThemeStyle(themeMode, dark),
           },
         },
         h(
@@ -4317,17 +4481,31 @@ window.__ModuleLoader__.load({
                 ),
               ),
             ),
-            iconButton(
-              fullBoard.status === "opening" ? "Starting…" : "Full board ↗",
-              openFullBoard,
-              false,
-              { dark: true, className: "kp-fullboard" },
+            h(
+              "div",
+              { className: "kp-header-actions" },
+              iconButton(
+                `Theme: ${THEME_LABEL[themeMode]}`,
+                cycleTheme,
+                false,
+                {
+                  dark: fixedDark,
+                  action: "cycle-theme",
+                  className: "kp-theme-toggle",
+                },
+              ),
+              iconButton(
+                fullBoard.status === "opening" ? "Starting…" : "Full board ↗",
+                openFullBoard,
+                false,
+                { dark: fixedDark, className: "kp-fullboard" },
+              ),
             ),
           ),
           h(
             "div",
             { className: "kp-filterbar" },
-            searchInput(query, setQuery, true),
+            searchInput(query, setQuery, fixedDark),
             h(
               "div",
               {
@@ -4348,7 +4526,7 @@ window.__ModuleLoader__.load({
                 {
                   className: "kp-project-label",
                   style: {
-                    color: DARK.text3,
+                    color: P.text3,
                     fontSize: 9,
                     fontWeight: 700,
                     letterSpacing: "0.09em",
@@ -4362,7 +4540,7 @@ window.__ModuleLoader__.load({
                 project,
                 setProjectChoice,
                 projectChoice === undefined && workspaceProject !== null,
-                true,
+                fixedDark,
               ),
               projectShortcut({
                 label: "ALL",
@@ -4370,7 +4548,7 @@ window.__ModuleLoader__.load({
                 active: project === null,
                 title: "Show all projects",
                 onClick: () => setProjectChoice(null),
-                dark: true,
+                dark: fixedDark,
               }),
               projectShortcut({
                 label: "CURRENT",
@@ -4386,7 +4564,7 @@ window.__ModuleLoader__.load({
                   if (workspaceProject !== null)
                     setProjectChoice(workspaceProject);
                 },
-                dark: true,
+                dark: fixedDark,
               }),
             ),
           ),
@@ -4394,7 +4572,7 @@ window.__ModuleLoader__.load({
         fullBoard.status === "error"
           ? footerNote(
               `Could not start the full board: ${fullBoard.error}`,
-              DARK.warn,
+              P.warn,
             )
           : null,
         fullBoard.status === "ready"
@@ -4406,7 +4584,7 @@ window.__ModuleLoader__.load({
                   target: "_blank",
                   rel: "noopener noreferrer",
                   style: {
-                    color: DARK.accent,
+                    color: P.accent,
                     fontWeight: 500,
                     wordBreak: "break-all",
                   },
@@ -4415,7 +4593,7 @@ window.__ModuleLoader__.load({
                   ? "Open the remote board ↗"
                   : "Open the full board ↗",
               ),
-              DARK.text2,
+              P.text2,
             )
           : null,
         showCockpit
@@ -4441,7 +4619,7 @@ window.__ModuleLoader__.load({
                 style: {
                   padding: "18px 14px",
                   font: "400 12px/1.5 inherit",
-                  color: DARK.text3,
+                  color: P.text3,
                 },
               },
               "Reading the board…",
@@ -4454,7 +4632,7 @@ window.__ModuleLoader__.load({
                 style: {
                   padding: "16px 14px",
                   font: "400 12px/1.5 inherit",
-                  color: DARK.text2,
+                  color: P.text2,
                 },
               },
               `Could not read the board: ${error}`,
@@ -4483,7 +4661,7 @@ window.__ModuleLoader__.load({
                         alignItems: "center",
                         gap: 8,
                         padding: "28px 0",
-                        color: DARK.text3,
+                        color: P.text3,
                       },
                     },
                     h(
@@ -4500,13 +4678,13 @@ window.__ModuleLoader__.load({
                           "Show all projects",
                           () => setProjectChoice(null),
                           false,
-                          { dark: true },
+                          { dark: fixedDark },
                         )
                       : null,
                   )
                 : boardView(filtered, {
                     compact: false,
-                    surface: "dark",
+                    surface: fixedDark ? "dark" : "light",
                     expandedId,
                     detail:
                       expandedId === null ? undefined : details[expandedId],
@@ -4785,6 +4963,10 @@ window.__ModuleLoader__.load({
         parseStrictIsoTimestamp,
         readPulseRange,
         validatePulseRange,
+        readThemeMode,
+        hostColorScheme,
+        panelTextMix: PANEL_TEXT_MIX,
+        cockpitCss: COCKPIT_CSS,
       },
       apply(ctx) {
         ctxRef.current = ctx;

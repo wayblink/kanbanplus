@@ -883,6 +883,8 @@ function loadClient(hookValues, state, options = {}) {
   const registered = new Map();
   const effects = [];
   const fetched = [];
+  const themeListeners = new Map();
+  const storage = options.storage ?? new Map();
   const context = {
     effect: (fn) => {
       const disposer = fn();
@@ -900,6 +902,19 @@ function loadClient(hookValues, state, options = {}) {
     },
     sidebarRightTabs: { register: () => () => {} },
     sidebarRight: { openTab: () => {} },
+    ...(options.theme === undefined
+      ? {}
+      : {
+          theme: {
+            getTheme: () => options.theme,
+          },
+        }),
+    on(event, listener) {
+      const listeners = themeListeners.get(event) ?? new Set();
+      listeners.add(listener);
+      themeListeners.set(event, listeners);
+      return () => listeners.delete(listener);
+    },
   };
 
   let hookIndex = 0;
@@ -935,6 +950,7 @@ function loadClient(hookValues, state, options = {}) {
             if (name === "react") return React;
             throw new Error(`unexpected require ${name}`);
           });
+          registered.internals = module.internals;
           module.apply(context);
         },
       },
@@ -953,7 +969,11 @@ function loadClient(hookValues, state, options = {}) {
     setInterval: () => 0,
     clearInterval: () => {},
     location: { origin: "http://example", href: "http://example/" },
-    localStorage: { getItem: () => null, setItem: () => {} },
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: (key) => storage.delete(key),
+    },
     URL,
     console,
   };
@@ -976,6 +996,12 @@ function loadClient(hookValues, state, options = {}) {
     };
   };
   registered.fetched = fetched;
+  registered.emitTheme = (snapshot) => {
+    for (const listener of themeListeners.get("theme/change") ?? []) {
+      listener(snapshot);
+    }
+  };
+  registered.storage = storage;
   return registered;
 }
 
@@ -1010,6 +1036,8 @@ function panelStateSlots({
   tip = null,
   cockpitCollapsed = false,
   cockpitNonce = 0,
+  themeMode = "system",
+  hostScheme = "light",
 } = {}) {
   return [
     {
@@ -1036,14 +1064,30 @@ function panelStateSlots({
     hiddenActions,
     tip,
     cockpitCollapsed,
+    themeMode,
+    hostScheme,
   ];
 }
 
 function renderPanel(options = {}) {
   const { state = board(), props = {} } = options;
-  const registered = loadClient(panelStateSlots(options), state, {
-    fetch: options.fetch,
-  });
+  const registered = loadClient(
+    panelStateSlots({
+      ...options,
+      themeMode:
+        options.storage?.get("ukb.panel.theme") ??
+        options.themeMode ??
+        "system",
+      hostScheme:
+        options.hostScheme ?? options.theme?.active?.colorScheme ?? "light",
+    }),
+    state,
+    {
+      fetch: options.fetch,
+      storage: options.storage,
+      theme: options.theme,
+    },
+  );
   const panel = registered.get(
     "sidebar.right.pane.tab:@wayblink/kanbanplus-dsh/board",
   );
@@ -1058,11 +1102,25 @@ function renderPanel(options = {}) {
  */
 function interactivePanel(options = {}) {
   const { state = board(), props = {} } = options;
-  const registered = loadClient(panelStateSlots(options), state, {
-    fetch: options.fetch,
-    windowOpen: options.windowOpen,
-    createElement: options.createElement,
-  });
+  const registered = loadClient(
+    panelStateSlots({
+      ...options,
+      themeMode:
+        options.storage?.get("ukb.panel.theme") ??
+        options.themeMode ??
+        "system",
+      hostScheme:
+        options.hostScheme ?? options.theme?.active?.colorScheme ?? "light",
+    }),
+    state,
+    {
+      fetch: options.fetch,
+      storage: options.storage,
+      theme: options.theme,
+      windowOpen: options.windowOpen,
+      createElement: options.createElement,
+    },
+  );
   const panel = registered.get(
     "sidebar.right.pane.tab:@wayblink/kanbanplus-dsh/board",
   );
@@ -1070,6 +1128,8 @@ function interactivePanel(options = {}) {
   return {
     render: () => registered.render(panel, props),
     flushEffects: () => registered.flushEffects(),
+    emitTheme: registered.emitTheme,
+    storage: registered.storage,
     fetched: registered.fetched,
     props,
   };
@@ -1314,8 +1374,10 @@ test("the panel keeps search, a labelled project filter and Full board", () => {
   );
 });
 
-test("the sidebar wraps its controls and board in one dark command surface", () => {
-  const tree = renderPanel();
+test("the sidebar follows the host light theme by default", () => {
+  const tree = renderPanel({
+    theme: themeSnapshot("light"),
+  });
   const nodes = elementNodes(tree);
   const hasClass = (name) =>
     nodes.some((node) =>
@@ -1328,13 +1390,21 @@ test("the sidebar wraps its controls and board in one dark command surface", () 
   assert.ok(hasClass("kp-console"), "the upper controls share one console");
   assert.ok(hasClass("kp-brand"), "the product title has a branded lockup");
   assert.ok(hasClass("kp-filterbar"), "the filters are visually grouped");
-  assert.ok(hasClass("kp-board-scroll"), "the board has its own dark canvas");
-  assert.ok(hasClass("kp-section-dark"), "state sections use the dark surface");
+  assert.ok(hasClass("kp-board-scroll"), "the board has its own canvas");
   assert.ok(
-    cardRows(tree).every((node) =>
-      String(node.props.className).includes("kp-card-line-dark"),
+    hasClass("kp-search"),
+    "search keeps its full-row layout in light mode",
+  );
+  assert.equal(tree.props["data-kp-theme"], "light");
+  assert.ok(
+    !hasClass("kp-section-dark"),
+    "light sections use the light surface",
+  );
+  assert.ok(
+    cardRows(tree).every(
+      (node) => !String(node.props.className).includes("kp-card-line-dark"),
     ),
-    "sidebar card rows use the same dark surface language",
+    "light card rows do not carry dark-only styling",
   );
 
   const toolTree = loadClient([], board()).get("tool.call.toolview:ukb")({
@@ -1347,6 +1417,256 @@ test("the sidebar wraps its controls and board in one dark command surface", () 
   assert.ok(
     !JSON.stringify(toolTree).includes("kp-section-dark"),
     "the compact tool view keeps the host theme",
+  );
+});
+
+test("explicit themes keep overlay backgrounds paired with their own text color", () => {
+  const lightOnDark = renderPanel({
+    theme: themeSnapshot("dark"),
+    themeMode: "light",
+  });
+  assert.equal(lightOnDark.props["data-kp-theme"], "light");
+  assert.equal(
+    lightOnDark.props.style["--dsw-alias-bg-overlay"],
+    "#ffffff",
+    "forced light uses a light tooltip surface even on a dark Host",
+  );
+  assert.equal(lightOnDark.props.style["--dsw-alias-label-primary"], "#172033");
+
+  const darkOnLight = renderPanel({
+    theme: themeSnapshot("light"),
+    themeMode: "dark",
+  });
+  assert.equal(darkOnLight.props["data-kp-theme"], "dark");
+  assert.equal(
+    darkOnLight.props.style["--dsw-alias-bg-overlay"],
+    "#0f172a",
+    "forced dark uses a dark tooltip surface even on a light Host",
+  );
+  assert.equal(darkOnLight.props.style["--dsw-alias-label-primary"], "#e6edf8");
+});
+
+test("light state labels use text color while the accent stays decorative", () => {
+  const tree = renderPanel({ theme: themeSnapshot("light") });
+  const doing = elementNodes(tree).find(
+    (node) =>
+      node.type === "section" &&
+      node.props?.style?.["--kp-accent"] === "#2563eb",
+  );
+  assert.ok(doing, "the Doing section renders");
+  const label = elementNodes(doing).find((node) =>
+    node.children?.includes("Doing"),
+  );
+  assert.equal(
+    label.props.style.color,
+    "var(--dsw-alias-label-primary, currentColor)",
+    "the 11px label uses high-contrast text, not the 3.86:1 accent",
+  );
+});
+
+function themeSnapshot(colorScheme) {
+  return {
+    preference: colorScheme,
+    active: { id: colorScheme, colorScheme },
+    revision: 1,
+  };
+}
+
+test("the theme control cycles follow, light and dark and persists the choice", () => {
+  const storage = new Map();
+  const panel = interactivePanel({
+    theme: themeSnapshot("dark"),
+    storage,
+  });
+  let tree = panel.render();
+  const themeButton = (view) =>
+    elementNodes(view).find(
+      (node) => node.props?.["data-action"] === "cycle-theme",
+    );
+
+  assert.equal(tree.props["data-kp-theme"], "dark", "follow starts dark");
+  assert.match(textOf(themeButton(tree)), /Follow DSH/);
+
+  themeButton(tree).props.onClick();
+  tree = panel.render();
+  assert.equal(
+    tree.props["data-kp-theme"],
+    "light",
+    "first click forces light",
+  );
+  assert.equal(storage.get("ukb.panel.theme"), "light");
+
+  themeButton(tree).props.onClick();
+  tree = panel.render();
+  assert.equal(tree.props["data-kp-theme"], "dark", "second click forces dark");
+  assert.equal(storage.get("ukb.panel.theme"), "dark");
+
+  themeButton(tree).props.onClick();
+  tree = panel.render();
+  assert.equal(
+    tree.props["data-kp-theme"],
+    "dark",
+    "follow returns to host dark",
+  );
+  assert.equal(
+    storage.get("ukb.panel.theme"),
+    undefined,
+    "follow clears the override",
+  );
+});
+
+test("a saved light choice survives a dark host and ignores host changes", () => {
+  const storage = new Map([["ukb.panel.theme", "light"]]);
+  const panel = interactivePanel({
+    theme: themeSnapshot("dark"),
+    storage,
+  });
+  let dispose = () => {};
+  try {
+    let tree = panel.render();
+    dispose = panel.flushEffects();
+    assert.equal(tree.props["data-kp-theme"], "light");
+
+    panel.emitTheme(themeSnapshot("light"));
+    tree = panel.render();
+    assert.equal(tree.props["data-kp-theme"], "light", "explicit choice wins");
+  } finally {
+    dispose();
+  }
+});
+
+test("follow mode reacts to host theme changes after mount", () => {
+  const panel = interactivePanel({ theme: themeSnapshot("light") });
+  let dispose = () => {};
+  try {
+    let tree = panel.render();
+    dispose = panel.flushEffects();
+    assert.equal(tree.props["data-kp-theme"], "light");
+
+    panel.emitTheme(themeSnapshot("dark"));
+    tree = panel.render();
+    assert.equal(tree.props["data-kp-theme"], "dark");
+    assert.ok(
+      elementNodes(tree).some(
+        (node) => node.props?.["data-kp-theme"] === "dark",
+      ),
+      "the board adopts the Host dark scheme after the host changes",
+    );
+    assert.equal(
+      tree.props.style.background,
+      "var(--dsw-alias-bg-base, transparent)",
+      "follow mode keeps Host tokens instead of the fixed midnight palette",
+    );
+    assert.equal(
+      tree.props.style["--dsw-alias-bg-base"],
+      undefined,
+      "follow mode does not override the Host background token",
+    );
+
+    dispose();
+    panel.emitTheme(themeSnapshot("light"));
+    tree = panel.render();
+    assert.equal(
+      tree.props["data-kp-theme"],
+      "dark",
+      "disposing the panel removes the Host theme listener",
+    );
+  } finally {
+    dispose();
+  }
+});
+
+test("theme storage and Host scheme readers handle saved, invalid and missing values", () => {
+  const saved = loadClient([], board(), {
+    storage: new Map([["ukb.panel.theme", "dark"]]),
+  });
+  assert.equal(saved.internals.readThemeMode(), "dark");
+
+  const invalid = loadClient([], board(), {
+    storage: new Map([["ukb.panel.theme", "sepia"]]),
+  });
+  assert.equal(invalid.internals.readThemeMode(), "system");
+
+  const blocked = loadClient([], board(), {
+    storage: {
+      getItem() {
+        throw new Error("storage blocked");
+      },
+    },
+  });
+  assert.equal(blocked.internals.readThemeMode(), "system");
+  assert.equal(
+    saved.internals.hostColorScheme({
+      theme: { getTheme: () => themeSnapshot("dark") },
+    }),
+    "dark",
+  );
+  assert.equal(
+    saved.internals.hostColorScheme({
+      get: () => ({ getTheme: () => themeSnapshot("dark") }),
+    }),
+    "dark",
+    "the optional theme service can be resolved through ctx.get",
+  );
+  assert.equal(saved.internals.hostColorScheme({}), "light");
+});
+
+test("follow-light semantic text mix meets WCAG AA on panel surfaces", () => {
+  const ratio = loadClient([], board()).internals.panelTextMix;
+  const primary = "#1f2329"; // DSH built-in light label-primary
+  const mix = (foreground, background, percent) =>
+    foreground
+      .slice(1)
+      .match(/../g)
+      .map((channel, index) =>
+        Math.round(
+          (parseInt(channel, 16) * percent +
+            parseInt(background.slice(1 + index * 2, 3 + index * 2), 16) *
+              (100 - percent)) /
+            100,
+        ),
+      );
+  const luminance = (channels) => {
+    const linear = channels.map((channel) => {
+      const value = channel / 255;
+      return value <= 0.04045
+        ? value / 12.92
+        : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  };
+  const contrast = (foreground, background) => {
+    const values = [luminance(foreground), luminance(background)].sort(
+      (a, b) => b - a,
+    );
+    return (values[0] + 0.05) / (values[1] + 0.05);
+  };
+  const white = [255, 255, 255];
+  for (const [name, semantic] of [
+    ["success", "#22c55e"],
+    ["warn", "#f59e0b"],
+    ["danger", "#ef4444"],
+    ["brand", "#3b82f6"],
+  ]) {
+    const text = mix(semantic, primary, ratio);
+    assert.ok(
+      contrast(text, white) >= 4.5,
+      `${name} small text must meet WCAG AA on a white panel surface`,
+    );
+  }
+  const successText = mix("#22c55e", primary, ratio);
+  assert.ok(
+    contrast(successText, [217, 251, 229]) >= 4.5,
+    "success small text must also meet WCAG AA on its tinted pill",
+  );
+});
+
+test("panel CSS does not use low-contrast Host tertiary directly for text", () => {
+  const css = loadClient([], board()).internals.cockpitCss;
+  assert.doesNotMatch(
+    css,
+    /(?:color|fill):\s*var\(--dsw-alias-label-tertiary/,
+    "small panel text must go through the readable muted-text token",
   );
 });
 

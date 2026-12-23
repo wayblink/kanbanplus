@@ -41,6 +41,11 @@ workspace's project (the deepest `cwd` segment that names a board project), so
 they show the work in front of you; a workspace naming no project falls back to
 the whole board. Plain JS, no build step.
 
+The panel header's **Theme** button cycles **Follow DSH → Light → Dark**. Follow
+mode is the default and reacts to DSH theme changes; explicit Light/Dark choices
+override the Host only inside the KanbanPlus panel and persist across reloads.
+The Tool view and composer chip always keep the Host theme.
+
 The panel header's **Full board ↗** button is the way out of the narrow panel:
 it asks `GET /api/ukb/web`, the Host starts `ukb web` detached (or reuses the
 server it already started), and the page opens the URL the CLI printed — port
