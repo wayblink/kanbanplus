@@ -3485,3 +3485,136 @@ test("a chip without the session hook still counts the whole board", () => {
   const text = JSON.stringify(renderChip({ state, props: {} }));
   assert.ok(text.includes("todo 2"));
 });
+
+/** A board with live telemetry, so the Tasks Panel is on screen. */
+function liveBoard() {
+  const state = board();
+  state.live = {
+    doing: 1,
+    review: 0,
+    todo: 1,
+    activeAgents: 1,
+    mainAgents: 1,
+    subagents: 0,
+    runningAgents: 1,
+    orchestratingAgents: 0,
+    idleAgents: 0,
+    source: "runtime",
+    models: [],
+  };
+  return state;
+}
+
+/** The first element carrying a class token, if any. */
+function nodeWithClass(tree, className) {
+  return elementNodes(tree).find((node) =>
+    String(node.props?.className ?? "")
+      .split(" ")
+      .includes(className),
+  );
+}
+
+/** Render the panel against a board in the given loading lifecycle state. */
+function renderBoardInStatus(status, options = {}) {
+  const { state = board(), props = {}, ...rest } = options;
+  const hookValues = panelStateSlots({ ...rest, state });
+  hookValues[0] = {
+    status,
+    board: status === "ready" ? state : null,
+    identity: state.identity,
+    error: status === "error" ? "board backend down" : null,
+    at: Date.now(),
+  };
+  const registered = loadClient(hookValues, state, {
+    fetch: rest.fetch,
+    storage: rest.storage,
+  });
+  const panel = registered.get(
+    "sidebar.right.pane.tab:@wayblink/kanbanplus-dsh/board",
+  );
+  assert.equal(typeof panel, "function", "panel body must be registered");
+  return registered.render(panel, props);
+}
+
+/** Assert the one scroll region owns the cockpit while the console stays outside. */
+function assertCockpitInBoardScroll(tree) {
+  const scrolls = elementNodes(tree).filter((node) =>
+    String(node.props?.className ?? "")
+      .split(" ")
+      .includes("kp-board-scroll"),
+  );
+  assert.equal(scrolls.length, 1, "the panel has one board scroll region");
+  const scroll = scrolls[0];
+  const cockpit = nodeWithClass(tree, "kp-cockpit");
+  assert.ok(cockpit, "the Tasks Panel is rendered");
+  assert.ok(
+    elementNodes(scroll).includes(cockpit),
+    "the Tasks Panel scrolls inside the board scroll region",
+  );
+  const consoleNode = nodeWithClass(tree, "kp-console");
+  assert.ok(consoleNode, "the top console is rendered");
+  assert.ok(
+    !elementNodes(scroll).includes(consoleNode),
+    "the top console stays outside the scroll region",
+  );
+  return scroll;
+}
+
+test("Tasks Panel and cards share the board scroll region", () => {
+  const state = liveBoard();
+  const tree = renderPanel({
+    state,
+    cockpit: { status: "ready", data: state, error: null },
+  });
+  const scroll = assertCockpitInBoardScroll(tree);
+  assert.ok(textOf(scroll).includes("Tasks Panel"));
+  assert.ok(
+    elementNodes(scroll).some(
+      (node) => node.props?.["data-card"] !== undefined,
+    ),
+    "cards live in the same scroll region as the Tasks Panel",
+  );
+});
+
+test("a collapsed Tasks Panel still scrolls with the cards", () => {
+  const state = liveBoard();
+  const tree = renderPanel({
+    state,
+    cockpitCollapsed: true,
+    cockpit: { status: "ready", data: state, error: null },
+  });
+  const scroll = assertCockpitInBoardScroll(tree);
+  assert.ok(nodeWithClass(tree, "is-collapsed"), "the panel is collapsed");
+  assert.ok(
+    elementNodes(scroll).some(
+      (node) => node.props?.["data-card"] !== undefined,
+    ),
+    "cards remain in the Tasks Panel's scroll region",
+  );
+});
+
+test("Tasks Panel stays in the board scroll region while loading", () => {
+  const state = liveBoard();
+  const tree = renderBoardInStatus("loading", {
+    state,
+    cockpit: { status: "loading", data: null, error: null },
+  });
+  const scroll = assertCockpitInBoardScroll(tree);
+  assert.ok(textOf(scroll).includes("Reading the board…"));
+});
+
+test("Tasks Panel stays in the board scroll region after a board error", () => {
+  const state = liveBoard();
+  const tree = renderBoardInStatus("error", {
+    state,
+    cockpit: {
+      status: "error",
+      data: null,
+      error: { message: "cockpit down" },
+    },
+  });
+  const scroll = assertCockpitInBoardScroll(tree);
+  assert.ok(
+    textOf(scroll).includes("Could not read the board: board backend down"),
+  );
+});

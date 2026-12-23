@@ -2925,7 +2925,8 @@ window.__ModuleLoader__.load({
 }
 .kp-cockpit {
   box-sizing: border-box;
-  padding: 10px 12px 0;
+  margin-bottom: 10px;
+  padding: 0;
   min-width: 0;
   color: var(--dsw-alias-label-primary, #f8fafc);
   font-family: inherit;
@@ -5277,140 +5278,140 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
-        fullBoard.status === "error"
-          ? footerNote(
-              `Could not start the full board: ${fullBoard.error}`,
-              P.warn,
-            )
-          : null,
-        fullBoard.status === "ready"
-          ? footerNote(
-              h(
-                "a",
+        h(
+          "div",
+          {
+            className: "kp-board-scroll",
+            style: {
+              flex: "1 1 auto",
+              minHeight: 0,
+              overflow: "auto",
+              padding: "10px 12px 16px",
+              scrollbarWidth: "thin",
+            },
+          },
+          fullBoard.status === "error"
+            ? footerNote(
+                `Could not start the full board: ${fullBoard.error}`,
+                P.warn,
+              )
+            : null,
+          fullBoard.status === "ready"
+            ? footerNote(
+                h(
+                  "a",
+                  {
+                    href: fullBoard.url,
+                    target: "_blank",
+                    rel: "noopener noreferrer",
+                    style: {
+                      color: P.accent,
+                      fontWeight: 500,
+                      wordBreak: "break-all",
+                    },
+                  },
+                  fullBoard.mode === "remote"
+                    ? "Open the remote board ↗"
+                    : "Open the full board ↗",
+                ),
+                P.text2,
+              )
+            : null,
+          showCockpit
+            ? renderCockpit({
+                live,
+                pulse,
+                historyLoading,
+                historyError,
+                refreshing:
+                  cockpit?.status === "loading" ||
+                  cockpit?.rangeLoading === true,
+                receivedAt:
+                  cockpit?.receivedAt ?? scopedFrame?.generatedAt ?? null,
+                hiddenActions,
+                setHiddenActions,
+                tip,
+                setTip,
+                rangeControls,
+                collapsed: Boolean(cockpitCollapsed),
+                setCollapsed: toggleCockpit,
+                onOpenCard: openCardFromCockpit,
+                dark,
+              })
+            : null,
+          status === "loading"
+            ? h(
+                "div",
                 {
-                  href: fullBoard.url,
-                  target: "_blank",
-                  rel: "noopener noreferrer",
                   style: {
-                    color: P.accent,
-                    fontWeight: 500,
-                    wordBreak: "break-all",
+                    padding: "8px 2px",
+                    font: "400 12px/1.5 inherit",
+                    color: P.text3,
                   },
                 },
-                fullBoard.mode === "remote"
-                  ? "Open the remote board ↗"
-                  : "Open the full board ↗",
-              ),
-              P.text2,
-            )
-          : null,
-        showCockpit
-          ? renderCockpit({
-              live,
-              pulse,
-              historyLoading,
-              historyError,
-              refreshing:
-                cockpit?.status === "loading" || cockpit?.rangeLoading === true,
-              receivedAt:
-                cockpit?.receivedAt ?? scopedFrame?.generatedAt ?? null,
-              hiddenActions,
-              setHiddenActions,
-              tip,
-              setTip,
-              rangeControls,
-              collapsed: Boolean(cockpitCollapsed),
-              setCollapsed: toggleCockpit,
-              onOpenCard: openCardFromCockpit,
-              dark,
-            })
-          : null,
-        status === "loading"
-          ? h(
-              "div",
-              {
-                style: {
-                  padding: "18px 14px",
-                  font: "400 12px/1.5 inherit",
-                  color: P.text3,
+                "Reading the board…",
+              )
+            : null,
+          status === "error"
+            ? h(
+                "div",
+                {
+                  style: {
+                    padding: "6px 2px",
+                    font: "400 12px/1.5 inherit",
+                    color: P.text2,
+                  },
                 },
-              },
-              "Reading the board…",
-            )
-          : null,
-        status === "error"
-          ? h(
-              "div",
-              {
-                style: {
-                  padding: "16px 14px",
-                  font: "400 12px/1.5 inherit",
-                  color: P.text2,
-                },
-              },
-              `Could not read the board: ${error}`,
-            )
-          : null,
-        status === "ready"
-          ? h(
-              "div",
-              {
-                className: "kp-board-scroll",
-                style: {
-                  flex: "1 1 auto",
-                  minHeight: 0,
-                  overflow: "auto",
-                  padding: "10px 12px 16px",
-                  scrollbarWidth: "thin",
-                },
-              },
-              total === 0 && scoped
-                ? h(
-                    "div",
-                    {
-                      style: {
-                        display: "flex",
-                        flexDirection: "column",
-                        alignItems: "center",
-                        gap: 8,
-                        padding: "28px 0",
-                        color: P.text3,
-                      },
+                `Could not read the board: ${error}`,
+              )
+            : null,
+          status === "ready"
+            ? total === 0 && scoped
+              ? h(
+                  "div",
+                  {
+                    style: {
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      gap: 8,
+                      padding: "28px 0",
+                      color: P.text3,
                     },
-                    h(
-                      "div",
-                      { style: { font: "500 12.5px/1.4 inherit" } },
-                      workspaceProject !== null && projectChoice === undefined
-                        ? `No cards in ${workspaceProject}.`
-                        : "No cards match these filters.",
-                    ),
-                    // The workspace default is the only filter here: clearing it
-                    // would land on the same empty view, so offer the whole board.
+                  },
+                  h(
+                    "div",
+                    { style: { font: "500 12.5px/1.4 inherit" } },
                     workspaceProject !== null && projectChoice === undefined
-                      ? iconButton(
-                          "Show all projects",
-                          () => setProjectChoice(null),
-                          false,
-                          { dark: fixedDark },
-                        )
-                      : null,
-                  )
-                : boardView(filtered, {
-                    compact: false,
-                    surface: fixedDark ? "dark" : "light",
-                    expandedId,
-                    detail:
-                      expandedId === null ? undefined : details[expandedId],
-                    onToggleCard: toggleCard,
-                    collapsedStates,
-                    onToggleSection: toggleSection,
-                    pages,
-                    expandedStates,
-                    onPage: setPage,
-                    onToggleExpand: toggleExpand,
-                  }),
-            )
-          : null,
+                      ? `No cards in ${workspaceProject}.`
+                      : "No cards match these filters.",
+                  ),
+                  // The workspace default is the only filter here: clearing it
+                  // would land on the same empty view, so offer the whole board.
+                  workspaceProject !== null && projectChoice === undefined
+                    ? iconButton(
+                        "Show all projects",
+                        () => setProjectChoice(null),
+                        false,
+                        { dark: fixedDark },
+                      )
+                    : null,
+                )
+              : boardView(filtered, {
+                  compact: false,
+                  surface: fixedDark ? "dark" : "light",
+                  expandedId,
+                  detail: expandedId === null ? undefined : details[expandedId],
+                  onToggleCard: toggleCard,
+                  collapsedStates,
+                  onToggleSection: toggleSection,
+                  pages,
+                  expandedStates,
+                  onPage: setPage,
+                  onToggleExpand: toggleExpand,
+                })
+            : null,
+        ),
       );
     }
 
@@ -5428,7 +5429,7 @@ window.__ModuleLoader__.load({
         "div",
         {
           style: {
-            padding: "8px 14px 0",
+            padding: "8px 2px 0",
             font: "400 11.5px/1.45 inherit",
             color,
           },
