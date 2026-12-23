@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CHART_STATES,
   COLUMNS,
@@ -8,6 +8,7 @@ import {
   EVENT_MAX_PAGE_SIZE,
   EVENT_MIN_PAGE_SIZE,
   I18N,
+  INSIGHTS_REQUEST_TIMEOUT_MS,
   LIVE_STALE_AFTER_MS,
   LANGUAGES,
   MODEL_LOGOS,
@@ -30,6 +31,7 @@ import {
   filterSelectView,
   fitPageSize,
   formatRelativeTime,
+  insightsResponseSettlesReconnect,
   isRuntimeLiveSource,
   liveCockpitCopy,
   liveCockpitStatus,
@@ -54,6 +56,7 @@ import {
   searchQuery,
   shortDate,
   stackedTotals,
+  startInsightsRequestTimeout,
   subprojectOptions,
   tickIndices,
 } from "../src/app.js";
@@ -471,10 +474,56 @@ describe("live cockpit status", () => {
 describe("insights quiet refresh coalescing", () => {
   it("skips a quiet refresh only while the same scope is already in flight", () => {
     expect(quietInsightsRefreshIsRedundant(true, "same", "same")).toBe(true);
+    expect(
+      quietInsightsRefreshIsRedundant(true, "same", "same", {
+        reconnectSync: true,
+      }),
+    ).toBe(false);
     expect(quietInsightsRefreshIsRedundant(true, "new", "old")).toBe(false);
     expect(quietInsightsRefreshIsRedundant(true, "same", null)).toBe(false);
     // A manual load or scope switch always preempts the in-flight request.
     expect(quietInsightsRefreshIsRedundant(false, "same", "same")).toBe(false);
+  });
+});
+
+describe("insights reconnect sync generation", () => {
+  it("only lets an answer requested after the latest reconnect end the wait", () => {
+    expect(insightsResponseSettlesReconnect(0, 0)).toBe(true);
+    expect(insightsResponseSettlesReconnect(0, 1)).toBe(false);
+    expect(insightsResponseSettlesReconnect(1, 1)).toBe(true);
+    expect(insightsResponseSettlesReconnect(1, 2)).toBe(false);
+  });
+});
+
+describe("insights request timeout", () => {
+  it("aborts a single-flight request before it can lock the scope forever", () => {
+    vi.useFakeTimers();
+    try {
+      expect(INSIGHTS_REQUEST_TIMEOUT_MS).toBeGreaterThan(12_000);
+      const watchdog = startInsightsRequestTimeout();
+      expect(watchdog.signal.aborted).toBe(false);
+      vi.advanceTimersByTime(INSIGHTS_REQUEST_TIMEOUT_MS - 1);
+      expect(watchdog.signal.aborted).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(watchdog.signal.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("accepts an explicit deadline and clears it when the answer lands", () => {
+    vi.useFakeTimers();
+    try {
+      const watchdog = startInsightsRequestTimeout(1_000);
+      watchdog.cancel();
+      vi.advanceTimersByTime(5_000);
+      expect(watchdog.signal.aborted).toBe(false);
+      const custom = startInsightsRequestTimeout(50);
+      vi.advanceTimersByTime(50);
+      expect(custom.signal.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

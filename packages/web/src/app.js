@@ -548,13 +548,51 @@ export function liveFreshnessExpiresAt(live, fallbackReceivedAt = null) {
   return base === null ? null : base + ttlMs;
 }
 
-/** A quiet poll must never supersede an in-flight request for the same scope. */
+/** How long one single-flight Insights request may stay unanswered. */
+export const INSIGHTS_REQUEST_TIMEOUT_MS = 25_000;
+
+/**
+ * A quiet poll must never supersede an in-flight request for the same scope.
+ * A reconnect sync is not a quiet poll: a request that started before the
+ * stream dropped is already stale and must not coalesce the new one.
+ */
 export function quietInsightsRefreshIsRedundant(
   quiet,
   scope,
   inFlightScopeKey,
+  { reconnectSync = false } = {},
 ) {
-  return Boolean(quiet) && inFlightScopeKey === scope;
+  return !reconnectSync && Boolean(quiet) && inFlightScopeKey === scope;
+}
+
+/**
+ * A response may end the post-reconnect wait only when it was requested for
+ * the latest reconnect generation. An answer requested before the stream
+ * dropped can still land afterwards; it must never paint LIVE.
+ */
+export function insightsResponseSettlesReconnect(
+  requestReconnectGeneration,
+  currentReconnectGeneration,
+) {
+  return requestReconnectGeneration === currentReconnectGeneration;
+}
+
+/**
+ * Arm the abort deadline for one Insights request and return the signal the
+ * fetch must carry. A request that never settles would otherwise hold the
+ * scope's single-flight slot and coalesce every later quiet poll forever.
+ */
+export function startInsightsRequestTimeout(
+  timeoutMs = INSIGHTS_REQUEST_TIMEOUT_MS,
+) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return {
+    signal: controller.signal,
+    cancel() {
+      clearTimeout(timer);
+    },
+  };
 }
 
 /**
@@ -3206,6 +3244,9 @@ function startApp() {
       projects: [],
       /** SSE reconnected; wait for a fresh successful frame before LIVE. */
       syncing: false,
+      /** Incremented on every SSE reconnect; answers from an older generation
+       *  must never settle the reconnect wait. */
+      reconnectGeneration: 0,
       loading: false,
       error: null,
       days: 30,
@@ -3556,6 +3597,7 @@ function startApp() {
       },
       body:
         options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: options.signal,
     });
     if (!response.ok) {
       let code = "internal_error";
@@ -3766,9 +3808,12 @@ function startApp() {
       // A reconnected stream has not delivered a fresh answer yet: keep the
       // cockpit in its reconnecting state until the new in-scope fetch lands.
       state.insights.syncing = true;
+      state.insights.reconnectGeneration += 1;
       if (state.route !== "insights") return;
       renderInsightsIfIdle();
-      void loadInsights({ quiet: true });
+      // A quiet poll that started before the stream dropped is still in
+      // flight, but it is not the reconnected stream's answer: ask again.
+      void loadInsights({ quiet: true, reconnectSync: true });
     };
     source.onerror = () => {
       state.liveConnection = "reconnecting";
@@ -6026,15 +6071,22 @@ function startApp() {
     return `/api/insights?days=${state.insights.days}&tz=${encodeURIComponent(timeZone)}${projectParam}${rangeParam}`;
   }
 
-  async function loadInsights({ quiet = false } = {}) {
+  async function loadInsights({
+    quiet = false,
+    reconnectSync = false,
+    timeoutMs = INSIGHTS_REQUEST_TIMEOUT_MS,
+  } = {}) {
     const scope = insightsScopeKey();
     // A slow request for this exact scope is already the freshest answer we
     // can get. Let it finish instead of superseding it on every poll period.
+    // A reconnect sync is the exception: the pre-disconnect poll is stale and
+    // must never coalesce the fresh request the reconnected stream needs.
     if (
       quietInsightsRefreshIsRedundant(
         quiet,
         scope,
         state.insights.inFlightScopeKey,
+        { reconnectSync },
       )
     ) {
       return;
@@ -6043,6 +6095,10 @@ function startApp() {
     const seq = state.insights.requestSeq;
     state.insights.scopeKey = scope;
     state.insights.inFlightScopeKey = scope;
+    // Remember which reconnect this request belongs to. An answer from an
+    // older generation must not end Reconnecting, even if the sequence check
+    // below is somehow bypassed.
+    const reconnectGeneration = state.insights.reconnectGeneration;
     // Never paint one scope's numbers under another's filter. Only a frame
     // fetched for this exact scope may be retained and shown as stale later.
     const sameScope = state.insights.dataScope === scope;
@@ -6057,8 +6113,9 @@ function startApp() {
       state.insights.refreshError = null;
       renderInsights();
     }
+    const watchdog = startInsightsRequestTimeout(timeoutMs);
     try {
-      const data = await api(insightsUrl());
+      const data = await api(insightsUrl(), { signal: watchdog.signal });
       // A slow answer for an older scope or an older request must not win.
       if (seq !== state.insights.requestSeq) return;
       state.insights.data = data;
@@ -6069,21 +6126,34 @@ function startApp() {
       state.insights.error = null;
       state.insights.refreshError = null;
       state.insights.receivedAt = Date.now();
-      state.insights.syncing = false;
+      if (
+        insightsResponseSettlesReconnect(
+          reconnectGeneration,
+          state.insights.reconnectGeneration,
+        )
+      ) {
+        state.insights.syncing = false;
+      }
       scheduleInsightsFreshness();
     } catch (error) {
       if (seq !== state.insights.requestSeq) return;
+      // An aborted fetch reports the browser's generic abort message. Say
+      // what actually happened so the stale note is actionable.
+      const message = watchdog.signal.aborted
+        ? `Insights request timed out after ${timeoutMs}ms`
+        : error.message;
       // Keep the last good numbers rather than replacing a working page with
       // an error because one background request failed — but say they are now
       // stale instead of leaving a live badge on old data. That applies only
       // to a frame from the same scope; a project switch never borrows it.
-      state.insights.refreshError = error.message;
+      state.insights.refreshError = message;
       if (state.insights.dataScope !== scope) {
         state.insights.data = null;
         state.insights.receivedAt = null;
       }
-      if (!quiet) state.insights.error = error.message;
+      if (!quiet) state.insights.error = message;
     } finally {
+      watchdog.cancel();
       if (seq === state.insights.requestSeq) {
         state.insights.inFlightScopeKey = null;
         state.insights.loading = false;

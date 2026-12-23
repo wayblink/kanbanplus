@@ -2056,6 +2056,92 @@ async function main() {
         `before=${beforeReconnect.state} offline=${whileOffline.state}/${whileOffline.badge} held=${heldCount} syncing=${resyncing.state}/${resyncing.badge} after=${afterReconnect.state}/${afterReconnect.badge}`,
       ]);
 
+      // (4c) A reconnect sync must not coalesce with the quiet poll that was
+      // already in flight before the stream dropped. Hold an ordinary quiet
+      // request A, drop and reopen the stream, then prove B is issued right
+      // away and that releasing A alone never paints LIVE.
+      writeRuntime(probeDir, { source: "codex", idle: 1, active: 0 });
+      await reloadInsights();
+      const beforeRace = await cockpitSnapshot();
+      await cdp.evaluate(`(() => {
+        const original = window.fetch.bind(window);
+        window.__kpOriginalFetch = original;
+        window.__kpReconnectRace = [];
+        window.fetch = (input, init) => {
+          if (String(input).includes('/api/insights')) {
+            return new Promise((resolve) => {
+              window.__kpReconnectRace.push({ input, init, resolve });
+            });
+          }
+          return original(input, init);
+        };
+        // The stream schedules the same quiet load the 12s poll uses. Drive
+        // it now instead of waiting out the interval: request A is held.
+        const source = window.__kpEventSources?.at(-1);
+        source?.onmessage?.(new MessageEvent('message', { data: '{}' }));
+      })()`);
+      let pollHeld = 0;
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        pollHeld = await cdp.evaluate(`window.__kpReconnectRace?.length ?? 0`);
+        if (pollHeld > 0) break;
+        await wait(100);
+      }
+      await cdp.evaluate(`(() => {
+        const source = window.__kpEventSources?.at(-1);
+        source?.onerror?.(new Event('error'));
+      })()`);
+      await wait(150);
+      const raceOffline = await cockpitSnapshot();
+      await cdp.evaluate(`(() => {
+        const source = window.__kpEventSources?.at(-1);
+        source?.onopen?.(new Event('open'));
+      })()`);
+      let reconnectHeld = 0;
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        reconnectHeld = await cdp.evaluate(
+          `window.__kpReconnectRace?.length ?? 0`,
+        );
+        if (reconnectHeld >= 2) break;
+        await wait(50);
+      }
+      const raceSyncing = await cockpitSnapshot();
+      // Release only the old answer A; the post-reconnect B stays held.
+      await cdp.evaluate(`(async () => {
+        const original = window.__kpOriginalFetch;
+        const [old] = window.__kpReconnectRace.splice(0, 1);
+        old?.resolve(await original(old.input, old.init));
+      })()`);
+      await wait(500);
+      const raceOldLanded = await cockpitSnapshot();
+      // Now release the fresh, post-reconnect answer B.
+      await cdp.evaluate(`(async () => {
+        const original = window.__kpOriginalFetch;
+        const held = window.__kpReconnectRace.splice(0);
+        for (const entry of held) {
+          entry.resolve(await original(entry.input, entry.init));
+        }
+        window.fetch = original;
+      })()`);
+      await wait(800);
+      const raceAfter = await cockpitSnapshot();
+      report.push([
+        "a reconnect sync supersedes a pre-disconnect quiet poll and waits for its own answer",
+        beforeRace.state === "runtime" &&
+          pollHeld === 1 &&
+          reconnectHeld === 2 &&
+          raceOffline.state === "reconnecting" &&
+          raceSyncing.state === "reconnecting" &&
+          raceSyncing.badge === "Reconnecting…" &&
+          raceSyncing.text.includes(
+            "Live stream reconnecting; showing the last data.",
+          ) &&
+          raceOldLanded.state === "reconnecting" &&
+          !raceOldLanded.text.includes("Runtime live") &&
+          raceAfter.state === "runtime" &&
+          raceAfter.badge === "Runtime live",
+        `before=${beforeRace.state} poll=${pollHeld} afterOpen=${reconnectHeld} offline=${raceOffline.state}/${raceOffline.badge} syncing=${raceSyncing.state}/${raceSyncing.badge} old=${raceOldLanded.state}/${raceOldLanded.badge} after=${raceAfter.state}/${raceAfter.badge}`,
+      ]);
+
       // (4b) A focused date input defers the full redraw, but not the truth:
       // TTL expiry and a failed poll must remove LIVE immediately while the
       // form node, its focus, and the typed draft stay untouched.
