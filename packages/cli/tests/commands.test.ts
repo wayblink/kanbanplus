@@ -1127,7 +1127,7 @@ describe("render", () => {
 
   it("tells the actor exactly what to do next", () => {
     const output = formatMine([card], "codex");
-    expect(output).toContain("your open cards (codex)");
+    expect(output).toContain("claimed by codex (1):");
     expect(output).toContain("ukb claim 3");
     expect(output).toContain("ukb show 3");
   });

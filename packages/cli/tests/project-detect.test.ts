@@ -1,0 +1,229 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { detectProject, matchBoardProject } from "../src/project-detect.js";
+
+const tempDirs: string[] = [];
+
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "ukb-project-detect-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function write(path: string, contents: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, contents);
+}
+
+function git(cwd: string, args: readonly string[]): void {
+  execFileSync("git", ["-C", cwd, ...args], { stdio: "ignore" });
+}
+
+function initGit(cwd: string): void {
+  mkdirSync(cwd, { recursive: true });
+  git(cwd, ["init", "-q"]);
+}
+
+afterAll(() => {
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("detectProject", () => {
+  it("uses a .ukb marker's parent directory name, also from a subdirectory", () => {
+    const root = tempDir();
+    const project = join(root, "iceberg-tools");
+    mkdirSync(join(project, ".ukb"), { recursive: true });
+    const nested = join(project, "packages", "cli");
+    mkdirSync(nested, { recursive: true });
+
+    expect(detectProject(project)).toEqual({
+      name: "iceberg-tools",
+      source: "ukb",
+    });
+    expect(detectProject(nested)).toEqual({
+      name: "iceberg-tools",
+      source: "ukb",
+    });
+  });
+
+  it("ignores .ukb when it is the shared board store or the home directory", () => {
+    const root = tempDir();
+    const home = join(root, "home");
+    mkdirSync(join(home, ".ukb"), { recursive: true });
+    const scratch = join(home, "scratch");
+    mkdirSync(scratch, { recursive: true });
+    expect(
+      detectProject(scratch, { home, boardDir: join(root, "elsewhere") }),
+    ).toBeNull();
+
+    const board = join(root, "board");
+    mkdirSync(join(board, ".ukb"), { recursive: true });
+    const underBoard = join(board, "src");
+    mkdirSync(underBoard, { recursive: true });
+    expect(
+      detectProject(underBoard, { home: join(root, "home"), boardDir: board }),
+    ).toBeNull();
+  });
+
+  it("prefers .ukb over git and manifests", () => {
+    const root = tempDir();
+    const repo = join(root, "git-name");
+    initGit(repo);
+    const area = join(repo, "area");
+    mkdirSync(join(area, ".ukb"), { recursive: true });
+    write(join(area, "package.json"), JSON.stringify({ name: "package-name" }));
+
+    expect(detectProject(area)).toEqual({ name: "area", source: "ukb" });
+  });
+
+  it("uses the git repository name from a subdirectory", () => {
+    const root = tempDir();
+    const repo = join(root, "iceberg-tools");
+    initGit(repo);
+    const nested = join(repo, "packages", "cli");
+    mkdirSync(nested, { recursive: true });
+
+    expect(detectProject(nested)).toEqual({
+      name: "iceberg-tools",
+      source: "git",
+    });
+  });
+
+  it("names a linked worktree after its main repository", () => {
+    const root = tempDir();
+    const main = join(root, "iceberg-tools");
+    initGit(main);
+    git(main, [
+      "-c",
+      "user.name=tester",
+      "-c",
+      "user.email=tester@example.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "init",
+    ]);
+    const worktree = join(root, "iceberg-tools-wt", "2976");
+    git(main, ["worktree", "add", "-q", "-b", "card/2976", worktree]);
+
+    expect(detectProject(worktree)).toEqual({
+      name: "iceberg-tools",
+      source: "git",
+    });
+  });
+
+  it("prefers git over AGENTS.md and package.json", () => {
+    const root = tempDir();
+    const repo = join(root, "git-name");
+    initGit(repo);
+    write(join(repo, "AGENTS.md"), "# Notes\n\n## Kanban — agents-name\n");
+    write(join(repo, "package.json"), JSON.stringify({ name: "package-name" }));
+
+    expect(detectProject(repo)).toEqual({ name: "git-name", source: "git" });
+  });
+
+  it("reads ## Kanban — <project> from AGENTS.md", () => {
+    const root = tempDir();
+    const project = join(root, "agents-dir");
+    write(
+      join(project, "AGENTS.md"),
+      "# Notes\n\n## Kanban — agents-project\n\nBody.\n",
+    );
+
+    expect(detectProject(project)).toEqual({
+      name: "agents-project",
+      source: "agents",
+    });
+  });
+
+  it("reads ukb.project, then kanban.project, then name from package.json", () => {
+    const root = tempDir();
+    const project = join(root, "package-dir");
+    const packageJson = join(project, "package.json");
+    write(
+      packageJson,
+      JSON.stringify({
+        name: "package-name",
+        ukb: { project: "ukb-name" },
+        kanban: { project: "kanban-name" },
+      }),
+    );
+    expect(detectProject(project)).toEqual({
+      name: "ukb-name",
+      source: "package",
+    });
+
+    write(
+      packageJson,
+      JSON.stringify({
+        name: "package-name",
+        kanban: { project: "kanban-name" },
+      }),
+    );
+    expect(detectProject(project)).toEqual({
+      name: "kanban-name",
+      source: "package",
+    });
+
+    write(packageJson, JSON.stringify({ name: "package-name" }));
+    expect(detectProject(project)).toEqual({
+      name: "package-name",
+      source: "package",
+    });
+  });
+
+  it("skips malformed or irrelevant manifests", () => {
+    const root = tempDir();
+    const project = join(root, "broken");
+    write(join(project, "AGENTS.md"), "# Notes without a Kanban heading\n");
+    write(join(project, "package.json"), "{not json");
+
+    expect(detectProject(project)).toBeNull();
+  });
+
+  it("finds a manifest in an ancestor directory", () => {
+    const root = tempDir();
+    const project = join(root, "ancestor-project");
+    const nested = join(project, "sub");
+    write(join(project, "AGENTS.md"), "## Kanban — ancestor-from-agents\n");
+    mkdirSync(nested, { recursive: true });
+    expect(detectProject(nested)).toEqual({
+      name: "ancestor-from-agents",
+      source: "agents",
+    });
+
+    const packageProject = join(root, "package-ancestor");
+    const packageNested = join(packageProject, "sub");
+    write(
+      join(packageProject, "package.json"),
+      JSON.stringify({ name: "ancestor-from-package" }),
+    );
+    mkdirSync(packageNested, { recursive: true });
+    expect(detectProject(packageNested)).toEqual({
+      name: "ancestor-from-package",
+      source: "package",
+    });
+  });
+});
+
+describe("matchBoardProject", () => {
+  it("returns the board's spelling when only the case differs", () => {
+    expect(
+      matchBoardProject("Iceberg-Tools", [
+        null,
+        "other",
+        "iceberg-tools",
+        "Iceberg-Tools-extra",
+      ]),
+    ).toBe("iceberg-tools");
+  });
+
+  it("keeps an unknown candidate and trims it", () => {
+    expect(matchBoardProject("  brand-new  ", ["iceberg-tools", null])).toBe(
+      "brand-new",
+    );
+  });
+});

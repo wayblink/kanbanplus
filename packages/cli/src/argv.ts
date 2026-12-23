@@ -6,7 +6,7 @@ import {
 import type { StorageKind } from "@wayblink/kanbanplus-core";
 
 export interface ParsedArgv {
-  /** The subcommand, or `null` when none was given (→ `mine`). */
+  /** The subcommand, or `null` when none was given (→ the current-project view). */
   command: string | null;
   positionals: string[];
   flags: Record<string, string | true>;

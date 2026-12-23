@@ -10,6 +10,7 @@ import {
   KanbanError,
   describeMutation,
   openBoard,
+  sanitizeTerminalText,
   type Actor,
   type BoardService,
   type Card,
@@ -46,8 +47,10 @@ import {
   formatCardBrief,
   formatMine,
   formatMutation,
+  formatProjectOpen,
   formatProjects,
 } from "./render.js";
+import { detectProject, matchBoardProject } from "./project-detect.js";
 import { runInit } from "./init.js";
 import { runDoctor } from "./doctor.js";
 import { readPipedLine, runUserCommand } from "./user.js";
@@ -139,6 +142,23 @@ export interface Io {
   home?: string | undefined;
 }
 
+/** The project this cwd names, spelled the way the board already spells it. */
+function inferredProject(
+  io: Io,
+  dir: string,
+  cards: readonly Card[],
+): string | null {
+  const detected = detectProject(io.cwd, {
+    boardDir: dir,
+    home: io.home ?? homedir(),
+  });
+  if (detected === null) return null;
+  return matchBoardProject(
+    detected.name,
+    cards.map((card) => card.project),
+  );
+}
+
 const COMMANDS = [
   "mine",
   "list",
@@ -186,7 +206,14 @@ const USAGE = `kb — KanbanPlus command line (aliases: kanbanplus, ukb)
 usage: kb [command] [args]
 
 board:
-  kb                               your open cards (a call to act, not just a list)
+  kb                               current project's open cards — todo, doing,
+                                   review, including unowned cards (project
+                                   inferred from .ukb/, git checkout,
+                                   AGENTS.md or package.json; falls back to
+                                   kb list when the cwd has no project)
+  kb mine                          open cards claimed by you — todo/doing/
+                                   review with assignee you (the concurrent
+                                   claim view, not the project to-do list)
   kb list                          every project on the board with its counts
   kb board [--project p] [--subproject s] [--json [--brief]]
                                      the whole board, or one project's slice
@@ -373,6 +400,7 @@ export async function runCommand(
     return 0;
   }
 
+  const defaultView = parsed.command === null;
   const command = parsed.command ?? "mine";
   if (!(COMMANDS as readonly string[]).includes(command)) {
     throw new UsageError(`unknown command "${command}" — try: kb help`);
@@ -474,15 +502,58 @@ export async function runCommand(
   try {
     switch (command) {
       case "mine": {
+        if (defaultView) {
+          const allCards = await kanban.cards();
+          const explicitProject = flagString(parsed.flags, "project");
+          const subproject = flagString(parsed.flags, "subproject") ?? null;
+          const project =
+            explicitProject !== undefined
+              ? matchBoardProject(
+                  explicitProject,
+                  allCards.map((card) => card.project),
+                )
+              : inferredProject(io, dir, allCards);
+          if (project === null || project === "") {
+            io.stdout(
+              `no project inferred from ${sanitizeTerminalText(io.cwd)} — showing project counts:\n\n${formatProjects(await kanban.projectSummary())}`,
+            );
+            return 0;
+          }
+          io.stdout(
+            formatProjectOpen({
+              project,
+              allCards,
+              subproject,
+              byId: new Map(allCards.map((card) => [card.id, card])),
+            }),
+          );
+          return 0;
+        }
+        const projectFlag = flagString(parsed.flags, "project");
+        const subprojectFlag = flagString(parsed.flags, "subproject");
+        const cards = await kanban.mine(
+          actor.name,
+          projectFlag,
+          subprojectFlag,
+        );
+        const allCards = await kanban.cards();
+        const hintProject =
+          projectFlag !== undefined
+            ? matchBoardProject(
+                projectFlag,
+                allCards.map((card) => card.project),
+              )
+            : inferredProject(io, dir, allCards);
         io.stdout(
           formatMine(
-            await kanban.mine(
-              actor.name,
-              flagString(parsed.flags, "project"),
-              flagString(parsed.flags, "subproject"),
-            ),
+            cards,
             actor.name,
-            new Map((await kanban.cards()).map((card) => [card.id, card])),
+            new Map(allCards.map((card) => [card.id, card])),
+            {
+              allCards,
+              project: hintProject === "" ? null : hintProject,
+              subproject: subprojectFlag ?? null,
+            },
           ),
         );
         return 0;

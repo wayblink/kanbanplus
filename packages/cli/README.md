@@ -146,7 +146,8 @@ Read the full walkthrough and troubleshooting guide in **[docs/kb-loop.md](https
 
 | Goal                      | Command                                                              |
 | :------------------------ | :------------------------------------------------------------------- |
-| Check my open assignments | `kb mine` (or just `kb`)                                             |
+| See the current project   | `kb` (todo/doing/review, including unassigned cards)                 |
+| Check my claimed cards    | `kb mine` (open work assigned to you, across projects)               |
 | View one project's board  | `kb board --project web`                                             |
 | Create a card             | `kb add "Title" --project web --assignee codex --body "Target & AC"` |
 | Inspect details & history | `kb show 12`                                                         |

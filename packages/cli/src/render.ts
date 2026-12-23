@@ -7,6 +7,7 @@ import type {
 import {
   childProgress,
   compareByPriority,
+  onRadar,
   sanitizeTerminalBlock,
   sanitizeTerminalText,
 } from "@wayblink/kanbanplus-core";
@@ -184,20 +185,217 @@ export function formatBoard(
   return lines.join("\n");
 }
 
-/** The no-args output: a list of cards plus an explicit call to act. */
+function countCards(count: number, adjective = ""): string {
+  const noun = adjective === "" ? "card" : `${adjective} card`;
+  return `${count} ${count === 1 ? noun : `${noun}s`}`;
+}
+
+/** What the claim view knows about the rest of the board, for its hint line. */
+interface MineHiddenContext {
+  readonly allCards: readonly Card[];
+  /**
+   * Project named in the hidden breakdown: the explicit `--project`, else the
+   * cwd-inferred project. `null` means no project context is known.
+   */
+  readonly project?: string | null;
+  /** The subproject filter the view applied, if any. */
+  readonly subproject?: string | null;
+}
+
+/**
+ * `ukb mine` — the claim view for concurrent work. Every view that filters the
+ * board has to say what it filtered out; counting done cards as "hidden" would
+ * drown the useful numbers, so the count covers other open work and the parked
+ * cards in the project at hand.
+ */
+function mineHiddenLine(
+  cards: readonly Card[],
+  actor: string,
+  context: MineHiddenContext,
+): string {
+  const shown = new Set(cards.map((card) => card.id));
+  const hiddenOpen = context.allCards.filter(
+    (card) => onRadar(card.state) && !shown.has(card.id),
+  );
+  const project = context.project ?? null;
+  const subproject = context.subproject ?? null;
+  const label = project === null ? null : sanitizeTerminalText(project);
+  const inScope = (card: Card): boolean =>
+    project === null
+      ? true
+      : card.project === project &&
+        (subproject === null || card.subproject === subproject);
+  const hiddenSomeday = context.allCards.filter(
+    (card) => card.state === "someday" && inScope(card) && !shown.has(card.id),
+  ).length;
+  const total = hiddenOpen.length + hiddenSomeday;
+  const unowned = hiddenOpen.filter((card) => card.assignee === null);
+  const unownedHere =
+    project === null ? 0 : unowned.filter((card) => inScope(card)).length;
+  const unownedElsewhere = unowned.length - unownedHere;
+  const mineElsewhere = hiddenOpen.filter(
+    (card) => card.assignee === actor,
+  ).length;
+  const others = hiddenOpen.filter(
+    (card) => card.assignee !== null && card.assignee !== actor,
+  ).length;
+
+  const parts: string[] = [];
+  if (label !== null) {
+    if (unownedHere > 0) {
+      parts.push(`${countCards(unownedHere, "unowned open")} in ${label}`);
+    }
+    if (unownedElsewhere > 0) {
+      parts.push(`${countCards(unownedElsewhere, "unowned open")} elsewhere`);
+    }
+  } else if (unowned.length > 0) {
+    parts.push(countCards(unowned.length, "unowned open"));
+  }
+  if (mineElsewhere > 0) {
+    parts.push(
+      `${countCards(mineElsewhere, "open")} assigned to you elsewhere`,
+    );
+  }
+  if (others > 0) {
+    parts.push(`${countCards(others, "open")} assigned to others`);
+  }
+  if (hiddenSomeday > 0) {
+    parts.push(
+      `${countCards(hiddenSomeday, "someday")}${label === null ? "" : ` in ${label}`}`,
+    );
+  }
+
+  const outside = hiddenOpen.filter((card) => !inScope(card)).length;
+  const commands: string[] = [];
+  if (label === null) {
+    commands.push("ukb board — every card", "ukb list — project counts");
+  } else {
+    commands.push(`ukb board --project ${label} — every state`);
+    if (outside > 0) commands.push("ukb board — every card");
+  }
+  const detail = parts.length === 0 ? "" : ` (${parts.join(", ")})`;
+  return `hidden: ${countCards(total)} not shown${detail} — next: ${commands.join("; ")}`;
+}
+
+/** `ukb` in a project: its open work, not someone's assignment list. */
+export interface ProjectOpenView {
+  readonly project: string;
+  readonly allCards: readonly Card[];
+  readonly subproject?: string | null;
+  readonly byId?: ReadonlyMap<number, Card>;
+}
+
+export function formatProjectOpen(view: ProjectOpenView): string {
+  const { project, allCards, subproject = null, byId } = view;
+  const label = sanitizeTerminalText(project);
+  const cards = allCards.filter(
+    (card) =>
+      card.project === project &&
+      onRadar(card.state) &&
+      (subproject === null || card.subproject === subproject),
+  );
+  const shown = new Set(cards.map((card) => card.id));
+  const hiddenOpen = allCards.filter(
+    (card) => onRadar(card.state) && !shown.has(card.id),
+  );
+  const otherProjectsOpen = hiddenOpen.filter(
+    (card) => card.project !== project,
+  ).length;
+  const sameProjectOpen = hiddenOpen.length - otherProjectsOpen;
+  const hiddenSomeday = allCards.filter(
+    (card) =>
+      card.state === "someday" &&
+      card.project === project &&
+      !shown.has(card.id),
+  ).length;
+  const total = hiddenOpen.length + hiddenSomeday;
+
+  const parts: string[] = [];
+  if (subproject !== null) {
+    if (sameProjectOpen > 0) {
+      parts.push(
+        `${countCards(sameProjectOpen, "open")} in other subprojects of ${label}`,
+      );
+    }
+  } else if (sameProjectOpen > 0) {
+    parts.push(
+      `${countCards(sameProjectOpen, "open")} in ${label} outside this view`,
+    );
+  }
+  if (otherProjectsOpen > 0) {
+    parts.push(
+      `${countCards(otherProjectsOpen, "open")} in other projects or untagged`,
+    );
+  }
+  if (hiddenSomeday > 0) {
+    parts.push(`${countCards(hiddenSomeday, "someday")} in ${label}`);
+  }
+  const commands: string[] = [];
+  if (otherProjectsOpen > 0) commands.push("ukb list — project counts");
+  commands.push(
+    `ukb board --project ${label} — every state, including someday`,
+  );
+  const detail = parts.length === 0 ? "" : ` (${parts.join(", ")})`;
+  const hiddenLine = `hidden: ${countCards(total)} not shown${detail} — next: ${commands.join("; ")}`;
+
+  if (cards.length === 0) {
+    return [
+      `no open cards in ${label} (todo, doing, review).`,
+      "",
+      hiddenLine,
+      "",
+      `next: ukb add "<title>" --project ${label} — or ukb list to pick another project`,
+    ].join("\n");
+  }
+
+  const lines = [`project ${label} — open cards (${cards.length}):`];
+  for (const state of ["todo", "doing", "review"] as const) {
+    const column = cards
+      .filter((card) => card.state === state)
+      .sort(compareByPriority);
+    lines.push(`${state} (${column.length}):`);
+    if (column.length === 0) lines.push("  (empty)");
+    else {
+      for (const card of column) {
+        lines.push(`  ${formatCardBrief(card, byId)}`);
+      }
+    }
+  }
+  lines.push("", hiddenLine, "");
+  const claimable = cards
+    .filter((card) => card.state === "todo")
+    .sort(compareByPriority);
+  if (claimable.length > 0) {
+    lines.push(
+      `next: claim a todo card before working it — ukb claim ${claimable[0]?.id} — then ukb show ${claimable[0]?.id} for the details`,
+    );
+  } else {
+    lines.push("next: finish what is in progress, then ukb review <id>");
+  }
+  return lines.join("\n");
+}
+
+/** The `ukb mine` output: claimed work plus an explicit call to act. */
 export function formatMine(
   cards: readonly Card[],
   actor: string,
   byId?: ReadonlyMap<number, Card>,
+  hidden?: MineHiddenContext,
 ): string {
+  const hiddenLine =
+    hidden === undefined ? null : mineHiddenLine(cards, actor, hidden);
   if (cards.length === 0) {
-    return `no open cards assigned to ${actor}.\n\nukb board — see the whole board`;
+    const lines = [`no open cards assigned to ${actor}.`];
+    if (hiddenLine !== null) lines.push("", hiddenLine);
+    lines.push("", "ukb board — see the whole board");
+    return lines.join("\n");
   }
-  const lines = [`your open cards (${actor}):`, ""];
+  const lines = [`claimed by ${actor} (${cards.length}):`, ""];
   for (const card of [...cards].sort(compareByPriority)) {
     lines.push(`  ${formatCardBrief(card, byId)}`);
   }
   lines.push("");
+  if (hiddenLine !== null) lines.push(hiddenLine, "");
   const claimable = cards
     .filter((card) => card.state === "todo")
     .sort(compareByPriority);
