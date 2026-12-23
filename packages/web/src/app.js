@@ -1169,6 +1169,7 @@ function inlineMarkdownNodes(text, options = {}) {
   const resolveSrc = options.resolveSrc ?? ((src) => src);
   const tokens = [];
   const delimiters = [];
+  let urlTailUntil = -1;
   // WHATWG URL parsing silently strips these, so reject them on the raw
   // destination before resolveHref can encode the value into a safe path.
 
@@ -1190,15 +1191,42 @@ function inlineMarkdownNodes(text, options = {}) {
     if (index >= source.length) return "";
     return String.fromCodePoint(source.codePointAt(index) ?? 0);
   };
+  // Once a scan from an opener proves there is no `]` or `](` left, every
+  // later `[` fails for the same reason; remember that boundary instead of
+  // re-scanning the remaining suffix for each opener.
+  let noLinkFrom = Infinity;
   const readBracketLink = (open) => {
+    if (open >= noLinkFrom) return null;
     const close = source.indexOf("]", open + 1);
-    if (close === -1 || source[close + 1] !== "(") return null;
+    if (close === -1) {
+      noLinkFrom = Math.min(noLinkFrom, open + 1);
+      return null;
+    }
+    if (source[close + 1] !== "(") {
+      if (source.indexOf("](", open + 1) === -1) {
+        noLinkFrom = Math.min(noLinkFrom, open + 1);
+      }
+      return null;
+    }
     const closeParen = source.indexOf(")", close + 2);
-    if (closeParen === -1) return null;
+    if (closeParen === -1) {
+      noLinkFrom = Math.min(noLinkFrom, open + 1);
+      return null;
+    }
     const destination = source.slice(close + 2, closeParen).trim();
-    if (destination === "") return null;
+    if (destination === "") {
+      if (source.indexOf("](", close + 2) === -1) {
+        noLinkFrom = Math.min(noLinkFrom, open + 1);
+      }
+      return null;
+    }
     const parts = /^(\S+)(?:\s+"[^"]*")?$/u.exec(destination);
-    if (!parts) return null;
+    if (!parts) {
+      if (source.indexOf("](", close + 2) === -1) {
+        noLinkFrom = Math.min(noLinkFrom, open + 1);
+      }
+      return null;
+    }
     return {
       label: source.slice(open + 1, close),
       href: parts[1],
@@ -1266,11 +1294,24 @@ function inlineMarkdownNodes(text, options = {}) {
     ) {
       let end = index;
       while (end < source.length && !/[\s<>()]/u.test(source[end])) end += 1;
-      const url = source.slice(index, end);
+      // A trailing delimiter run can close emphasis outside the URL
+      // (`*see https://…*`). Leave the run for the delimiter pass; if it
+      // does not pair, the fold-back below restores it as part of the URL.
+      let urlEnd = end;
+      const trailing = source[end - 1];
+      if (trailing === "*" || trailing === "_") {
+        while (urlEnd > index && source[urlEnd - 1] === trailing) urlEnd -= 1;
+      }
+      const url = source.slice(index, urlEnd);
       const href = safeUrl(url);
-      if (href) tokens.push({ type: "url", href, value: url });
-      else appendText(url);
-      index = end;
+      if (href) {
+        tokens.push({ type: "url", href, value: url });
+        if (urlEnd < end) urlTailUntil = end;
+        index = urlEnd;
+      } else {
+        appendText(source.slice(index, end));
+        index = end;
+      }
       continue;
     }
 
@@ -1281,8 +1322,12 @@ function inlineMarkdownNodes(text, options = {}) {
       const after = charAfter(index + run);
       const { leftFlanking, rightFlanking, beforePunct, afterPunct } =
         delimiterFlanking(before, after);
-      const canOpen =
-        char === "_"
+      // A marker split off a bare URL may only close emphasis that wraps the
+      // URL; it must not open a new emphasis range after the link.
+      const fromUrlTail = index < urlTailUntil;
+      const canOpen = fromUrlTail
+        ? false
+        : char === "_"
           ? leftFlanking && (!rightFlanking || beforePunct)
           : leftFlanking;
       const canClose =
@@ -1290,7 +1335,7 @@ function inlineMarkdownNodes(text, options = {}) {
           ? rightFlanking && (!leftFlanking || afterPunct)
           : rightFlanking;
       for (let offset = 0; offset < run; offset += 1) {
-        tokens.push({ type: "delim", value: char });
+        tokens.push({ type: "delim", value: char, fromUrlTail });
         delimiters.push({
           marker: char,
           length: run,
@@ -1301,6 +1346,7 @@ function inlineMarkdownNodes(text, options = {}) {
         });
       }
       index += run;
+      if (fromUrlTail && index >= urlTailUntil) urlTailUntil = -1;
       continue;
     }
 
@@ -1310,6 +1356,32 @@ function inlineMarkdownNodes(text, options = {}) {
 
   balanceInlineDelimiters(delimiters);
   applyInlineEmphasis(tokens, delimiters);
+
+  // Only the delimiters that actually paired with emphasis stay outside the
+  // link. Unmatched trailing characters are ordinary URL characters after all
+  // (`https://example.com/path_`), even when a matched closer sits between
+  // them and the URL; fold them back so href and visible text stay identical.
+  for (let tokenIndex = 0; tokenIndex < tokens.length; tokenIndex += 1) {
+    const token = tokens[tokenIndex];
+    if (token.type !== "url") continue;
+    let runEnd = tokenIndex + 1;
+    let suffix = "";
+    while (runEnd < tokens.length && tokens[runEnd].fromUrlTail) {
+      if (tokens[runEnd].type === "delim") suffix += tokens[runEnd].value;
+      runEnd += 1;
+    }
+    if (suffix === "") continue;
+    const fullUrl = token.value + suffix;
+    const href = safeUrl(fullUrl);
+    if (!href) continue;
+    token.value = fullUrl;
+    token.href = href;
+    for (let remove = runEnd - 1; remove > tokenIndex; remove -= 1) {
+      if (tokens[remove].fromUrlTail && tokens[remove].type === "delim") {
+        tokens.splice(remove, 1);
+      }
+    }
+  }
 
   const root = [];
   const stack = [root];
@@ -1339,33 +1411,50 @@ function inlineMarkdownNodes(text, options = {}) {
 }
 
 /**
- * Attribute escaping for URLs. `&` stays literal so the existing
- * `/api/doc?...&path=` links keep their serialized form; inside a quoted
- * attribute it can never end the value. Quotes and angle brackets cannot
- * break out or open a tag.
+ * Attribute escaping for URLs. Every `&` must become `&amp;`: otherwise the
+ * browser decodes entities such as `&#58;` after `safeUrl` has already
+ * approved the string, which could turn a relative path into `https:` or
+ * even `javascript:` once it is inserted with `innerHTML`. Quotes and angle
+ * brackets cannot break out of the attribute or open a tag.
  */
 function escapeUrlAttribute(value) {
-  return String(value ?? "").replace(/[<>"']/g, (char) => HTML_ESCAPES[char]);
+  return String(value ?? "").replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
 }
 
-/** Render the inline AST as escaped HTML. */
+/** Render the inline AST as escaped HTML with an explicit stack. */
 function renderInlineNodes(nodes) {
   let html = "";
-  for (const node of nodes) {
-    if (node.type === "text") {
+  const stack = [];
+  const pushChildren = (children) => {
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      stack.push(children[index]);
+    }
+  };
+  pushChildren(nodes);
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (typeof node === "string") {
+      html += node;
+    } else if (node.type === "text") {
       html += escapeHtml(node.value);
     } else if (node.type === "code") {
       html += `<code>${escapeHtml(node.value)}</code>`;
     } else if (node.type === "em") {
-      html += `<em>${renderInlineNodes(node.children)}</em>`;
+      html += "<em>";
+      stack.push("</em>");
+      pushChildren(node.children);
     } else if (node.type === "strong") {
-      html += `<strong>${renderInlineNodes(node.children)}</strong>`;
+      html += "<strong>";
+      stack.push("</strong>");
+      pushChildren(node.children);
     } else if (node.type === "link") {
       const external = /^https?:\/\//i.test(node.href);
       const extra = external
         ? ' target="_blank" rel="noopener noreferrer"'
         : "";
-      html += `<a href="${escapeUrlAttribute(node.href)}"${extra}>${renderInlineNodes(node.children)}</a>`;
+      html += `<a href="${escapeUrlAttribute(node.href)}"${extra}>`;
+      stack.push("</a>");
+      pushChildren(node.children);
     } else if (node.type === "url") {
       html += `<a href="${escapeUrlAttribute(node.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(node.value)}</a>`;
     } else if (node.type === "image") {

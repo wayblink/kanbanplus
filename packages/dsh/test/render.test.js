@@ -4120,6 +4120,35 @@ function bodyParagraphMarkup(body, needle) {
   return markupOf(paragraph);
 }
 
+/** Serialize a rendered tree with an explicit stack so tests can go deep. */
+function iterativeMarkup(tree) {
+  let out = "";
+  const stack = [tree];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (typeof node === "string" || typeof node === "number") {
+      out += String(node);
+      continue;
+    }
+    if (Array.isArray(node)) {
+      for (let index = node.length - 1; index >= 0; index -= 1) {
+        stack.push(node[index]);
+      }
+      continue;
+    }
+    if (!node || typeof node !== "object") continue;
+    if (typeof node.type === "string") {
+      out += `<${node.type}>`;
+      stack.push(`</${node.type}>`);
+    }
+    const children = node.children ?? [];
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      stack.push(children[index]);
+    }
+  }
+  return out;
+}
+
 test("emphasis nests correctly with star and underscore delimiters", () => {
   assert.match(
     bodyParagraphMarkup("___foo___", "foo"),
@@ -4165,6 +4194,53 @@ test("emphasis does not reach inside inline code or bare URLs", () => {
   );
 });
 
+test("bare URLs give trailing delimiters back to surrounding emphasis", () => {
+  assert.equal(
+    bodyParagraphMarkup("_see https://example.com/a_b_c_", "see"),
+    "<p><em>see <a>https://example.com/a_b_c</a></em></p>",
+  );
+  assert.equal(
+    bodyParagraphMarkup("**see https://example.com/a_b_c**", "see"),
+    "<p><strong>see <a>https://example.com/a_b_c</a></strong></p>",
+  );
+  assert.equal(
+    bodyParagraphMarkup("_see https://example.com/a_b_c__", "see"),
+    "<p><em>see <a>https://example.com/a_b_c_</a></em></p>",
+  );
+  assert.equal(
+    bodyParagraphMarkup("**see https://example.com/a_b_c***", "see"),
+    "<p><strong>see <a>https://example.com/a_b_c*</a></strong></p>",
+  );
+  for (const url of [
+    "https://example.com/a/_b_/c",
+    "https://example.com/path_",
+  ]) {
+    const tree = renderCardBody(url);
+    assert.ok(
+      nodesOfType(tree, "a").some((node) => node.props.href === url),
+      `the whole ${url} stays one link target`,
+    );
+    assert.ok(treeText(tree).includes(url), `${url} is verbatim`);
+  }
+});
+
+test("deeply nested closed emphasis renders without a stack overflow", () => {
+  for (const marker of ["*", "_"]) {
+    const depth = 20000;
+    const body = marker.repeat(depth) + "x" + marker.repeat(depth);
+    const started = performance.now();
+    const markup = iterativeMarkup(renderCardBody(body));
+    const elapsed = performance.now() - started;
+    assert.ok(
+      markup.includes(
+        `<p>${"<strong>".repeat(depth / 2)}x${"</strong>".repeat(depth / 2)}</p>`,
+      ),
+      `${depth} nested ${marker} delimiters render as closed tags`,
+    );
+    assert.ok(elapsed < 2000, `${depth} nested delimiters took ${elapsed}ms`);
+  }
+});
+
 test("unclosed emphasis keeps long inputs linear and verbatim", () => {
   for (const body of [
     "_a ".repeat(2000),
@@ -4178,6 +4254,23 @@ test("unclosed emphasis keeps long inputs linear and verbatim", () => {
     assert.equal(markup, expected, "unclosed delimiters stay literal");
     assert.ok(
       elapsed < 100,
+      `${body.length}-char body took ${elapsed.toFixed(1)}ms`,
+    );
+  }
+});
+
+test("repeated unclosed link openers stay linear", () => {
+  for (const count of [4000, 50000]) {
+    const body = "[a ".repeat(count);
+    const started = performance.now();
+    const tree = renderCardBody(body);
+    const elapsed = performance.now() - started;
+    assert.ok(
+      iterativeMarkup(tree).includes(`<p>${body.trim()}</p>`),
+      "the openers stay literal paragraph text",
+    );
+    assert.ok(
+      elapsed < 200,
       `${body.length}-char body took ${elapsed.toFixed(1)}ms`,
     );
   }

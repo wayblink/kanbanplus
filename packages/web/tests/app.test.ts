@@ -820,10 +820,10 @@ describe("markdownToHtml", () => {
       options,
     );
     expect(html).toContain(
-      'href="/api/doc?raw=1&path=%2Frepo%2Fdocs%2Fpage.md"',
+      'href="/api/doc?raw=1&amp;path=%2Frepo%2Fdocs%2Fpage.md"',
     );
     expect(html).toContain(
-      'src="/api/doc?raw=1&path=%2Frepo%2Fdocs%2Fdiagram.png"',
+      'src="/api/doc?raw=1&amp;path=%2Frepo%2Fdocs%2Fdiagram.png"',
     );
   });
 
@@ -871,7 +871,7 @@ describe("markdownToHtml", () => {
       '<a href="https://example.com/x" target="_blank" rel="noopener noreferrer">ext</a>',
     );
     expect(html).toContain(
-      'href="/api/doc?raw=1&path=%2Frepo%2Fdocs%2Fpage.md"',
+      'href="/api/doc?raw=1&amp;path=%2Frepo%2Fdocs%2Fpage.md"',
     );
   });
 });
@@ -1702,7 +1702,7 @@ describe("markdown inline emphasis and URL safety edge cases", () => {
       'href="https://example.com/a"',
     );
     expect(markdownToHtml("[doc](docs/design.md)", options)).toContain(
-      'href="/api/doc?raw=1&path=%2Frepo%2Fdocs%2Fdocs%2Fdesign.md"',
+      'href="/api/doc?raw=1&amp;path=%2Frepo%2Fdocs%2Fdocs%2Fdesign.md"',
     );
     expect(markdownToHtml("[doc](docs/design.md)")).toContain(
       'href="docs/design.md"',
@@ -1724,6 +1724,72 @@ describe("markdown inline emphasis and URL safety edge cases", () => {
       expect(html).toBe(`<p>${body}</p>`);
       expect(elapsed).toBeLessThan(100);
     }
+  });
+
+  it("escapes ampersands in href and src so entities cannot become a URL", () => {
+    const external = markdownToHtml("[label](https&#58;//example.test/a)");
+    expect(external).not.toContain("&#58;");
+    expect(external).toContain("&amp;#58;//example.test/a");
+    expect(external).not.toContain('target="_blank"');
+
+    const scheme = markdownToHtml("[x](javascript&#58;alert(1))");
+    expect(scheme).not.toContain("javascript:");
+    expect(scheme).not.toContain("&#58;");
+    expect(scheme).toContain("javascript&amp;#58;alert(1");
+
+    const image = markdownToHtml("![a](./p.png?x=1&y=2)", options);
+    expect(image).toContain('src="/api/doc?raw=1&amp;path=');
+    expect(image).not.toContain("raw=1&path=");
+  });
+
+  it("renders deeply nested closed emphasis without a stack overflow", () => {
+    for (const marker of ["*", "_"]) {
+      const depth = 20000;
+      const body = marker.repeat(depth) + "x" + marker.repeat(depth);
+      const started = performance.now();
+      const html = markdownToHtml(body, options);
+      const elapsed = performance.now() - started;
+      expect(html).toBe(
+        `<p>${"<strong>".repeat(depth / 2)}x${"</strong>".repeat(depth / 2)}</p>`,
+      );
+      expect(elapsed).toBeLessThan(1000);
+    }
+  });
+
+  it("returns URL trailing delimiters to the emphasis that wraps them", () => {
+    expect(markdownToHtml("_see https://example.com/a_b_c_", options)).toBe(
+      '<p><em>see <a href="https://example.com/a_b_c" target="_blank" rel="noopener noreferrer">https://example.com/a_b_c</a></em></p>',
+    );
+    expect(markdownToHtml("**see https://example.com/a_b_c**", options)).toBe(
+      '<p><strong>see <a href="https://example.com/a_b_c" target="_blank" rel="noopener noreferrer">https://example.com/a_b_c</a></strong></p>',
+    );
+    expect(markdownToHtml("_see https://example.com/a_b_c__", options)).toBe(
+      '<p><em>see <a href="https://example.com/a_b_c_" target="_blank" rel="noopener noreferrer">https://example.com/a_b_c_</a></em></p>',
+    );
+    expect(markdownToHtml("**see https://example.com/a_b_c***", options)).toBe(
+      '<p><strong>see <a href="https://example.com/a_b_c*" target="_blank" rel="noopener noreferrer">https://example.com/a_b_c*</a></strong></p>',
+    );
+    for (const url of [
+      "https://example.com/a/_b_/c",
+      "https://example.com/path_",
+    ]) {
+      const html = markdownToHtml(url, options);
+      expect(html).toContain(`href="${url}"`);
+      expect(html).toContain(`>${url}</a>`);
+    }
+  });
+
+  it("stays linear on repeated unclosed link openers", () => {
+    const body = "[a ".repeat(4000);
+    const started = performance.now();
+    const html = markdownToHtml(body, options);
+    expect(html).toBe(`<p>${body}</p>`);
+    expect(performance.now() - started).toBeLessThan(100);
+
+    const large = "[a ".repeat(100000);
+    const largeStarted = performance.now();
+    expect(markdownToHtml(large, options)).toBe(`<p>${large}</p>`);
+    expect(performance.now() - largeStarted).toBeLessThan(200);
   });
 });
 describe("runtime series payloads", () => {
