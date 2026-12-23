@@ -85,6 +85,13 @@ export function resolveMcpOptions(
     config,
   });
   const auth = parsed.auth ?? resolveAuthSwitch({ env, config });
+  // An explicit auth switch is authoritative, exactly like the CLI and the
+  // server: `--auth on` must never be undone by a legacy openAccess source.
+  const legacyOpenAccess =
+    parsed.openAccess === true ||
+    (env.UKB_OPEN_ACCESS !== undefined
+      ? /^(1|true|yes)$/iu.test(env.UKB_OPEN_ACCESS)
+      : config.openAccess === true);
 
   return {
     dir,
@@ -96,12 +103,7 @@ export function resolveMcpOptions(
     postgresUrl:
       parsed.pgUrl ?? env.UKB_PG_URL ?? env.DATABASE_URL ?? undefined,
     auth,
-    openAccess:
-      auth === false ||
-      parsed.openAccess === true ||
-      (env.UKB_OPEN_ACCESS !== undefined
-        ? /^(1|true|yes)$/iu.test(env.UKB_OPEN_ACCESS)
-        : config.openAccess === true),
+    openAccess: auth !== undefined ? auth === false : legacyOpenAccess,
     usedDefaultAgent:
       parsed.agent === undefined &&
       env.UKB_AGENT === undefined &&

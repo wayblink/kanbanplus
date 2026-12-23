@@ -141,13 +141,56 @@ describe("auth switch", () => {
     expect(() => resolveMcpOptions(["--auth", "garbage"], {}, {})).toThrow();
   });
 
-  it("keeps the legacy guard-only flag working without changing auth", () => {
-    const options = resolveMcpOptions(
-      ["--auth", "on", "--open-access"],
-      {},
-      {},
+  it("lets an explicit auth override every legacy openAccess source", () => {
+    const legacySources = [
+      { argv: ["--open-access"], env: {}, config: {} },
+      { argv: [], env: { UKB_OPEN_ACCESS: "1" }, config: {} },
+      { argv: [], env: {}, config: { openAccess: true } },
+    ];
+    const explicitAuth = [
+      { argv: ["--auth", "on"], env: {}, config: {} },
+      { argv: [], env: { UKB_AUTH: "on" }, config: {} },
+      { argv: [], env: {}, config: { auth: true } },
+    ];
+    for (const legacy of legacySources) {
+      for (const explicit of explicitAuth) {
+        const options = resolveMcpOptions(
+          [...legacy.argv, ...explicit.argv],
+          { ...legacy.env, ...explicit.env },
+          { ...legacy.config, ...explicit.config },
+        );
+        expect(options.auth).toBe(true);
+        expect(options.openAccess).toBe(false);
+      }
+    }
+  });
+
+  it("keeps legacy openAccess sources working when auth is not configured", () => {
+    expect(resolveMcpOptions(["--open-access"], {}, {}).openAccess).toBe(true);
+    expect(resolveMcpOptions([], { UKB_OPEN_ACCESS: "1" }, {}).openAccess).toBe(
+      true,
     );
-    expect(options.auth).toBe(true);
-    expect(options.openAccess).toBe(true);
+    expect(resolveMcpOptions([], {}, { openAccess: true }).openAccess).toBe(
+      true,
+    );
+    expect(resolveMcpOptions(["--open-access"], {}, {}).auth).toBeUndefined();
+  });
+
+  it("turns openAccess on when auth is explicitly off", () => {
+    for (const config of [
+      {},
+      { openAccess: false },
+      { openAccess: true },
+    ] as const) {
+      expect(resolveMcpOptions(["--auth", "off"], {}, config).openAccess).toBe(
+        true,
+      );
+      expect(
+        resolveMcpOptions([], { UKB_AUTH: "off" }, config).openAccess,
+      ).toBe(true);
+      expect(
+        resolveMcpOptions([], {}, { ...config, auth: false }).openAccess,
+      ).toBe(true);
+    }
   });
 });

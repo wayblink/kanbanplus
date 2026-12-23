@@ -31,12 +31,13 @@ interface ToolResult {
 async function connect(
   dir: string,
   agent = "claude-code",
+  extraArgs: string[] = [],
 ): Promise<{
   client: Client;
   call: (name: string, args?: Record<string, unknown>) => Promise<ToolResult>;
 }> {
   const server = createMcpServer(
-    resolveMcpOptions([`--dir=${dir}`, `--agent=${agent}`], {}),
+    resolveMcpOptions([`--dir=${dir}`, `--agent=${agent}`, ...extraArgs], {}),
   );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
@@ -363,6 +364,30 @@ describe("the agent workflow", () => {
     expect(goodDelete.content[0]?.text).toContain("deleted #1");
     await stranger.client.close();
     await assignee.client.close();
+  });
+
+  it("keeps the local guard enforced when --auth on overrides legacy --open-access", async () => {
+    await call("kanban_add", { title: "guarded", assignee: "codex" });
+
+    const stranger = await connect(dir, "droid", [
+      "--auth",
+      "on",
+      "--open-access",
+    ]);
+    const denied = await stranger.call("kanban_delete", { id: 1 });
+    expect(denied.isError).toBe(true);
+    expect(denied.content[0]?.text).toContain("forbidden");
+    await stranger.client.close();
+  });
+
+  it("lets --auth off unlock the local guard", async () => {
+    await call("kanban_add", { title: "personal", assignee: "codex" });
+
+    const personal = await connect(dir, "droid", ["--auth", "off"]);
+    const allowed = await personal.call("kanban_delete", { id: 1 });
+    expect(allowed.isError).toBeFalsy();
+    expect(allowed.content[0]?.text).toContain("deleted #1");
+    await personal.client.close();
   });
 
   it("manages dependencies and rejects cycles", async () => {
