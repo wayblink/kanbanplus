@@ -123,8 +123,11 @@ export function formatProjects(
   hints?: CommandHints,
 ): string {
   const prefix = commandPrefix(hints);
+  const repeatable = canRepeatCommands(hints);
   if (summaries.length === 0) {
-    return `no projects yet — ukb ${prefix}add "<title>" --project <slug>`;
+    return repeatable
+      ? `no projects yet — ukb ${prefix}add "<title>" --project <slug>`
+      : `no projects yet — add "<title>" --project <slug> using the current connection options`;
   }
   const label = (summary: ProjectSummary): string =>
     summary.project === null ? "(none)" : sanitizeTerminalText(summary.project);
@@ -144,7 +147,11 @@ export function formatProjects(
     lines.push(`  ${label(summary).padEnd(width)}  ${counts}`);
   }
   lines.push("");
-  lines.push(`ukb ${prefix}board --project <slug>   see one project`);
+  lines.push(
+    repeatable
+      ? `ukb ${prefix}board --project <slug>   see one project`
+      : "use the current connection options with --project <slug> to see one project",
+  );
   return lines.join("\n");
 }
 
@@ -213,6 +220,14 @@ function shellQuote(value: string): string {
 export interface CommandHints {
   readonly dir?: string | undefined;
   readonly server?: string | undefined;
+  readonly storage?: string | undefined;
+  /**
+   * The connection was chosen with a credential-bearing flag (`--pg-url`) that
+   * must never be echoed. Renderers then print prose guidance instead of
+   * executable `ukb` commands, which would otherwise point at whichever board
+   * happens to be the machine default.
+   */
+  readonly secretConnection?: boolean | undefined;
 }
 
 /**
@@ -230,7 +245,14 @@ function commandPrefix(hints: CommandHints | undefined): string {
   const parts: string[] = [];
   if (hints?.dir !== undefined) parts.push(flagArg("dir", hints.dir));
   if (hints?.server !== undefined) parts.push(flagArg("server", hints.server));
+  if (hints?.storage !== undefined)
+    parts.push(flagArg("storage", hints.storage));
   return parts.length === 0 ? "" : `${parts.join(" ")} `;
+}
+
+/** Whether hints may name executable `ukb` commands at all. */
+function canRepeatCommands(hints: CommandHints | undefined): boolean {
+  return hints?.secretConnection !== true;
 }
 
 /**
@@ -266,8 +288,10 @@ function mineHiddenLine(
   cards: readonly Card[],
   actor: string,
   context: MineHiddenContext,
-  prefix: string,
+  hints: CommandHints | undefined,
 ): string {
+  const prefix = commandPrefix(hints);
+  const repeatable = canRepeatCommands(hints);
   const shown = new Set(cards.map((card) => card.id));
   const project = context.project ?? null;
   const subproject = context.subproject ?? null;
@@ -361,7 +385,13 @@ function mineHiddenLine(
 
   const outside = hiddenOpen.filter((card) => !inScope(card)).length;
   const commands: string[] = [];
-  if (label === null) {
+  if (!repeatable) {
+    commands.push(
+      label === null
+        ? "use the current connection options to see every card or the per-project counts"
+        : `use the current connection options to see every state in ${label}${outside > 0 ? " or the whole board" : ""}`,
+    );
+  } else if (label === null) {
     commands.push(
       `ukb ${prefix}board — every card`,
       `ukb ${prefix}list — project counts`,
@@ -393,6 +423,7 @@ export function formatProjectOpen(view: ProjectOpenView): string {
   const { project, allCards, subproject = null, byId, hints } = view;
   const label = sanitizeTerminalText(project);
   const prefix = commandPrefix(hints);
+  const repeatable = canRepeatCommands(hints);
   const cards = allCards.filter(
     (card) =>
       card.project === project &&
@@ -436,12 +467,20 @@ export function formatProjectOpen(view: ProjectOpenView): string {
     parts.push(`${countCards(hiddenSomeday, "someday")} in ${label}`);
   }
   const commands: string[] = [];
-  if (otherProjectsOpen > 0) {
-    commands.push(`ukb ${prefix}list — project counts`);
+  if (!repeatable) {
+    commands.push(
+      otherProjectsOpen > 0
+        ? `use the current connection options to see project counts or every state in ${label}, including someday`
+        : `use the current connection options to see every state in ${label}, including someday`,
+    );
+  } else {
+    if (otherProjectsOpen > 0) {
+      commands.push(`ukb ${prefix}list — project counts`);
+    }
+    commands.push(
+      `ukb ${prefix}board ${flagArg("project", label)} — every state, including someday`,
+    );
   }
-  commands.push(
-    `ukb ${prefix}board ${flagArg("project", label)} — every state, including someday`,
-  );
   const detail =
     parts.length === 0
       ? ""
@@ -449,12 +488,15 @@ export function formatProjectOpen(view: ProjectOpenView): string {
   const hiddenLine = `hidden: ${countCards(total)} not shown${detail} — next: ${commands.join("; ")}`;
 
   if (cards.length === 0) {
+    const addHint = `add "<title>" ${flagArg("project", label)}`;
     return [
       `no open cards in ${label} (todo, doing, review).`,
       "",
       hiddenLine,
       "",
-      `next: ukb ${prefix}add "<title>" ${flagArg("project", label)} — or ukb ${prefix}list to pick another project`,
+      repeatable
+        ? `next: ukb ${prefix}${addHint} — or ukb ${prefix}list to pick another project`
+        : `next: ${addHint} with the current connection options — or list the projects with the same options`,
     ].join("\n");
   }
 
@@ -476,12 +518,17 @@ export function formatProjectOpen(view: ProjectOpenView): string {
     .filter((card) => card.state === "todo")
     .sort(compareByPriority);
   if (claimable.length > 0) {
+    const id = claimable[0]?.id;
     lines.push(
-      `next: claim a todo card before working it — ukb ${prefix}claim ${claimable[0]?.id} — then ukb ${prefix}show ${claimable[0]?.id} for the details`,
+      repeatable
+        ? `next: claim a todo card before working it — ukb ${prefix}claim ${id} — then ukb ${prefix}show ${id} for the details`
+        : `next: claim todo card #${id} with the current connection options, then show #${id} for the details`,
     );
   } else {
     lines.push(
-      `next: finish what is in progress, then ukb ${prefix}review <id>`,
+      repeatable
+        ? `next: finish what is in progress, then ukb ${prefix}review <id>`
+        : "next: finish what is in progress, then review <id> with the current connection options",
     );
   }
   return lines.join("\n");
@@ -496,17 +543,21 @@ export function formatMine(
   hints?: CommandHints,
 ): string {
   const prefix = commandPrefix(hints);
+  const repeatable = canRepeatCommands(hints);
   // Defense in depth: the claim view lists only work in play even if a caller
   // hands it the unfiltered board. A todo card has not been claimed yet.
   const claimed = cards.filter((card) => isInPlay(card.state));
   const hiddenLine =
-    hidden === undefined
-      ? null
-      : mineHiddenLine(claimed, actor, hidden, prefix);
+    hidden === undefined ? null : mineHiddenLine(claimed, actor, hidden, hints);
   if (claimed.length === 0) {
     const lines = [`no cards in doing/review assigned to ${actor}.`];
     if (hiddenLine !== null) lines.push("", hiddenLine);
-    lines.push("", `ukb ${prefix}board — see the whole board`);
+    lines.push(
+      "",
+      repeatable
+        ? `ukb ${prefix}board — see the whole board`
+        : "use the current connection options to see the whole board",
+    );
     return lines.join("\n");
   }
   const lines = [`claimed by ${actor} (${claimed.length}):`, ""];
@@ -515,7 +566,11 @@ export function formatMine(
   }
   lines.push("");
   if (hiddenLine !== null) lines.push(hiddenLine, "");
-  lines.push(`next: finish what is in progress, then ukb ${prefix}review <id>`);
+  lines.push(
+    repeatable
+      ? `next: finish what is in progress, then ukb ${prefix}review <id>`
+      : "next: finish what is in progress, then review <id> with the current connection options",
+  );
   return lines.join("\n");
 }
 

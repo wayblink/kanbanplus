@@ -8,6 +8,7 @@ import {
   relative,
   resolve,
 } from "node:path";
+import { DOCS_END, DOCS_START } from "./init.js";
 
 /**
  * Where a cwd's project name came from, in the order we trust the sources.
@@ -96,6 +97,11 @@ function isWithin(parent: string, child: string): boolean {
   );
 }
 
+/** The shared `.ukb/` store under an already-canonical board base. */
+function storePathFor(boardPath: string | null): string | null {
+  return boardPath === null ? null : canonicalPath(join(boardPath, ".ukb"));
+}
+
 /**
  * The directories a project marker may be read from, nearest first.
  *
@@ -112,11 +118,21 @@ function projectAncestors(
 ): string[] {
   const homePath = home === undefined ? null : canonicalPath(home);
   const boardPath = boardDir === undefined ? null : canonicalPath(boardDir);
+  const storePath = storePathFor(boardPath);
+  // The store is board infrastructure: nothing inside `<boardDir>/.ukb` can
+  // declare a project, however deep the cwd is.
+  if (storePath !== null && isWithin(storePath, canonicalPath(start))) {
+    return [];
+  }
   const dirs: string[] = [];
   for (const dir of ancestors(start)) {
     const canonical = canonicalPath(dir);
     if (homePath !== null && isWithin(canonical, homePath)) break;
+    // The board base itself holds the shared `.ukb/` store; its own marker is
+    // not a project. Subdirectories stay candidates: with the default board
+    // dir (`~`) all the user's checkouts live beneath it.
     if (boardPath !== null && canonical === boardPath) continue;
+    if (storePath !== null && isWithin(storePath, canonical)) continue;
     dirs.push(dir);
   }
   return dirs;
@@ -137,12 +153,32 @@ function nestedProject(value: unknown): string | null {
 }
 
 /**
- * `kb init` writes a workflow section into every project's AGENTS.md. Older
- * templates used `## Kanban — using-kanban`, which looks like a project
- * declaration but names the tool, not the checkout. Never infer a project from
- * those headings; an explicit heading later in the file still wins.
+ * The installer owns the content between these markers (`GENERIC_DOCS_SNIPPET`
+ * in init.ts). Older templates put `## Kanban — using-kanban` inside that
+ * block, which looks like a project declaration but names the tool, not the
+ * checkout. Strip every managed block first, so an old template never becomes a
+ * project — while an explicit heading outside the block always does, including
+ * `using-kanban` or `kanbanplus` when the user really declares one.
  */
-const RESERVED_AGENTS_PROJECTS = new Set(["using-kanban", "kanbanplus"]);
+function withoutManagedBlocks(text: string): string {
+  let outside = "";
+  let cursor = 0;
+  for (;;) {
+    const start = text.indexOf(DOCS_START, cursor);
+    if (start === -1) {
+      outside += text.slice(cursor);
+      return outside;
+    }
+    outside += text.slice(cursor, start);
+    const end = text.indexOf(DOCS_END, start + DOCS_START.length);
+    if (end === -1) {
+      // An unterminated managed block owns the rest of the file: it was still
+      // written by the installer, so nothing in it may declare a project.
+      return outside;
+    }
+    cursor = end + DOCS_END.length;
+  }
+}
 
 function readAgentsProject(path: string): string | null {
   let text: string;
@@ -151,14 +187,13 @@ function readAgentsProject(path: string): string | null {
   } catch {
     return null;
   }
-  for (const match of text.matchAll(
+  for (const match of withoutManagedBlocks(text).matchAll(
     /^##[ \t]+Kanban[ \t]*[—–-][ \t]*(.+?)[ \t]*$/gmu,
   )) {
     const name = nonEmpty(match[1]);
     // The installer's snippet shows `<project>` as a placeholder; it is not a
     // project name until someone replaces it.
     if (name === null || /^<.*>$/u.test(name)) continue;
-    if (RESERVED_AGENTS_PROJECTS.has(name.toLowerCase())) continue;
     return name;
   }
   return null;
@@ -228,6 +263,11 @@ function repoNameFromCommonDir(commonDir: string): string | null {
  * rooted at or inside the shared board store is board infrastructure, not
  * project context. Both paths git reports are checked, and symlinks are
  * resolved first, so neither spelling can smuggle a repo across the boundary.
+ *
+ * The board base itself is not a project either, but a normal checkout beneath
+ * it is: the default base is `~`, so excluding everything under it would hide
+ * every repository the user owns. Only the base's own repo and its `.ukb/`
+ * store are skipped.
  */
 function gitRepoOutOfBounds(
   repo: GitRepoInfo,
@@ -236,13 +276,16 @@ function gitRepoOutOfBounds(
 ): boolean {
   const homePath = home === undefined ? null : canonicalPath(home);
   const boardPath = boardDir === undefined ? null : canonicalPath(boardDir);
+  const storePath = storePathFor(boardPath);
   for (const path of [repo.topLevel, repo.commonDir]) {
     const canonical = canonicalPath(path);
     // The repo is home itself or an ancestor of home: every checkout under
     // home would otherwise inherit the user's household repo as its project.
     if (homePath !== null && isWithin(canonical, homePath)) return true;
+    // The repo is rooted at the board base itself.
+    if (boardPath !== null && canonical === boardPath) return true;
     // The repo is the shared store or lives inside it.
-    if (boardPath !== null && isWithin(boardPath, canonical)) return true;
+    if (storePath !== null && isWithin(storePath, canonical)) return true;
   }
   return false;
 }
@@ -266,6 +309,12 @@ export function detectProject(
   // Walk the physical path: a symlink into a project must find the real
   // parents' markers, not just the link's logical ancestors.
   const start = canonicalPath(resolve(cwd));
+  // Board infrastructure names no project, even when the store sits inside an
+  // unrelated git checkout: skip the git probe too, not just file markers.
+  const boardPath =
+    options.boardDir === undefined ? null : canonicalPath(options.boardDir);
+  const storePath = storePathFor(boardPath);
+  if (storePath !== null && isWithin(storePath, start)) return null;
   const dirs = projectAncestors(start, options.home, options.boardDir);
 
   for (const dir of dirs) {

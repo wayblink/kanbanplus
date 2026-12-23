@@ -450,6 +450,14 @@ describe("the workflow snippet the installer writes", () => {
     // skill's "the directory you run ukb from does not matter".
     expect(docs).toContain("`~/.ukb/`");
     expect(docs).not.toContain("(`.ukb/`)");
+    // The store is directory-independent, but a bare `ukb` is not: it is the
+    // cwd-scoped current-project view, so the snippet must not call it "your
+    // open cards" as if the directory did not matter.
+    expect(docs).toContain(
+      "A bare `ukb` is the current-project view: it infers the project from the directory you run it in",
+    );
+    expect(docs).toContain("it lists the current project's open cards");
+    expect(docs).not.toContain("it lists your open cards");
   });
 
   it("stays idempotent — a re-run replaces the block instead of stacking it", async () => {

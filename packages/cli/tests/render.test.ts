@@ -10,6 +10,8 @@ import {
   formatCard,
   formatCardBrief,
   formatMine,
+  formatProjectOpen,
+  formatProjects,
 } from "../src/render.js";
 
 function makeCard(over: Partial<Card> = {}): Card {
@@ -138,6 +140,63 @@ describe("formatMine", () => {
     expect(output).toContain(
       "next: finish what is in progress, then ukb --server https://board.example review <id>",
     );
+  });
+});
+
+describe("command hints", () => {
+  it("carries an explicit --storage alongside the other selectors", () => {
+    const output = formatProjectOpen({
+      project: "web",
+      allCards: [],
+      hints: {
+        dir: "/tmp/board",
+        server: "https://board.example",
+        storage: "jsonl",
+      },
+    });
+    const prefix =
+      "--dir /tmp/board --server https://board.example --storage jsonl";
+    expect(output).toContain(
+      `ukb ${prefix} board --project web — every state, including someday`,
+    );
+    expect(output).toContain(
+      `ukb ${prefix} add "<title>" --project web — or ukb ${prefix} list to pick another project`,
+    );
+  });
+
+  it("withholds commands for a connection whose credentials cannot be repeated", () => {
+    const card = makeCard({ state: "todo", assignee: null });
+    const hints = { storage: "postgres", secretConnection: true } as const;
+    const outputs = [
+      formatProjects([], hints),
+      formatProjects(
+        [
+          {
+            project: "web",
+            someday: 0,
+            todo: 1,
+            doing: 0,
+            review: 0,
+            done: 0,
+          },
+        ],
+        hints,
+      ),
+      formatMine(
+        [],
+        "codex",
+        undefined,
+        { allCards: [card], project: "web" },
+        hints,
+      ),
+      formatProjectOpen({ project: "web", allCards: [card], hints }),
+      formatProjectOpen({ project: "web", allCards: [], hints }),
+    ];
+    for (const output of outputs) {
+      expect(output).not.toContain("ukb ");
+      expect(output).not.toContain("--pg-url");
+      expect(output).toContain("current connection options");
+    }
   });
 });
 

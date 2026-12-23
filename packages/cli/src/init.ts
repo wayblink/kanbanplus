@@ -10,8 +10,8 @@ import {
   runtimeHookCommand,
 } from "./runtime-hooks.js";
 
-const DOCS_START = "<!-- using-kanban:start -->";
-const DOCS_END = "<!-- using-kanban:end -->";
+export const DOCS_START = "<!-- using-kanban:start -->";
+export const DOCS_END = "<!-- using-kanban:end -->";
 /** Markers are keyed per server so several can coexist in one config file. */
 const tomlMarkers = (key: string) => ({
   start: `# >>> using-kanban:${key} >>>`,
@@ -118,9 +118,9 @@ function hereUrl(): string | undefined {
 const GENERIC_DOCS_SNIPPET = `${DOCS_START}
 ## Kanban workflow
 
-This project shares one board with everything else on this machine: the store is \`~/.ukb/\`, so the directory you run \`ukb\` from does not matter. Projects are separated by the card's \`project\` field.
+This machine shares one board across projects: the store is \`~/.ukb/\`, so every checkout reads and writes the same data regardless of the directory it runs from. Projects are separated by the card's \`project\` field. A bare \`ukb\` is the current-project view: it infers the project from the directory you run it in and lists that project's open cards (todo, doing, review).
 
-- Start every turn with \`ukb\` — it lists your open cards. Treat it as work to do, not a status report.
+- Start every turn with \`ukb\` — it lists the current project's open cards for the directory you are in. Treat it as work to do, not a status report.
 - Before working a card, read it: \`ukb show <id>\` (the body holds the target files and acceptance criteria).
 - Always claim before starting: \`ukb claim <id>\` — it moves the card to doing and marks you as the owner.
 - When the work is ready: \`ukb review <id>\`. As the reviewer, approve with \`ukb done <id>\`.

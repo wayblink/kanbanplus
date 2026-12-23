@@ -73,6 +73,29 @@ describe("detectProject", () => {
     expect(
       detectProject(underBoard, { home: join(root, "home"), boardDir: board }),
     ).toBeNull();
+
+    // Only the board base and its `.ukb` store are board infrastructure; a
+    // project nested under the base is still a project.
+    const nestedProject = join(board, "src", "nested-project");
+    mkdirSync(join(nestedProject, ".ukb"), { recursive: true });
+    expect(
+      detectProject(nestedProject, {
+        home: join(root, "home"),
+        boardDir: board,
+      }),
+    ).toEqual({ name: "nested-project", source: "ukb" });
+
+    // Manifests inside the shared store must not leak into project inference.
+    const store = join(board, ".ukb", "nested");
+    write(join(store, "AGENTS.md"), "## Kanban — store-leak\n");
+    write(
+      join(store, "package.json"),
+      JSON.stringify({ project: "store-leak" }),
+    );
+    mkdirSync(join(store, ".ukb"), { recursive: true });
+    expect(
+      detectProject(store, { home: join(root, "home"), boardDir: board }),
+    ).toBeNull();
   });
 
   it("ignores manifests in the home directory and above it", () => {
@@ -169,6 +192,77 @@ describe("detectProject", () => {
 
     expect(detectProject(board, options)).toBeNull();
     expect(detectProject(underBoard, options)).toBeNull();
+  });
+
+  it("does not fall through to git when the cwd is inside the shared store", () => {
+    const root = tempDir();
+    // The board dir itself lives inside an unrelated outer checkout; a cwd in
+    // `<boardDir>/.ukb/...` must still name no project at all.
+    const outer = join(root, "outer");
+    initGit(outer);
+    const board = join(outer, "board");
+    mkdirSync(join(board, ".ukb", "nested"), { recursive: true });
+    const inStore = join(board, ".ukb", "nested");
+    const options = { home: join(root, "home"), boardDir: board };
+
+    expect(detectProject(inStore, options)).toBeNull();
+  });
+
+  it("finds real git repos and linked worktrees under home when the board dir is home", () => {
+    const root = tempDir();
+    const home = join(root, "home");
+    // A dotfiles repository at home must not swallow every checkout beneath it.
+    initGit(home);
+    const store = join(home, ".ukb");
+    write(join(store, "AGENTS.md"), "## Kanban — store-leak\n");
+    write(
+      join(store, "package.json"),
+      JSON.stringify({ project: "store-leak" }),
+    );
+    const storeProject = join(store, "store-project");
+    mkdirSync(join(storeProject, ".ukb"), { recursive: true });
+
+    const repo = join(home, "repos", "my-app");
+    initGit(repo);
+    mkdirSync(join(repo, "src"), { recursive: true });
+    git(repo, [
+      "-c",
+      "user.name=tester",
+      "-c",
+      "user.email=tester@example.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "init",
+    ]);
+    const worktree = join(home, "repos", "my-app-wt", "card-1");
+    git(repo, ["worktree", "add", "-q", "-b", "card/1", worktree]);
+    const scratch = join(home, "repos", "scratch");
+    mkdirSync(scratch, { recursive: true });
+    const marked = join(home, "marked-project");
+    mkdirSync(join(marked, ".ukb"), { recursive: true });
+    const options = { home, boardDir: home };
+
+    expect(detectProject(repo, options)).toEqual({
+      name: "my-app",
+      source: "git",
+    });
+    expect(detectProject(join(repo, "src"), options)).toEqual({
+      name: "my-app",
+      source: "git",
+    });
+    expect(detectProject(worktree, options)).toEqual({
+      name: "my-app",
+      source: "git",
+    });
+    expect(detectProject(marked, options)).toEqual({
+      name: "marked-project",
+      source: "ukb",
+    });
+    expect(detectProject(home, options)).toBeNull();
+    expect(detectProject(scratch, options)).toBeNull();
+    expect(detectProject(store, options)).toBeNull();
+    expect(detectProject(storeProject, options)).toBeNull();
   });
 
   it("walks the physical path when a symlink points into a project", () => {
@@ -288,22 +382,46 @@ describe("detectProject", () => {
     ).toBeNull();
   });
 
-  it("ignores legacy template headings but still reads an explicit declaration", () => {
+  it("ignores managed workflow blocks but reads explicit declarations outside them", () => {
     const root = tempDir();
     const project = join(root, "declared");
-    const legacy = "## Kanban — using-kanban\n\nold template\n";
-    write(join(project, "AGENTS.md"), legacy);
+    const managedLegacy = [
+      "<!-- using-kanban:start -->",
+      "## Kanban workflow",
+      "",
+      "## Kanban — using-kanban",
+      "<!-- using-kanban:end -->",
+    ].join("\n");
+    write(join(project, "AGENTS.md"), managedLegacy);
     expect(detectProject(project)).toBeNull();
 
     write(join(project, "AGENTS.md"), "## Kanban — kanbanplus\n");
-    expect(detectProject(project)).toBeNull();
+    expect(detectProject(project)).toEqual({
+      name: "kanbanplus",
+      source: "agents",
+    });
+
+    write(join(project, "AGENTS.md"), "## Kanban — using-kanban\n");
+    expect(detectProject(project)).toEqual({
+      name: "using-kanban",
+      source: "agents",
+    });
 
     write(
       join(project, "AGENTS.md"),
-      `${legacy}\n## Kanban — actual-project\n`,
+      `${managedLegacy}\n## Kanban — actual-project\n`,
     );
     expect(detectProject(project)).toEqual({
       name: "actual-project",
+      source: "agents",
+    });
+
+    write(
+      join(project, "AGENTS.md"),
+      `## Kanban — around-the-block\n\n${GENERIC_DOCS_SNIPPET}\n`,
+    );
+    expect(detectProject(project)).toEqual({
+      name: "around-the-block",
       source: "agents",
     });
   });

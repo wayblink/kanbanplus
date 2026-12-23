@@ -65,6 +65,30 @@ async function run(
   return io;
 }
 
+/**
+ * A bare `kb`: no `--dir` and no `UKB_DIR`, so `resolveDir` falls back to the
+ * home directory. Patch process.env.HOME only around the command because
+ * `resolveDir` reads `os.homedir()` rather than the injected `io.home`.
+ */
+async function runBare(
+  argv: string[],
+  cwd: string,
+  home: string,
+): Promise<Io & { out: string[] }> {
+  const io = makeIo(cwd, home, {}, home);
+  delete io.env.UKB_DIR;
+  const savedHome = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    const code = await runCommand(argv, io);
+    expect(code).toBe(0);
+    return io;
+  } finally {
+    if (savedHome === undefined) delete process.env.HOME;
+    else process.env.HOME = savedHome;
+  }
+}
+
 function initGit(cwd: string): void {
   mkdirSync(cwd, { recursive: true });
   execFileSync("git", ["init", "-q", cwd], { stdio: "ignore" });
@@ -532,6 +556,148 @@ describe("the bare kb view", () => {
       `ukb --dir ${quotedBoard} board --project iceberg-tools — every state`,
     );
     expect(text).not.toContain("super-secret-token");
+  });
+
+  it("keeps an explicit --storage in hint commands", async () => {
+    const root = tempDir();
+    const board = join(root, "board");
+    const project = join(root, "iceberg-tools");
+    initGit(project);
+    await run(
+      [
+        "add",
+        "jsonl task",
+        "--storage",
+        "jsonl",
+        "--project",
+        "iceberg-tools",
+        "--assignee",
+        "pi",
+      ],
+      project,
+      board,
+    );
+    await run(
+      ["claim", "1", "--storage", "jsonl", "--agent", "pi"],
+      project,
+      board,
+    );
+
+    const jsonl = makeIo(project, board);
+    expect(
+      await runCommand(["--storage", "jsonl", "mine", "--agent", "pi"], jsonl),
+    ).toBe(0);
+    const jsonlText = jsonl.out.join("\n");
+    expect(jsonlText).toContain(
+      "ukb --storage jsonl board --project iceberg-tools — every state",
+    );
+    expect(jsonlText).toContain("ukb --storage jsonl review <id>");
+
+    const memory = makeIo(project, board);
+    expect(
+      await runCommand(
+        ["--storage", "memory", "--project", "memory-app"],
+        memory,
+      ),
+    ).toBe(0);
+    const memoryText = memory.out.join("\n");
+    expect(memoryText).toContain(
+      "ukb --storage memory board --project memory-app — every state, including someday",
+    );
+    expect(memoryText).toContain("ukb --storage memory list");
+  });
+
+  it("never echoes an explicit --pg-url and does not hint commands for another board", async () => {
+    const root = tempDir();
+    const board = join(root, "board");
+    const project = join(root, "iceberg-tools");
+    initGit(project);
+    await run(
+      ["add", "unowned secret-board task", "--project", "iceberg-tools"],
+      project,
+      board,
+    );
+    const secret = "postgres://tester:super-secret@db.example/kanban";
+
+    const io = makeIo(project, board);
+    expect(await runCommand(["--pg-url", secret], io)).toBe(0);
+    const text = io.out.join("\n");
+    expect(text).toContain("project iceberg-tools — open cards (1):");
+    expect(text).toContain("unowned secret-board task");
+    expect(text).toContain("current connection options");
+    expect(text).not.toContain("super-secret");
+    expect(text).not.toContain("--pg-url");
+    expect(text).not.toContain("postgres://");
+    expect(text).not.toContain("ukb ");
+
+    const list = makeIo(project, board);
+    expect(await runCommand(["--pg-url", secret, "list"], list)).toBe(0);
+    const listText = list.out.join("\n");
+    expect(listText).toContain("iceberg-tools");
+    expect(listText).toContain("current connection options");
+    expect(listText).not.toContain("super-secret");
+    expect(listText).not.toContain("ukb ");
+  });
+
+  it("finds unowned cards in git repos and worktrees under home when the board dir is home", async () => {
+    const root = tempDir();
+    const home = join(root, "home");
+    mkdirSync(home, { recursive: true });
+    // A dotfiles repository at home, and the shared store at ~/.ukb.
+    initGit(home);
+    const repo = join(home, "repos", "my-app");
+    initGit(repo);
+    mkdirSync(join(repo, "src"), { recursive: true });
+    execFileSync(
+      "git",
+      [
+        "-C",
+        repo,
+        "-c",
+        "user.name=tester",
+        "-c",
+        "user.email=tester@example.com",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "init",
+      ],
+      { stdio: "ignore" },
+    );
+    const worktree = join(home, "repos", "my-app-wt", "card-1");
+    execFileSync(
+      "git",
+      ["-C", repo, "worktree", "add", "-q", "-b", "card/1", worktree],
+      { stdio: "ignore" },
+    );
+    const scratch = join(home, "repos", "scratch");
+    mkdirSync(scratch, { recursive: true });
+
+    await run(["add", "unowned under home", "--project", "my-app"], repo, home);
+    write(join(home, ".ukb", "AGENTS.md"), "## Kanban — store-leak\n");
+
+    for (const cwd of [repo, join(repo, "src"), worktree]) {
+      const io = await runBare([], cwd, home);
+      const text = io.out.join("\n");
+      expect(text).toContain("project my-app — open cards (1):");
+      expect(text).toContain("unowned under home");
+      expect(text).toContain("ukb board --project my-app");
+      expect(text).not.toContain("project card-1");
+    }
+
+    const atHome = await runBare([], home, home);
+    expect(atHome.out.join("\n")).toContain(`no project inferred from ${home}`);
+    expect(atHome.out.join("\n")).not.toContain("project home");
+
+    const fromScratch = await runBare([], scratch, home);
+    expect(fromScratch.out.join("\n")).toContain(
+      `no project inferred from ${scratch}`,
+    );
+
+    const inStore = await runBare([], join(home, ".ukb"), home);
+    const inStoreText = inStore.out.join("\n");
+    expect(inStoreText).toContain("no project inferred from");
+    expect(inStoreText).not.toContain("project store-leak");
   });
 
   it("does not fetch cards before deciding there is no project in remote mode", async () => {

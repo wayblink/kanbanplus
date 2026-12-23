@@ -167,11 +167,19 @@ function inferredProject(
   );
 }
 
-/** Hints echo only non-secret board selectors; credentials never enter this shape. */
+/**
+ * Hints echo only non-secret board selectors; credentials never enter this
+ * shape. A `--pg-url` value can carry credentials, so its presence suppresses
+ * executable hint commands entirely instead of pointing them at the default
+ * board.
+ */
 function hintFlags(flags: Record<string, string | true>): CommandHints {
+  const pgUrlSupplied = flags["pg-url"] !== undefined;
   return {
     dir: flagString(flags, "dir"),
     server: flagString(flags, "server"),
+    storage: flagString(flags, "storage"),
+    ...(pgUrlSupplied ? { secretConnection: true } : {}),
   };
 }
 
