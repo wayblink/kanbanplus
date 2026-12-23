@@ -27,7 +27,8 @@ export function resolveActor(
     (type === "agent" ? config.agent : undefined) ??
     resolveOwnerName({ env, config });
 
-  return { type, name };
+  const model = flagString(flags, "model") ?? env.UKB_MODEL?.trim();
+  return model ? { type, name, model } : { type, name };
 }
 
 /** The machine's human name, resolved the same way in every CLI verb. */

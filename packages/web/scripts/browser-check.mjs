@@ -892,7 +892,9 @@ async function main() {
         window: document.querySelector('#insights').dataset.days ?? '',
         lead: document.querySelector('.insights-lead')?.textContent ?? '',
         pulseDone: document.querySelector('.pulse-stat.done .pulse-stat-value')?.textContent ?? '',
-        pulseBars: document.querySelectorAll('.pulse-svg rect').length,
+        pulseDots: document.querySelectorAll('.pulse-svg .scatter-dot').length,
+        liveAgents: document.querySelector('.pulse-stat.hero-agents .pulse-stat-value')?.textContent ?? '',
+        legendPills: document.querySelectorAll('.scatter-pill').length,
         pulseWins: document.querySelectorAll('.pulse-win').length,
       })`),
     );
@@ -916,10 +918,28 @@ async function main() {
     report.push([
       "the rolling 24h achievement panel leads insights",
       insights.pulseDone === "11" &&
-        insights.pulseBars >= 2 &&
-        insights.pulseBars <= 48 &&
+        insights.pulseDots === 11 &&
+        insights.liveAgents === "0" &&
+        insights.legendPills === 4 &&
         insights.pulseWins === 8,
-      `done=${insights.pulseDone} · ${insights.pulseBars} hourly bars · ${insights.pulseWins} recent wins`,
+      `done=${insights.pulseDone} · ${insights.pulseDots} scatter dots · ${insights.legendPills} legend pills · ${insights.pulseWins} recent wins`,
+    ]);
+
+    // Clicking a scatter legend pill hides its dots, and clicking again restores them.
+    await cdp.clickCenter('.scatter-pill[data-action="done"]');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const hiddenDoneDots = await cdp.evaluate(
+      `[...document.querySelectorAll('.scatter-dot[data-action="done"]')].filter((n) => n.style.display !== 'none').length`,
+    );
+    await cdp.clickCenter('.scatter-pill[data-action="done"]');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const restoredDoneDots = await cdp.evaluate(
+      `[...document.querySelectorAll('.scatter-dot[data-action="done"]')].filter((n) => n.style.display !== 'none').length`,
+    );
+    report.push([
+      "scatter legend pills toggle dot visibility",
+      hiddenDoneDots === 0 && restoredDoneDots === 11,
+      `hidden=${hiddenDoneDots} · restored=${restoredDoneDots}`,
     ]);
 
     // The window switch refetches: the page records the window it drew.

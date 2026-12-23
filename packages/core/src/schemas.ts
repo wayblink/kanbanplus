@@ -18,6 +18,7 @@ export const RelationDirectionSchema = z.enum(RELATION_DIRECTIONS);
 export const ActorSchema = z.object({
   type: ActorTypeSchema,
   name: z.string().min(1, "must not be empty"),
+  model: z.string().trim().min(1).optional(),
 });
 
 /* ------------------------------------------------------------------ *

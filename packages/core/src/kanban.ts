@@ -934,7 +934,12 @@ export class Kanban {
   }
 
   private async emit(event: NewEvent): Promise<MutationResult> {
-    const [stored] = await this.log.append([event]);
+    const model = event.actor.model?.trim();
+    const normalized: NewEvent =
+      model && event.payload.model === undefined
+        ? { ...event, payload: { ...event.payload, model } }
+        : event;
+    const [stored] = await this.log.append([normalized]);
     if (!stored) {
       throw new KanbanError(
         "internal_error",

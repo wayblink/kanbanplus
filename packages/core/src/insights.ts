@@ -99,6 +99,38 @@ export interface RecentWin {
   readonly doneAt: string;
 }
 
+export type ModelFamily = "gemini" | "deepseek" | "gpt" | "claude" | "other";
+
+export interface LiveModelCount {
+  readonly family: ModelFamily;
+  readonly label: string;
+  readonly agents: number;
+  readonly cards: number;
+}
+
+export interface InsightsLive {
+  readonly doing: number;
+  readonly review: number;
+  readonly todo: number;
+  readonly activeAgents: number;
+  readonly models: readonly LiveModelCount[];
+}
+
+export type TransitionAction = "claim" | "review" | "done" | "move";
+
+export interface TransitionPoint {
+  readonly id: number;
+  readonly cardId: number;
+  readonly title: string;
+  readonly project: string | null;
+  readonly from: CardState;
+  readonly to: CardState;
+  readonly action: TransitionAction;
+  readonly actor: string;
+  readonly model: string | null;
+  readonly ts: string;
+}
+
 /** A rolling, elapsed 24-hour snapshot — independent of the day window. */
 export interface InsightsLast24h {
   readonly from: string;
@@ -118,11 +150,15 @@ export interface InsightsLast24h {
     readonly active: number;
   }[];
   readonly recentWins: readonly RecentWin[];
+  /** Chronological state transitions in the rolling 24h window (capped at 400). */
+  readonly transitionsList: readonly TransitionPoint[];
 }
 
 export interface Insights {
   readonly days: number;
   readonly timeZone: string;
+  /** Active project filter for `live` and `last24h`, or null for every project. */
+  readonly project: string | null;
   /** First and last day of the window, inclusive. */
   readonly from: string;
   readonly to: string;
@@ -160,6 +196,8 @@ export interface Insights {
   };
   /** Null when nothing was completed in the window. */
   readonly cycle: CycleTime | null;
+  /** Real-time execution status (doing/review/todo + model-grouped active agents). */
+  readonly live: InsightsLive;
   /** The rolling last 24 hours, unchanged by the 7/30/90-day switch. */
   readonly last24h: InsightsLast24h;
 }
@@ -170,6 +208,8 @@ export interface BuildInsightsOptions {
   readonly days?: number | undefined;
   /** IANA zone, e.g. `Asia/Shanghai`. Defaults to UTC. */
   readonly timeZone?: string | undefined;
+  /** Optional project slug (or `__none__` for untagged) scoping `live` and `last24h`. */
+  readonly project?: string | null | undefined;
   /** Injectable clock — tests should not depend on today. */
   readonly now?: Date | undefined;
 }
@@ -378,9 +418,11 @@ export function buildInsights(options: BuildInsightsOptions): Insights {
     if (date >= previousFrom && date <= previousTo) previousDone += done.size;
   }
 
+  const projectFilter = normalizeProjectFilter(options.project);
   return {
     days,
     timeZone,
+    project: projectFilter,
     from,
     to,
     series,
@@ -394,8 +436,162 @@ export function buildInsights(options: BuildInsightsOptions): Insights {
     },
     aging: ageCards(options.cards, lastMove, now, timeZone),
     cycle: cycleTime(doneInWindow, createdTs),
-    last24h: rolling24h(options.events, options.cards, now, timeZone),
+    live: buildLiveStatus(options.events, options.cards, projectFilter),
+    last24h: rolling24h(
+      options.events,
+      options.cards,
+      now,
+      timeZone,
+      projectFilter,
+    ),
   };
+}
+
+const MODEL_LABELS: Record<ModelFamily, string> = {
+  gemini: "Gemini",
+  deepseek: "DeepSeek",
+  gpt: "GPT",
+  claude: "Claude",
+  other: "Other",
+};
+
+const MODEL_ORDER: readonly ModelFamily[] = [
+  "gemini",
+  "deepseek",
+  "gpt",
+  "claude",
+  "other",
+];
+
+export function classifyModelFamily(
+  model: string | null | undefined,
+  actorName?: string | null,
+): ModelFamily {
+  const probe = `${model ?? ""} ${actorName ?? ""}`.toLowerCase();
+  if (probe.includes("gemini")) return "gemini";
+  if (probe.includes("deepseek")) return "deepseek";
+  if (
+    probe.includes("gpt") ||
+    probe.includes("codex") ||
+    /\bo[134](-|\b)/u.test(probe)
+  ) {
+    return "gpt";
+  }
+  if (probe.includes("claude")) return "claude";
+  return "other";
+}
+
+function normalizeProjectFilter(
+  value: string | null | undefined,
+): string | null {
+  if (value === null || value === undefined) return null;
+  const trimmed = value.trim().toLowerCase();
+  return trimmed === "" ? null : trimmed;
+}
+
+function matchesProject(
+  cardProject: string | null,
+  filter: string | null,
+): boolean {
+  if (filter === null) return true;
+  if (filter === "__none__") return cardProject === null;
+  return cardProject === filter;
+}
+
+function eventModelOf(event: Event): string | null {
+  const fromPayload = event.payload.model;
+  if (typeof fromPayload === "string" && fromPayload.trim() !== "") {
+    return fromPayload.trim();
+  }
+  const fromActor = event.actor.model;
+  if (typeof fromActor === "string" && fromActor.trim() !== "") {
+    return fromActor.trim();
+  }
+  return null;
+}
+
+function buildLiveStatus(
+  sourceEvents: readonly Event[],
+  cards: readonly Card[],
+  projectFilter: string | null,
+): InsightsLive {
+  const scoped = cards.filter((card) =>
+    matchesProject(card.project, projectFilter),
+  );
+  let doing = 0;
+  let review = 0;
+  let todo = 0;
+  for (const card of scoped) {
+    if (card.state === "doing") doing += 1;
+    else if (card.state === "review") review += 1;
+    else if (card.state === "todo") todo += 1;
+  }
+
+  // Track the latest model and actor seen per card so active Doing cards
+  // report real model families when recorded by CLI / /kb-loop / DSH.
+  const latestByCard = new Map<
+    number,
+    { actor: Actor; model: string | null }
+  >();
+  const sorted = [...sourceEvents].sort((a, b) => a.id - b.id);
+  for (const event of sorted) {
+    const model = eventModelOf(event);
+    const prev = latestByCard.get(event.cardId);
+    latestByCard.set(event.cardId, {
+      actor: event.actor,
+      model: model ?? prev?.model ?? null,
+    });
+  }
+
+  const agentsByFamily = new Map<ModelFamily, Set<string>>();
+  const cardsByFamily = new Map<ModelFamily, number>();
+  const activeSet = new Set<string>();
+
+  for (const card of scoped) {
+    if (card.state !== "doing") continue;
+    const latest = latestByCard.get(card.id);
+    const identity = card.assignee ?? latest?.actor.name ?? `card-${card.id}`;
+    const family = classifyModelFamily(latest?.model, identity);
+    activeSet.add(`${family}:${identity}`);
+    const set = agentsByFamily.get(family) ?? new Set<string>();
+    set.add(identity);
+    agentsByFamily.set(family, set);
+    cardsByFamily.set(family, (cardsByFamily.get(family) ?? 0) + 1);
+  }
+
+  const models: LiveModelCount[] = [...agentsByFamily.entries()]
+    .map(([family, set]) => ({
+      family,
+      label: MODEL_LABELS[family],
+      agents: set.size,
+      cards: cardsByFamily.get(family) ?? 0,
+    }))
+    .sort(
+      (a, b) =>
+        b.agents - a.agents ||
+        MODEL_ORDER.indexOf(a.family) - MODEL_ORDER.indexOf(b.family),
+    );
+
+  return {
+    doing,
+    review,
+    todo,
+    activeAgents: activeSet.size,
+    models,
+  };
+}
+
+function classifyTransitionAction(
+  from: CardState,
+  to: CardState,
+  rawAction: unknown,
+): TransitionAction {
+  if (to === "done" || rawAction === "done") return "done";
+  if (to === "review" || rawAction === "review") return "review";
+  if (rawAction === "claim" || (from !== "doing" && to === "doing")) {
+    return "claim";
+  }
+  return "move";
 }
 
 function rolling24h(
@@ -403,6 +599,7 @@ function rolling24h(
   cards: readonly Card[],
   now: Date,
   timeZone: string,
+  projectFilter: string | null = null,
 ): InsightsLast24h {
   const end = now.getTime();
   const start = end - DAY_MS;
@@ -441,6 +638,33 @@ function rolling24h(
   let transitions = 0;
   const projectActive = new Map<string | null, Set<number>>();
   const projectDone = new Map<string | null, Set<number>>();
+  const transitionsList: TransitionPoint[] = [];
+
+  // Fold card project & title across the log so deleted cards keep attribution.
+  const titleByCard = new Map<number, string>();
+  const projectByCard = new Map<number, string | null>();
+  for (const card of cards) {
+    titleByCard.set(card.id, card.title);
+    projectByCard.set(card.id, card.project);
+  }
+  for (const event of sourceEvents) {
+    if (event.type === "card.created") {
+      if (
+        !titleByCard.has(event.cardId) &&
+        typeof event.payload.title === "string"
+      ) {
+        titleByCard.set(event.cardId, event.payload.title);
+      }
+      if (!projectByCard.has(event.cardId)) {
+        projectByCard.set(
+          event.cardId,
+          typeof event.payload.project === "string"
+            ? event.payload.project
+            : null,
+        );
+      }
+    }
+  }
 
   // The daily replay above needs the whole log; this second linear fold is
   // deliberately limited to the 48 hours that can affect this snapshot.
@@ -456,15 +680,21 @@ function rolling24h(
     const bucket = inWindow
       ? hourly[Math.min(23, Math.floor((ts - start) / hourMs))]
       : undefined;
-    const project = currentCards.get(event.cardId)?.project ?? null;
+    const project =
+      currentCards.get(event.cardId)?.project ??
+      projectByCard.get(event.cardId) ??
+      null;
+    const matches = matchesProject(project, projectFilter);
     if (event.type === "card.created") {
       if (inWindow) {
-        created += 1;
-        active.add(event.cardId);
-        if (bucket) bucket.created += 1;
         addProject(projectActive, project, event.cardId);
-        addActor(event.actor, humans, agents);
-      } else {
+        if (matches) {
+          created += 1;
+          active.add(event.cardId);
+          if (bucket) bucket.created += 1;
+          addActor(event.actor, humans, agents);
+        }
+      } else if (matches) {
         previousCreated += 1;
       }
     } else if (event.type === "card.moved") {
@@ -472,16 +702,46 @@ function rolling24h(
       const to = event.payload.to;
       if (from === to) continue;
       if (inWindow) {
-        transitions += 1;
-        active.add(event.cardId);
-        if (bucket) bucket.moved += 1;
         addProject(projectActive, project, event.cardId);
-        addActor(event.actor, humans, agents);
         if (to === "done") {
-          done.set(event.cardId, { ts: event.ts, actor: event.actor.name });
           addProject(projectDone, project, event.cardId);
         }
-      } else {
+        if (matches) {
+          transitions += 1;
+          active.add(event.cardId);
+          if (bucket) bucket.moved += 1;
+          addActor(event.actor, humans, agents);
+          if (to === "done") {
+            done.set(event.cardId, { ts: event.ts, actor: event.actor.name });
+          }
+          if (
+            typeof from === "string" &&
+            typeof to === "string" &&
+            STATES.has(from) &&
+            STATES.has(to)
+          ) {
+            transitionsList.push({
+              id: event.id,
+              cardId: event.cardId,
+              title:
+                currentCards.get(event.cardId)?.title ??
+                titleByCard.get(event.cardId) ??
+                `#${event.cardId}`,
+              project,
+              from: from as CardState,
+              to: to as CardState,
+              action: classifyTransitionAction(
+                from as CardState,
+                to as CardState,
+                event.payload.action,
+              ),
+              actor: event.actor.name,
+              model: eventModelOf(event),
+              ts: event.ts,
+            });
+          }
+        }
+      } else if (matches) {
         if (to === "done") previousDone.set(event.cardId, event.ts);
       }
     }
@@ -547,6 +807,7 @@ function rolling24h(
     hourly,
     projects,
     recentWins,
+    transitionsList: transitionsList.slice(-400),
   };
 }
 

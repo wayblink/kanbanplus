@@ -297,6 +297,7 @@ global flags:
   --pg-url <url>     postgres connection (or UKB_PG_URL / DATABASE_URL)
   --agent <name>     who you are (default: the machine's owner, see config)
   --agent-type <t>   human (default) | agent
+  --model <id>       optional model identifier (or UKB_MODEL) for agent attribution
 
 config: ~/.config/ukb/config.json — one file for the CLI, the MCP server,
   kb web and the Pi panel. It carries owner (override with UKB_OWNER), agent,
@@ -477,21 +478,30 @@ export async function runCommand(
                 done: board.done.map(briefCard),
               }
             : board;
+          let telemetry:
+            | {
+                live: ReturnType<typeof buildInsights>["live"];
+                last24h: ReturnType<typeof buildInsights>["last24h"];
+              }
+            | undefined;
+          if (
+            flagBoolean(parsed.flags, "pulse") &&
+            kanban.events !== undefined
+          ) {
+            const summary = buildInsights({
+              events: await kanban.events(),
+              cards: await kanban.cards(),
+              days: 1,
+              timeZone: flagString(parsed.flags, "tz") ?? "UTC",
+              project: flagString(parsed.flags, "project"),
+            });
+            telemetry = { live: summary.live, last24h: summary.last24h };
+          }
           io.stdout(
             JSON.stringify({
               ...snapshot,
               projects: await kanban.projects(),
-              ...(flagBoolean(parsed.flags, "pulse") &&
-              kanban.events !== undefined
-                ? {
-                    last24h: buildInsights({
-                      events: await kanban.events!(),
-                      cards: await kanban.cards(),
-                      days: 1,
-                      timeZone: flagString(parsed.flags, "tz") ?? "UTC",
-                    }).last24h,
-                  }
-                : {}),
+              ...(telemetry ?? {}),
             }),
           );
           return 0;

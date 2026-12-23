@@ -2209,57 +2209,184 @@ window.__ModuleLoader__.load({
             )
           : null,
         board?.last24h
-          ? h(
-              "div",
-              {
-                style: {
-                  display: "grid",
-                  gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-                  gap: 6,
-                  padding: "10px 14px",
-                  borderBottom: `1px solid ${T.border1}`,
-                  background: T.layer1,
+          ? (() => {
+              // Project-aware live + 24h two-row mini-cockpit for the sidebar.
+              const liveDoing = filtered
+                ? filtered.doing.length
+                : (board.live?.doing ?? board.doing?.length ?? 0);
+              const liveReview = filtered
+                ? filtered.review.length
+                : (board.live?.review ?? board.review?.length ?? 0);
+              const liveAgents = project
+                ? new Set(
+                    (filtered?.doing ?? [])
+                      .map((c) => c.assignee)
+                      .filter(Boolean),
+                  ).size
+                : (board.live?.activeAgents ?? 0);
+              const scopedProj =
+                project && Array.isArray(board.last24h.projects)
+                  ? board.last24h.projects.find((p) => p.project === project)
+                  : null;
+              const done24 = scopedProj ? scopedProj.done : board.last24h.done;
+              const moved24 = scopedProj
+                ? scopedProj.active
+                : board.last24h.activeCards;
+              const net24 = board.last24h.net;
+              const models =
+                !project && Array.isArray(board.live?.models)
+                  ? board.live.models.slice(0, 4)
+                  : [];
+              return h(
+                "div",
+                {
+                  style: {
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                    padding: "10px 14px",
+                    borderBottom: `1px solid ${T.border1}`,
+                    background:
+                      "linear-gradient(135deg, #0d1323 0%, #090e1a 100%)",
+                    color: "#f8fafc",
+                  },
                 },
-              },
-              ...[
-                ["24h ✓", board.last24h.done],
-                [
-                  "NET",
-                  board.last24h.net > 0
-                    ? `+${board.last24h.net}`
-                    : board.last24h.net,
-                ],
-                ["MOVED", board.last24h.activeCards],
-                [
-                  "ACTIVE",
-                  board.last24h.actors.humans + board.last24h.actors.agents,
-                ],
-              ].map(([label, value]) =>
                 h(
                   "div",
-                  { key: label, style: { minWidth: 0 } },
-                  h(
-                    "div",
-                    {
-                      style: { color: T.text3, fontSize: 9.5, fontWeight: 600 },
+                  {
+                    style: {
+                      display: "grid",
+                      gridTemplateColumns: "1.4fr 1fr 1fr",
+                      gap: 6,
                     },
-                    label,
-                  ),
-                  h(
-                    "div",
-                    {
-                      style: {
-                        color: label === "24h ✓" ? "var(--col-done)" : T.text,
-                        fontSize: 18,
-                        fontWeight: 700,
-                        fontVariantNumeric: "tabular-nums",
+                  },
+                  ...[
+                    ["LIVE AGENTS", liveAgents, "#a5b4fc"],
+                    ["DOING", liveDoing, "#38bdf8"],
+                    ["REVIEW", liveReview, "#c4b5fd"],
+                  ].map(([label, value, color]) =>
+                    h(
+                      "div",
+                      {
+                        key: label,
+                        style: {
+                          padding: "6px 8px",
+                          borderRadius: 8,
+                          background: "rgba(255,255,255,0.05)",
+                          border: "1px solid rgba(148,163,184,0.16)",
+                        },
                       },
-                    },
-                    String(value),
+                      h(
+                        "div",
+                        {
+                          style: {
+                            color: "#94a3b8",
+                            fontSize: 9,
+                            fontWeight: 700,
+                            letterSpacing: "0.05em",
+                          },
+                        },
+                        label,
+                      ),
+                      h(
+                        "div",
+                        {
+                          style: {
+                            color,
+                            fontSize: 17,
+                            fontWeight: 800,
+                            fontVariantNumeric: "tabular-nums",
+                          },
+                        },
+                        String(value),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            )
+                models.length > 0
+                  ? h(
+                      "div",
+                      {
+                        style: {
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: 5,
+                        },
+                      },
+                      ...models.map((m) =>
+                        h(
+                          "span",
+                          {
+                            key: m.family,
+                            style: {
+                              fontSize: 10.5,
+                              fontWeight: 600,
+                              padding: "2px 7px",
+                              borderRadius: 999,
+                              background: "rgba(255,255,255,0.07)",
+                              border: "1px solid rgba(148,163,184,0.22)",
+                              color: "#e2e8f0",
+                            },
+                          },
+                          `${m.label} ${m.agents}`,
+                        ),
+                      ),
+                    )
+                  : null,
+                h(
+                  "div",
+                  {
+                    style: {
+                      display: "grid",
+                      gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+                      gap: 6,
+                    },
+                  },
+                  ...[
+                    ["24h ✓", done24, "#34d399"],
+                    [
+                      "NET",
+                      net24 > 0 ? `+${net24}` : net24,
+                      net24 > 0 ? "#34d399" : "#f8fafc",
+                    ],
+                    ["MOVED", moved24, "#f8fafc"],
+                    [
+                      "ACTIVE",
+                      board.last24h.actors.humans + board.last24h.actors.agents,
+                      "#f8fafc",
+                    ],
+                  ].map(([label, value, color]) =>
+                    h(
+                      "div",
+                      { key: label, style: { minWidth: 0 } },
+                      h(
+                        "div",
+                        {
+                          style: {
+                            color: "#94a3b8",
+                            fontSize: 9,
+                            fontWeight: 600,
+                          },
+                        },
+                        label,
+                      ),
+                      h(
+                        "div",
+                        {
+                          style: {
+                            color,
+                            fontSize: 15,
+                            fontWeight: 750,
+                            fontVariantNumeric: "tabular-nums",
+                          },
+                        },
+                        String(value),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            })()
           : null,
         status === "loading"
           ? h(

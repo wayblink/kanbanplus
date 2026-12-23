@@ -148,6 +148,154 @@ describe("buildInsights", () => {
     expect(insights.last24h.actors).toEqual({ humans: 0, agents: 1 });
   });
 
+  it("computes live status with model-grouped active agents and 24h transition points", () => {
+    const dev1: Actor = { type: "agent", name: "dev-1" };
+    const dev2: Actor = { type: "agent", name: "dev-2" };
+    const rev1: Actor = { type: "agent", name: "rev-1" };
+    const events: Event[] = [
+      { ...created("2026-10-19T08:00:00.000Z", 10), actor: dev1 },
+      {
+        ...moved("2026-10-19T08:30:00.000Z", 10, "todo", "doing"),
+        actor: dev1,
+        payload: {
+          from: "todo",
+          to: "doing",
+          action: "claim",
+          model: "step-sys-anthropic/deepseek-v4.1-flash-working",
+        },
+      },
+      { ...created("2026-10-19T09:00:00.000Z", 11), actor: dev2 },
+      {
+        ...moved("2026-10-19T09:15:00.000Z", 11, "todo", "doing"),
+        actor: dev2,
+        payload: {
+          from: "todo",
+          to: "doing",
+          action: "claim",
+          model: "step-sys-gemini/gemini-4-neon-working",
+        },
+      },
+      { ...created("2026-10-19T10:00:00.000Z", 12), actor: rev1 },
+      {
+        ...moved("2026-10-19T10:30:00.000Z", 12, "todo", "review"),
+        actor: rev1,
+        payload: {
+          from: "todo",
+          to: "review",
+          action: "review",
+          model: "step-sys-responses/gpt-6.2-sol-working",
+        },
+      },
+      {
+        ...moved("2026-10-19T11:00:00.000Z", 12, "review", "done"),
+        actor: rev1,
+        payload: {
+          from: "review",
+          to: "done",
+          action: "done",
+          model: "step-sys-responses/gpt-6.2-sol-working",
+        },
+      },
+    ];
+    const insights = buildInsights({
+      events,
+      cards: [
+        card({
+          id: 10,
+          title: "Auth token",
+          state: "doing",
+          project: "web",
+          assignee: "dev-1",
+        }),
+        card({
+          id: 11,
+          title: "Index tune",
+          state: "doing",
+          project: "api",
+          assignee: "dev-2",
+        }),
+        card({
+          id: 12,
+          title: "Review fix",
+          state: "done",
+          project: "web",
+          assignee: "rev-1",
+        }),
+        card({ id: 13, title: "Queued work", state: "todo", project: "web" }),
+      ],
+      days: 7,
+      now: NOW,
+    });
+
+    expect(insights.live).toMatchObject({
+      doing: 2,
+      review: 0,
+      todo: 1,
+      activeAgents: 2,
+    });
+    expect(insights.live.models).toEqual([
+      { family: "gemini", label: "Gemini", agents: 1, cards: 1 },
+      { family: "deepseek", label: "DeepSeek", agents: 1, cards: 1 },
+    ]);
+    expect(insights.last24h.transitionsList).toHaveLength(4);
+    expect(insights.last24h.transitionsList[3]).toMatchObject({
+      cardId: 12,
+      title: "Review fix",
+      project: "web",
+      from: "review",
+      to: "done",
+      action: "done",
+      actor: "rev-1",
+      model: "step-sys-responses/gpt-6.2-sol-working",
+    });
+
+    // Project filter narrows live + last24h while keeping full project list
+    const webOnly = buildInsights({
+      events,
+      cards: [
+        card({
+          id: 10,
+          title: "Auth token",
+          state: "doing",
+          project: "web",
+          assignee: "dev-1",
+        }),
+        card({
+          id: 11,
+          title: "Index tune",
+          state: "doing",
+          project: "api",
+          assignee: "dev-2",
+        }),
+        card({
+          id: 12,
+          title: "Review fix",
+          state: "done",
+          project: "web",
+          assignee: "rev-1",
+        }),
+        card({ id: 13, title: "Queued work", state: "todo", project: "web" }),
+      ],
+      days: 7,
+      project: "web",
+      now: NOW,
+    });
+    expect(webOnly.project).toBe("web");
+    expect(webOnly.live.doing).toBe(1);
+    expect(webOnly.live.activeAgents).toBe(1);
+    expect(webOnly.live.models).toEqual([
+      { family: "deepseek", label: "DeepSeek", agents: 1, cards: 1 },
+    ]);
+    expect(webOnly.last24h.done).toBe(1);
+    expect(
+      webOnly.last24h.transitionsList.every((t) => t.project === "web"),
+    ).toBe(true);
+    expect(webOnly.projects.map((p) => p.project).sort()).toEqual([
+      "api",
+      "web",
+    ]);
+  });
+
   it("returns one dense day per day of the window, zero-filled", () => {
     const insights = buildInsights({
       events: [],

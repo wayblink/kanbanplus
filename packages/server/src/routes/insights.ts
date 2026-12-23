@@ -20,11 +20,17 @@ import type { RequestContext } from "../router.js";
 export async function getInsights(ctx: RequestContext): Promise<void> {
   const days = parseDays(ctx);
   const timeZone = parseTimeZone(ctx);
+  const rawProject = ctx.query.get("project");
+  const project =
+    rawProject === null || rawProject.trim() === ""
+      ? null
+      : rawProject.trim().toLowerCase();
   const insights = buildInsights({
     events: await ctx.kanban.events(),
     cards: await ctx.kanban.cards(),
     days,
     timeZone,
+    project,
   });
   sendJson(ctx.res, 200, insights);
 }

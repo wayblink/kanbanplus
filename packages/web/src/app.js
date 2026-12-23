@@ -803,33 +803,53 @@ export const I18N = {
     "insights.empty": "No cards yet.",
     "insights.chartThroughput": "Throughput over time",
     "insights.chartFlow": "Cumulative flow over time",
-    "insights.pulseTitle": "过去 24 小时战果",
+    "insights.pulseTitle": "Live Command Center · 24h Pulse",
     "insights.pulseLead":
-      "滚动 24 小时的真实交付与推进，不随上方时间范围切换。",
-    "insights.pulseDone": "已完成",
-    "insights.pulseNet": "净清库",
-    "insights.pulseMomentum": "推进流转",
-    "insights.pulseActors": "活跃执行者",
-    "insights.pulsePrevious": "较前 24h",
-    "insights.pulseFresh": "新一轮冲刺",
-    "insights.pulseBalanced": "收支平衡",
-    "insights.pulseExpanded": "扩容 {n}",
-    "insights.pulseCards": "{n} 张卡参与",
-    "insights.pulseTransitions": "{n} 次状态推进",
-    "insights.pulsePeople": "{humans} 人 · {agents} Agent",
-    "insights.pulseChart": "逐小时交付脉搏",
-    "insights.pulseActivity": "推进 / 新建",
-    "insights.pulseCompleted": "完成",
-    "insights.pulsePeak": "高峰 {hour} · 完成 {n}",
-    "insights.pulseProjects": "分项目战果",
-    "insights.pulseRecent": "刚交付的卡片",
-    "insights.pulseMore": "还有 {n} 张完成卡片，可在看板 Done 列查看。",
-    "insights.pulseQuiet": "过去 24 小时看板很安静。",
+      "Row 1 shows live execution; Row 2 shows rolling 24h output — both obey the project filter.",
+    "insights.liveRow": "Live status · NOW",
+    "insights.row24h": "Past 24 hours · ROLLING 24H",
+    "insights.liveAgents": "Active Agents",
+    "insights.liveAgentsNote": "{n} model families active",
+    "insights.liveAgentsIdle": "No cards currently in Doing",
+    "insights.liveRunning": "LIVE",
+    "insights.liveDoing": "In Progress",
+    "insights.liveDoingNote": "Cards currently claimed",
+    "insights.liveReview": "Awaiting Review",
+    "insights.liveReviewNote": "Waiting at the review gate",
+    "insights.liveTodo": "Ready Queue",
+    "insights.liveTodoNote": "Todo cards ready to claim",
+    "insights.modelOther": "Other",
+    "insights.pulseDone": "24h Completed",
+    "insights.pulseNet": "Net Cleared",
+    "insights.pulseMomentum": "Momentum",
+    "insights.pulseActors": "24h Contributors",
+    "insights.pulsePrevious": "vs prev 24h",
+    "insights.pulseFresh": "Fresh sprint",
+    "insights.pulseBalanced": "Balanced",
+    "insights.pulseExpanded": "+{n} scope",
+    "insights.pulseCards": "{n} cards",
+    "insights.pulseTransitions": "{n} transitions",
+    "insights.pulsePeople": "{humans} human · {agents} agents",
+    "insights.pulseChart": "24h State Transition Starfield",
+    "insights.pulseScatterHint":
+      "Click legend pills to toggle · Hover any dot for card & transition details",
+    "insights.pulseScatterEmpty":
+      "No state transitions recorded in the last 24 hours.",
+    "insights.actionClaim": "Claim",
+    "insights.actionReview": "Review",
+    "insights.actionDone": "Done",
+    "insights.actionMove": "Other moves",
+    "insights.pulseProjects": "24h by Project",
+    "insights.pulseProjectsLead":
+      "Click a project row to scope the command center and scatter plot.",
+    "insights.pulseRecent": "Recent Wins (Latest 8)",
+    "insights.pulseRecentLead":
+      "Completed in the last 24 hours and still Done — click to inspect.",
+    "insights.pulseMore": "{n} more completed cards in the Done column.",
+    "insights.pulseQuiet": "The board was quiet over the last 24 hours.",
     "insights.pulsePush":
-      "过去 24 小时推进了 {n} 张卡，还没有卡片到达完成列——继续推一把！",
-    "insights.pulseHour":
-      "{hour} · 完成 {done} · 新建 {created} · 推进 {moved}",
-    "insights.pulseNow": "现在",
+      "{n} cards moved in the last 24 hours but none reached Done yet — keep pushing!",
+    "insights.pulseNow": "Now",
     "events.title": "Events",
     "events.project": "Project",
     "events.anyProject": "all projects",
@@ -1034,33 +1054,52 @@ export const I18N = {
     "insights.empty": "还没有卡片。",
     "insights.chartThroughput": "吞吐趋势",
     "insights.chartFlow": "累积流趋势",
-    "insights.pulseTitle": "Past 24 Hours",
+    "insights.pulseTitle": "实时指挥台 · 24h 战果",
     "insights.pulseLead":
-      "A rolling snapshot of delivery and momentum, independent of the window above.",
-    "insights.pulseDone": "Completed",
-    "insights.pulseNet": "Net cleared",
-    "insights.pulseMomentum": "Momentum",
-    "insights.pulseActors": "Active contributors",
-    "insights.pulsePrevious": "vs previous 24h",
-    "insights.pulseFresh": "Fresh sprint",
-    "insights.pulseBalanced": "Balanced",
-    "insights.pulseExpanded": "+{n} scope",
-    "insights.pulseCards": "{n} cards moved",
-    "insights.pulseTransitions": "{n} state transitions",
-    "insights.pulsePeople": "{humans} people · {agents} agents",
-    "insights.pulseChart": "Hourly delivery pulse",
-    "insights.pulseActivity": "Activity",
-    "insights.pulseCompleted": "Completed",
-    "insights.pulsePeak": "Peak {hour} · {n} done",
-    "insights.pulseProjects": "By project",
-    "insights.pulseRecent": "Recent wins",
-    "insights.pulseMore": "{n} more completed cards are in the Done column.",
-    "insights.pulseQuiet": "The board was quiet over the last 24 hours.",
+      "第 1 行看此刻实时态势，第 2 行看过去 24 小时统计，统一受项目筛选控制。",
+    "insights.liveRow": "实时状态 · LIVE NOW",
+    "insights.row24h": "过去 24 小时统计 · ROLLING 24H",
+    "insights.liveAgents": "活跃 Agent",
+    "insights.liveAgentsNote": "{n} 类模型协同中",
+    "insights.liveAgentsIdle": "当前暂无 Doing 执行中的卡片",
+    "insights.liveRunning": "运行中",
+    "insights.liveDoing": "在执行卡片",
+    "insights.liveDoingNote": "当前已认领推进中",
+    "insights.liveReview": "等待审查",
+    "insights.liveReviewNote": "等待独立 Review 门禁",
+    "insights.liveTodo": "待办队列",
+    "insights.liveTodoNote": "就绪可补位认领",
+    "insights.modelOther": "其他",
+    "insights.pulseDone": "24h 已完成",
+    "insights.pulseNet": "净清库",
+    "insights.pulseMomentum": "推进流转",
+    "insights.pulseActors": "24h 活跃执行者",
+    "insights.pulsePrevious": "较前 24h",
+    "insights.pulseFresh": "新一轮冲刺",
+    "insights.pulseBalanced": "收支平衡",
+    "insights.pulseExpanded": "扩容 {n}",
+    "insights.pulseCards": "{n} 张卡",
+    "insights.pulseTransitions": "{n} 次状态转移",
+    "insights.pulsePeople": "{humans} 人 · {agents} Agent",
+    "insights.pulseChart": "24h 状态转移星图",
+    "insights.pulseScatterHint":
+      "点击左上角胶囊开关类型 · 悬停散点查看卡片详情",
+    "insights.pulseScatterEmpty": "过去 24 小时暂无状态转移记录。",
+    "insights.actionClaim": "认领",
+    "insights.actionReview": "提审",
+    "insights.actionDone": "完成",
+    "insights.actionMove": "其他流转",
+    "insights.pulseProjects": "分项目 24h 战果",
+    "insights.pulseProjectsLead":
+      "点击任意项目行，指挥台与状态转移星图同步切换至该项目。",
+    "insights.pulseRecent": "刚交付的卡片（最新 8 张）",
+    "insights.pulseRecentLead":
+      "过去 24 小时内完成且当前仍在 Done 列，点击直达卡片详情。",
+    "insights.pulseMore": "还有 {n} 张完成卡片，可在看板 Done 列查看。",
+    "insights.pulseQuiet": "过去 24 小时看板很安静。",
     "insights.pulsePush":
-      "{n} cards moved in the last 24 hours but none reached Done yet — keep going!",
-    "insights.pulseHour":
-      "{hour} · {done} done · {created} created · {moved} moved",
-    "insights.pulseNow": "Now",
+      "过去 24 小时推进了 {n} 张卡，还没有卡片到达完成列——继续推一把！",
+    "insights.pulseNow": "现在",
     "events.title": "事件",
     "events.project": "项目",
     "events.anyProject": "全部项目",
@@ -2018,6 +2057,10 @@ function startApp() {
       error: null,
       days: 30,
       project: "",
+      /** Project filter for the top live + 24h command center (`""` = all). */
+      pulseProject: "",
+      /** Hidden action categories in the 24h state transition scatter plot. */
+      hiddenActions: new Set(),
     },
   };
 
@@ -4014,7 +4057,11 @@ function startApp() {
    */
   function insightsUrl() {
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    return `/api/insights?days=${state.insights.days}&tz=${encodeURIComponent(timeZone)}`;
+    const project = state.insights.pulseProject;
+    const projectParam = project
+      ? `&project=${encodeURIComponent(project)}`
+      : "";
+    return `/api/insights?days=${state.insights.days}&tz=${encodeURIComponent(timeZone)}${projectParam}`;
   }
 
   async function loadInsights({ quiet = false } = {}) {
@@ -4208,28 +4255,171 @@ function startApp() {
     return panel;
   }
 
+  const MODEL_LOGOS = {
+    gemini:
+      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><defs><linearGradient id="kp-gm" x1="0" y1="0" x2="24" y2="24"><stop offset="0%" stop-color="#60a5fa"/><stop offset="50%" stop-color="#a78bfa"/><stop offset="100%" stop-color="#f472b6"/></linearGradient></defs><path d="M12 2C12 8.2 15.8 12 22 12C15.8 12 12 15.8 12 22C12 15.8 8.2 12 2 12C8.2 12 12 8.2 12 2Z" fill="url(#kp-gm)"/></svg>',
+    deepseek:
+      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19.8 9.2c-.8-.3-1.8-.1-2.5.4-.7-2.6-3-4.6-6-4.6-3.7 0-6.5 2.9-6.5 6.6 0 3.7 2.8 6.4 6.9 6.4 3.4 0 6.2-1.9 7.3-4.7.9-.3 1.8-1 2.2-2 .3-.8-.5-1.7-1.4-2.1Z" fill="#4d6bfe"/><circle cx="10.2" cy="10.6" r="1.35" fill="#fff"/><path d="M6.2 13.8c1.3 1.4 3.3 2 5.4 1.6" stroke="#93c5fd" stroke-width="1.4" stroke-linecap="round"/></svg>',
+    gpt: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.2v5.2M19.6 7.6l-4.5 2.6M19.6 16.4l-4.5-2.6M12 20.8v-5.2M4.4 16.4l4.5-2.6M4.4 7.6l4.5 2.6"/><circle cx="12" cy="12" r="8.6" stroke-dasharray="6 4" opacity="0.65"/></svg>',
+    claude:
+      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg>',
+    other:
+      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="#94a3b8"/></svg>',
+  };
+
+  const SCATTER_ACTIONS = [
+    { key: "claim", labelKey: "insights.actionClaim", color: "#38bdf8" },
+    { key: "review", labelKey: "insights.actionReview", color: "#a78bfa" },
+    { key: "done", labelKey: "insights.actionDone", color: "#34d399" },
+    { key: "move", labelKey: "insights.actionMove", color: "#fbbf24" },
+  ];
+
   function insightsPulsePanel(data) {
     const pulse = data.last24h;
-    if (!pulse || !Array.isArray(pulse.hourly))
-      return document.createComment("pulse");
-    const panel = panelEl(t("insights.pulseTitle"), t("insights.pulseLead"));
-    panel.classList.add("panel-pulse24h");
-    const delta = pulse.done - pulse.previous.done;
-    const stats = insightEl("div", "pulse-stats");
-    const cards = [
+    if (!pulse) return document.createComment("pulse");
+    const live = data.live ?? {
+      doing: data.states?.doing ?? 0,
+      review: data.states?.review ?? 0,
+      todo: data.states?.todo ?? 0,
+      activeAgents: 0,
+      models: [],
+    };
+
+    const wrapper = insightEl("div", "cockpit-wrap");
+    const cockpit = insightEl("section", "panel panel-pulse24h cockpit");
+
+    // Cockpit Header: live pulsing indicator + title + unified project selector
+    const head = insightEl("div", "cockpit-head");
+    const titleWrap = insightEl("div", "cockpit-title");
+    titleWrap.append(
+      insightEl("span", "cockpit-live-dot"),
+      insightEl("h2", "cockpit-heading", t("insights.pulseTitle")),
+      insightEl("span", "cockpit-sub", t("insights.pulseLead")),
+    );
+    const controls = insightEl("div", "cockpit-controls");
+    controls.append(
+      pulseProjectSelect(data.projects ?? []),
+      insightEl("span", "cockpit-live-pill", "LIVE · SSE"),
+    );
+    head.append(titleWrap, controls);
+    cockpit.append(head);
+
+    // Row 1: Live Status (Active Agents FIRST!)
+    const row1 = insightEl("div", "cockpit-row-block");
+    const tag1 = insightEl("div", "cockpit-row-tag");
+    const dot1 = insightEl("i");
+    dot1.style.background = "#34d399";
+    tag1.append(dot1, document.createTextNode(t("insights.liveRow")));
+    const liveGrid = insightEl("div", "cockpit-row-live");
+
+    // Card 1: Active Agents grouped by model logos
+    const agentCard = insightEl("div", "pulse-stat hero-agents");
+    const agentTop = insightEl("div", "pulse-stat-top");
+    agentTop.append(
+      insightEl("span", "pulse-stat-label", t("insights.liveAgents")),
+      insightEl("span", "pulse-pill emerald", t("insights.liveRunning")),
+    );
+    const agentBody = insightEl("div", "agents-layout");
+    const agentLeft = insightEl("div", "agents-summary");
+    agentLeft.append(
+      insightEl("strong", "pulse-stat-value", String(live.activeAgents)),
+      insightEl(
+        "span",
+        "pulse-stat-note",
+        live.activeAgents > 0
+          ? t("insights.liveAgentsNote", { n: live.models.length })
+          : t("insights.liveAgentsIdle"),
+      ),
+    );
+    const modelGrid = insightEl("div", "model-pills");
+    for (const item of live.models) {
+      const chip = insightEl("span", "model-pill");
+      const mdot = insightEl("span", "model-dot");
+      const icon = insightEl("span", "model-icon");
+      icon.innerHTML = MODEL_LOGOS[item.family] ?? MODEL_LOGOS.other;
+      const label =
+        item.family === "other" ? t("insights.modelOther") : item.label;
+      chip.append(
+        mdot,
+        icon,
+        insightEl("span", "model-name", label),
+        insightEl("strong", "model-count", String(item.agents)),
+      );
+      modelGrid.append(chip);
+    }
+    agentBody.append(agentLeft, modelGrid);
+    agentCard.append(agentTop, agentBody);
+    liveGrid.append(agentCard);
+
+    for (const item of [
       {
-        key: "done",
+        cls: "sky",
+        badge: "DOING",
+        badgeCls: "sky",
+        label: t("insights.liveDoing"),
+        value: live.doing,
+        note: t("insights.liveDoingNote"),
+      },
+      {
+        cls: "violet",
+        badge: "REVIEW",
+        badgeCls: "violet",
+        label: t("insights.liveReview"),
+        value: live.review,
+        note: t("insights.liveReviewNote"),
+      },
+      {
+        cls: "",
+        badge: null,
+        badgeCls: "",
+        label: t("insights.liveTodo"),
+        value: live.todo,
+        note: t("insights.liveTodoNote"),
+      },
+    ]) {
+      const tile = insightEl("div", "pulse-stat");
+      const top = insightEl("div", "pulse-stat-top");
+      top.append(insightEl("span", "pulse-stat-label", item.label));
+      if (item.badge) {
+        top.append(
+          insightEl("span", `pulse-pill ${item.badgeCls}`, item.badge),
+        );
+      }
+      tile.append(
+        top,
+        insightEl("strong", `pulse-stat-value ${item.cls}`, String(item.value)),
+        insightEl("span", "pulse-stat-note", item.note),
+      );
+      liveGrid.append(tile);
+    }
+    row1.append(tag1, liveGrid);
+    cockpit.append(row1);
+
+    // Row 2: Rolling 24h Stats
+    const row2 = insightEl("div", "cockpit-row-block");
+    const tag2 = insightEl("div", "cockpit-row-tag");
+    const dot2 = insightEl("i");
+    dot2.style.background = "#38bdf8";
+    tag2.append(dot2, document.createTextNode(t("insights.row24h")));
+    const row24 = insightEl("div", "cockpit-row-24h");
+    const delta = pulse.done - pulse.previous.done;
+    const row24Cards = [
+      {
+        key: "done hero-done",
+        valCls: "emerald",
         label: t("insights.pulseDone"),
-        value: pulse.done,
-        note:
+        badge:
           pulse.previous.done === 0 && pulse.done > 0
             ? t("insights.pulseFresh")
-            : `${t("insights.pulsePrevious")} ${signed(delta)}`,
-        tone: delta > 0 || pulse.previous.done === 0 ? "up" : "",
+            : `${signed(delta)} ${t("insights.pulsePrevious")}`,
+        value: pulse.done,
+        note: `${t("insights.pulseDone")} ${pulse.done} · ${t("insights.createdSeries")} ${pulse.created}`,
       },
       {
         key: "net",
+        valCls: pulse.net > 0 ? "emerald" : "",
         label: t("insights.pulseNet"),
+        badge: null,
         value: pulse.net > 0 ? `+${pulse.net}` : pulse.net,
         note:
           pulse.net > 0
@@ -4237,97 +4427,106 @@ function startApp() {
             : pulse.net === 0
               ? t("insights.pulseBalanced")
               : t("insights.pulseExpanded", { n: Math.abs(pulse.net) }),
-        tone: pulse.net > 0 ? "up" : "",
       },
       {
         key: "momentum",
+        valCls: "",
         label: t("insights.pulseMomentum"),
+        badge: null,
         value: pulse.activeCards,
         note: `${t("insights.pulseCards", { n: pulse.activeCards })} · ${t("insights.pulseTransitions", { n: pulse.transitions })}`,
       },
       {
         key: "actors",
+        valCls: "",
         label: t("insights.pulseActors"),
+        badge: null,
         value: pulse.actors.humans + pulse.actors.agents,
         note: t("insights.pulsePeople", pulse.actors),
       },
     ];
-    for (const item of cards) {
-      const tile = insightEl(
-        "div",
-        `pulse-stat ${item.key} ${item.tone ?? ""}`,
-      );
+    for (const item of row24Cards) {
+      const tile = insightEl("div", `pulse-stat ${item.key}`);
+      const top = insightEl("div", "pulse-stat-top");
+      top.append(insightEl("span", "pulse-stat-label", item.label));
+      if (item.badge) {
+        top.append(insightEl("span", "pulse-pill emerald", item.badge));
+      }
       tile.append(
-        insightEl("span", "pulse-stat-label", item.label),
-        insightEl("strong", "pulse-stat-value", String(item.value)),
+        top,
+        insightEl(
+          "strong",
+          `pulse-stat-value ${item.valCls}`,
+          String(item.value),
+        ),
         insightEl("span", "pulse-stat-note", item.note),
       );
-      stats.append(tile);
+      row24.append(tile);
     }
-    panel.append(stats);
+    row2.append(tag2, row24);
+    cockpit.append(row2);
 
-    const chartHead = insightEl("div", "pulse-chart-head");
-    chartHead.append(insightEl("h3", null, t("insights.pulseChart")));
-    const legend = insightEl("div", "chart-legend");
-    for (const [label, color] of [
-      [t("insights.pulseActivity"), "var(--border)"],
-      [t("insights.pulseCompleted"), "var(--col-done)"],
-    ]) {
-      const item = insightEl("span", "legend-item");
-      const swatch = insightEl("i", "legend-swatch");
-      swatch.style.background = color;
-      item.append(swatch, document.createTextNode(label));
-      legend.append(item);
-    }
-    chartHead.append(legend);
-    if (pulse.peakHour) {
-      chartHead.append(
+    // Single-Axis State Transition Scatter Starfield
+    cockpit.append(pulseScatterBox(pulse));
+    wrapper.append(cockpit);
+
+    // Bottom 2-column breakdown (24h by Project + Recent Wins)
+    const bottom = insightEl("div", "cockpit-bottom");
+
+    const projPanel = insightEl("section", "light-subpanel");
+    projPanel.append(
+      insightEl("h3", "subpanel-title", t("insights.pulseProjects")),
+      insightEl("p", "subpanel-lead", t("insights.pulseProjectsLead")),
+    );
+    const projBars = insightEl("div", "pulse-proj-bars");
+    const maxProjDone = Math.max(
+      1,
+      ...(pulse.projects ?? []).map((p) => p.done),
+    );
+    for (const project of pulse.projects ?? []) {
+      const slug = project.project === null ? "__none__" : project.project;
+      const active = state.insights.pulseProject === slug;
+      const btn = insightEl(
+        "button",
+        `pulse-proj-row${active ? " active" : ""}`,
+      );
+      btn.type = "button";
+      btn.addEventListener("click", () => {
+        state.insights.pulseProject = active ? "" : slug;
+        void loadInsights();
+      });
+      const phead = insightEl("div", "pulse-proj-head");
+      phead.append(
         insightEl(
           "span",
-          "pulse-peak",
-          t("insights.pulsePeak", {
-            hour: pulse.peakHour.label,
-            n: pulse.peakHour.done,
-          }),
+          "pulse-proj-name",
+          project.project ?? t("insights.noProject"),
+        ),
+        insightEl(
+          "span",
+          "pulse-proj-nums",
+          `${t("insights.actionDone")} ${project.done} · ${t("insights.pulseCards", { n: project.active })}`,
         ),
       );
+      const track = insightEl("div", "pulse-proj-track");
+      const fill = insightEl("div", "pulse-proj-fill");
+      fill.style.width = `${project.done > 0 ? Math.max(6, Math.round((project.done / maxProjDone) * 100)) : 0}%`;
+      track.append(fill);
+      btn.append(phead, track);
+      projBars.append(btn);
     }
-    panel.append(chartHead, pulseChart(pulse.hourly));
-
-    if (pulse.projects.length > 0) {
-      const projects = insightEl("div", "pulse-projects");
-      projects.append(insightEl("h3", null, t("insights.pulseProjects")));
-      const row = insightEl("div", "pulse-project-list");
-      for (const project of pulse.projects) {
-        const link = insightEl("a", "pulse-project");
-        link.href = `#/board${project.project === null ? "" : `?project=${encodeURIComponent(project.project)}`}`;
-        link.append(
-          insightEl(
-            "span",
-            "pulse-project-name",
-            project.project ?? t("insights.noProject"),
-          ),
-          insightEl(
-            "span",
-            "pulse-project-done",
-            `${t("insights.pulseDone")} ${project.done}`,
-          ),
-          insightEl(
-            "span",
-            "pulse-project-active",
-            `${t("insights.pulseCards", { n: project.active })}`,
-          ),
-        );
-        row.append(link);
-      }
-      projects.append(row);
-      panel.append(projects);
+    if ((pulse.projects ?? []).length === 0) {
+      projBars.append(insightEl("p", "pulse-empty", t("insights.pulseQuiet")));
     }
+    projPanel.append(projBars);
 
-    const recent = insightEl("div", "pulse-recent");
-    recent.append(insightEl("h3", null, t("insights.pulseRecent")));
+    const recentPanel = insightEl("section", "light-subpanel");
+    recentPanel.append(
+      insightEl("h3", "subpanel-title", t("insights.pulseRecent")),
+      insightEl("p", "subpanel-lead", t("insights.pulseRecentLead")),
+    );
     if (pulse.recentWins.length === 0) {
-      recent.append(
+      recentPanel.append(
         insightEl(
           "p",
           "pulse-empty",
@@ -4349,7 +4548,11 @@ function startApp() {
         );
         const meta = insightEl("span", "pulse-win-meta");
         meta.append(
-          insightEl("span", null, win.project ?? t("insights.noProject")),
+          insightEl(
+            "span",
+            "pulse-win-proj",
+            win.project ?? t("insights.noProject"),
+          ),
           insightEl("span", null, `@${win.actor}`),
           insightEl(
             "time",
@@ -4360,9 +4563,9 @@ function startApp() {
         link.append(heading, meta);
         list.append(link);
       }
-      recent.append(list);
+      recentPanel.append(list);
       if (pulse.done > pulse.recentWins.length) {
-        recent.append(
+        recentPanel.append(
           insightEl(
             "p",
             "pulse-more",
@@ -4373,76 +4576,348 @@ function startApp() {
         );
       }
     }
-    panel.append(recent);
-    return panel;
+
+    bottom.append(projPanel, recentPanel);
+    wrapper.append(bottom);
+    return wrapper;
   }
 
-  function pulseChart(hourly) {
-    const ns = "http://www.w3.org/2000/svg";
-    const width = 960;
-    const height = 150;
-    const left = 28;
-    const bottom = 28;
-    const plotHeight = height - bottom - 12;
-    const step = (width - left - 8) / 24;
-    const max = Math.max(
-      1,
-      ...hourly.map((hour) => Math.max(hour.done, hour.moved + hour.created)),
+  function pulseProjectSelect(projects) {
+    const select = insightEl("select", "cockpit-select");
+    select.setAttribute("aria-label", t("insights.filterAllProjects"));
+    const options = [["", t("insights.filterAllProjects")]];
+    for (const p of projects) {
+      options.push([
+        p.project === null ? "__none__" : p.project,
+        p.project ?? t("insights.noProject"),
+      ]);
+    }
+    const known = new Set(options.map(([value]) => value));
+    if (!known.has(state.insights.pulseProject)) {
+      state.insights.pulseProject = "";
+    }
+    for (const [value, label] of options) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      select.append(option);
+    }
+    select.value = state.insights.pulseProject;
+    select.addEventListener("change", () => {
+      state.insights.pulseProject = select.value;
+      void loadInsights();
+    });
+    return select;
+  }
+
+  function pulseScatterBox(pulse) {
+    const transitions = Array.isArray(pulse.transitionsList)
+      ? pulse.transitionsList
+      : [];
+    const counts = { claim: 0, review: 0, done: 0, move: 0 };
+    for (const item of transitions) {
+      const key = Object.prototype.hasOwnProperty.call(counts, item.action)
+        ? item.action
+        : "move";
+      counts[key] += 1;
+    }
+
+    const box = insightEl("div", "scatter-box");
+    const top = insightEl("div", "scatter-top");
+    const legend = insightEl("div", "scatter-legend");
+    legend.append(insightEl("span", "scatter-title", t("insights.pulseChart")));
+
+    const svgWrap = insightEl("div", "scatter-svg-wrap");
+    const tooltip = insightEl("div", "scatter-tooltip");
+    tooltip.hidden = true;
+
+    const syncVisibility = () => {
+      for (const dot of svgWrap.querySelectorAll(".scatter-dot")) {
+        const hidden = state.insights.hiddenActions.has(dot.dataset.action);
+        dot.style.display = hidden ? "none" : "";
+      }
+    };
+
+    for (const spec of SCATTER_ACTIONS) {
+      const btn = insightEl(
+        "button",
+        `scatter-pill${state.insights.hiddenActions.has(spec.key) ? " off" : ""}`,
+      );
+      btn.type = "button";
+      btn.dataset.action = spec.key;
+      btn.setAttribute(
+        "aria-pressed",
+        state.insights.hiddenActions.has(spec.key) ? "false" : "true",
+      );
+      const dot = insightEl("i");
+      dot.style.background = spec.color;
+      btn.append(
+        dot,
+        document.createTextNode(t(spec.labelKey)),
+        insightEl("span", "scatter-pill-cnt", String(counts[spec.key])),
+      );
+      btn.addEventListener("click", () => {
+        if (state.insights.hiddenActions.has(spec.key)) {
+          state.insights.hiddenActions.delete(spec.key);
+          btn.classList.remove("off");
+          btn.setAttribute("aria-pressed", "true");
+        } else {
+          state.insights.hiddenActions.add(spec.key);
+          btn.classList.add("off");
+          btn.setAttribute("aria-pressed", "false");
+        }
+        tooltip.hidden = true;
+        syncVisibility();
+      });
+      legend.append(btn);
+    }
+    top.append(
+      legend,
+      insightEl("span", "scatter-hint", t("insights.pulseScatterHint")),
     );
+    box.append(top);
+
+    if (transitions.length === 0) {
+      box.append(
+        insightEl("p", "scatter-empty", t("insights.pulseScatterEmpty")),
+      );
+      return box;
+    }
+
+    const ns = "http://www.w3.org/2000/svg";
+    const W = 1220;
+    const H = 236;
+    const L = 24;
+    const R = 34;
+    const T = 20;
+    const B = 36;
+    const midY = (T + (H - B)) / 2;
+    const minY = T + 12;
+    const maxY = H - B - 12;
+    const startMs = Date.parse(pulse.from);
+    const endMs = Math.max(startMs + 1, Date.parse(pulse.to));
+    const xOf = (ts) => {
+      const ratio = Math.max(
+        0,
+        Math.min(1, (Date.parse(ts) - startMs) / (endMs - startMs)),
+      );
+      return L + ratio * (W - L - R);
+    };
+
+    // Beeswarm collision-free placement on a single time axis
+    const placed = [];
+    const MIN_DIST = 11.5;
+    for (const item of transitions) {
+      const cx = xOf(item.ts);
+      const seed = ((item.id * 9301 + 49297) % 233280) / 233280;
+      const sign = item.id % 2 === 0 ? 1 : -1;
+      let bestY = midY + (seed - 0.5) * 24;
+      const candidates = [bestY];
+      for (let step = 1; step <= 24; step += 1) {
+        const off = step * 5.2;
+        candidates.push(midY + sign * off, midY - sign * off);
+      }
+      for (const cy of candidates) {
+        if (cy < minY || cy > maxY) continue;
+        let hit = false;
+        for (let i = placed.length - 1; i >= 0; i -= 1) {
+          const prev = placed[i];
+          if (cx - prev.cx > MIN_DIST + 2) break;
+          const dx = cx - prev.cx;
+          const dy = cy - prev.cy;
+          if (dx * dx + dy * dy < MIN_DIST * MIN_DIST) {
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) {
+          bestY = cy;
+          break;
+        }
+      }
+      placed.push({
+        item,
+        cx,
+        cy: Math.max(minY, Math.min(maxY, bestY)),
+      });
+    }
+
     const svg = document.createElementNS(ns, "svg");
-    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
     svg.setAttribute("class", "pulse-svg");
     svg.setAttribute("role", "img");
     svg.setAttribute("aria-label", t("insights.pulseChart"));
-    const title = document.createElementNS(ns, "title");
-    title.textContent = t("insights.pulseChart");
-    svg.append(title);
-    for (const fraction of [0, 0.5, 1]) {
-      const line = document.createElementNS(ns, "line");
-      line.setAttribute("x1", left);
-      line.setAttribute("x2", width - 8);
-      line.setAttribute("y1", 12 + plotHeight * (1 - fraction));
-      line.setAttribute("y2", 12 + plotHeight * (1 - fraction));
-      line.setAttribute("class", "chart-grid");
-      svg.append(line);
-    }
-    hourly.forEach((hour, index) => {
-      const x = left + index * step + step * 0.18;
-      const barWidth = step * 0.64;
-      const activityHeight = ((hour.moved + hour.created) / max) * plotHeight;
-      const doneHeight = (hour.done / max) * plotHeight;
-      for (const [barHeight, className, offset] of [
-        [activityHeight, "pulse-bar-activity", 0],
-        [doneHeight, "pulse-bar-done", 0],
-      ]) {
-        if (barHeight <= 0) continue;
-        const rect = document.createElementNS(ns, "rect");
-        rect.setAttribute("x", x);
-        rect.setAttribute("y", 12 + plotHeight - barHeight + offset);
-        rect.setAttribute("width", barWidth);
-        rect.setAttribute("height", Math.max(2, barHeight));
-        rect.setAttribute("rx", Math.min(3, barWidth / 4));
-        rect.setAttribute("class", className);
-        if (hour.done === max && className === "pulse-bar-done")
-          rect.classList.add("peak");
-        const tip = document.createElementNS(ns, "title");
-        tip.textContent = t("insights.pulseHour", hour);
-        rect.append(tip);
-        svg.append(rect);
-      }
-      if (index % 6 === 0 || index === 23) {
-        const label = document.createElementNS(ns, "text");
-        label.setAttribute("x", x + barWidth / 2);
-        label.setAttribute("y", height - 6);
-        label.setAttribute("text-anchor", "middle");
-        label.setAttribute("class", "chart-tick");
-        label.textContent = index === 23 ? t("insights.pulseNow") : hour.label;
-        svg.append(label);
-      }
-    });
-    return svg;
-  }
 
+    // Subtle baseline density wave
+    const defs = document.createElementNS(ns, "defs");
+    defs.innerHTML =
+      '<linearGradient id="kp-dens" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22"/><stop offset="100%" stop-color="#38bdf8" stop-opacity="0.01"/></linearGradient>';
+    svg.append(defs);
+
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    const fmtTime = new Intl.DateTimeFormat(
+      state.lang === "zh" ? "zh-CN" : "en-GB",
+      { timeZone, hour: "2-digit", minute: "2-digit", hour12: false },
+    );
+    const fmtFull = new Intl.DateTimeFormat(
+      state.lang === "zh" ? "zh-CN" : "en-GB",
+      {
+        timeZone,
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      },
+    );
+
+    [0, 0.25, 0.5, 0.75, 1].forEach((f, idx) => {
+      const gx = L + f * (W - L - R);
+      const line = document.createElementNS(ns, "line");
+      line.setAttribute("x1", gx.toFixed(1));
+      line.setAttribute("x2", gx.toFixed(1));
+      line.setAttribute("y1", String(T));
+      line.setAttribute("y2", String(H - B));
+      line.setAttribute(
+        "class",
+        idx === 4 ? "scatter-now-line" : "scatter-grid",
+      );
+      svg.append(line);
+      const label = document.createElementNS(ns, "text");
+      label.setAttribute("x", gx.toFixed(1));
+      label.setAttribute("y", String(H - 10));
+      label.setAttribute(
+        "text-anchor",
+        idx === 0 ? "start" : idx === 4 ? "end" : "middle",
+      );
+      label.setAttribute("class", "scatter-tick");
+      label.textContent =
+        idx === 4
+          ? t("insights.pulseNow")
+          : fmtTime.format(new Date(startMs + f * (endMs - startMs)));
+      svg.append(label);
+    });
+
+    const centerLine = document.createElementNS(ns, "line");
+    centerLine.setAttribute("x1", String(L));
+    centerLine.setAttribute("x2", String(W - R));
+    centerLine.setAttribute("y1", midY.toFixed(1));
+    centerLine.setAttribute("y2", midY.toFixed(1));
+    centerLine.setAttribute("class", "scatter-axis");
+    svg.append(centerLine);
+
+    const bins = 48;
+    const binCounts = new Array(bins).fill(0);
+    for (const p of placed) {
+      const bi = Math.min(
+        bins - 1,
+        Math.max(0, Math.floor(((p.cx - L) / (W - L - R)) * bins)),
+      );
+      binCounts[bi] += 1;
+    }
+    const maxBin = Math.max(1, ...binCounts);
+    const areaPts = binCounts.map((c, i) => {
+      const bx = L + ((i + 0.5) / bins) * (W - L - R);
+      const by = H - B - (c / maxBin) * 32;
+      return `${bx.toFixed(1)},${by.toFixed(1)}`;
+    });
+    const wave = document.createElementNS(ns, "path");
+    wave.setAttribute(
+      "d",
+      `M ${L},${H - B} L ${areaPts.join(" L ")} L ${W - R},${H - B} Z`,
+    );
+    wave.setAttribute("fill", "url(#kp-dens)");
+    svg.append(wave);
+
+    const colorByAction = Object.fromEntries(
+      SCATTER_ACTIONS.map((a) => [a.key, a.color]),
+    );
+
+    const showTip = (p, targetEl) => {
+      const { item } = p;
+      tooltip.textContent = "";
+      const tipTop = insightEl("div", "tip-top");
+      tipTop.append(
+        insightEl("span", "tip-id", `#${item.cardId}`),
+        insightEl("span", "tip-proj", item.project ?? t("insights.noProject")),
+      );
+      const tipFlow = insightEl("div", "tip-flow");
+      tipFlow.append(
+        insightEl("span", "tip-state", item.from),
+        insightEl("span", "tip-arrow", "→"),
+        insightEl("span", `tip-state to-${item.to}`, item.to),
+      );
+      const tipFoot = insightEl("div", "tip-foot");
+      const actorText = item.model
+        ? `@${item.actor} · ${item.model.split("/").pop()}`
+        : `@${item.actor}`;
+      tipFoot.append(
+        insightEl("span", null, actorText),
+        insightEl("span", null, fmtFull.format(new Date(item.ts))),
+      );
+      tooltip.append(
+        tipTop,
+        insightEl("div", "tip-title", item.title),
+        tipFlow,
+        tipFoot,
+      );
+      tooltip.hidden = false;
+      const wrapRect = svgWrap.getBoundingClientRect();
+      const dotRect = targetEl.getBoundingClientRect();
+      const tipW = tooltip.offsetWidth || 290;
+      const tipH = tooltip.offsetHeight || 110;
+      let leftPx = dotRect.left - wrapRect.left + 16;
+      if (leftPx + tipW > wrapRect.width - 8) {
+        leftPx = Math.max(8, dotRect.left - wrapRect.left - tipW - 16);
+      }
+      const topPx = Math.max(
+        6,
+        Math.min(
+          wrapRect.height - tipH - 6,
+          dotRect.top - wrapRect.top - tipH / 2,
+        ),
+      );
+      tooltip.style.left = `${Math.round(leftPx)}px`;
+      tooltip.style.top = `${Math.round(topPx)}px`;
+    };
+
+    for (const p of placed) {
+      const color = colorByAction[p.item.action] ?? "#fbbf24";
+      const g = document.createElementNS(ns, "g");
+      g.setAttribute("class", "scatter-dot");
+      g.dataset.action = p.item.action;
+      const halo = document.createElementNS(ns, "circle");
+      halo.setAttribute("cx", p.cx.toFixed(1));
+      halo.setAttribute("cy", p.cy.toFixed(1));
+      halo.setAttribute("r", "8.2");
+      halo.setAttribute("fill", color);
+      halo.setAttribute("opacity", "0.14");
+      const core = document.createElementNS(ns, "circle");
+      core.setAttribute("cx", p.cx.toFixed(1));
+      core.setAttribute("cy", p.cy.toFixed(1));
+      core.setAttribute("r", "4.4");
+      core.setAttribute("fill", color);
+      core.setAttribute("class", "scatter-core");
+      const nativeTitle = document.createElementNS(ns, "title");
+      nativeTitle.textContent = `#${p.item.cardId} ${p.item.title} (${p.item.from} → ${p.item.to})`;
+      core.append(nativeTitle);
+      g.append(halo, core);
+      g.addEventListener("mouseenter", () => showTip(p, core));
+      g.addEventListener("mouseleave", () => {
+        tooltip.hidden = true;
+      });
+      g.addEventListener("click", () => {
+        window.location.hash = `#/card/${p.item.cardId}`;
+      });
+      svg.append(g);
+    }
+
+    svgWrap.append(svg, tooltip);
+    syncVisibility();
+    box.append(svgWrap);
+    return box;
+  }
   function signed(value) {
     return value > 0 ? `+${value}` : String(value);
   }

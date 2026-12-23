@@ -105,6 +105,8 @@ export type ActorType = (typeof ACTOR_TYPES)[number];
 export interface Actor {
   readonly type: ActorType;
   readonly name: string;
+  /** Optional LLM route/id (e.g. `step-sys-gemini/gemini-4-neon-working`). */
+  readonly model?: string | undefined;
 }
 
 /** Which front door an action came through. */

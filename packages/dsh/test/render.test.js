@@ -59,6 +59,16 @@ function board() {
 
 test("the sidebar shows a compact rolling 24h achievement summary", () => {
   const state = board();
+  state.live = {
+    doing: 3,
+    review: 2,
+    todo: 5,
+    activeAgents: 3,
+    models: [
+      { family: "deepseek", label: "DeepSeek", agents: 2, cards: 2 },
+      { family: "gemini", label: "Gemini", agents: 1, cards: 1 },
+    ],
+  };
   state.last24h = {
     done: 28,
     net: 16,
@@ -66,7 +76,16 @@ test("the sidebar shows a compact rolling 24h achievement summary", () => {
     actors: { humans: 1, agents: 12 },
   };
   const text = JSON.stringify(renderPanel({ state }));
-  for (const expected of ["24h ✓", "28", "+16", "41", "13"]) {
+  for (const expected of [
+    "LIVE AGENTS",
+    "DeepSeek 2",
+    "Gemini 1",
+    "24h ✓",
+    "28",
+    "+16",
+    "41",
+    "13",
+  ]) {
     assert.ok(text.includes(expected), `missing 24h summary value ${expected}`);
   }
 });

@@ -500,6 +500,19 @@ describe("board commands", () => {
   it("adds a rolling 24h pulse to board JSON only when requested", async () => {
     const dir = tempDir();
     await run(["add", "ship it", "--project", "demo"], dir);
+    await run(
+      [
+        "claim",
+        "1",
+        "--agent",
+        "dev-1",
+        "--agent-type",
+        "agent",
+        "--model",
+        "step-sys-anthropic/deepseek-v4.1-flash-working",
+      ],
+      dir,
+    );
     const plain = await run(["board", "--json", "--brief"], dir);
     expect(JSON.parse(plain.out.join("\n")).last24h).toBeUndefined();
     const pulse = await run(
@@ -509,6 +522,16 @@ describe("board commands", () => {
     const payload = JSON.parse(pulse.out.join("\n"));
     expect(payload.last24h).toMatchObject({ created: 1, done: 0, net: -1 });
     expect(payload.last24h.hourly).toHaveLength(24);
+    expect(payload.live).toMatchObject({ doing: 1, activeAgents: 1 });
+    expect(payload.live.models).toEqual([
+      { family: "deepseek", label: "DeepSeek", agents: 1, cards: 1 },
+    ]);
+    expect(payload.last24h.transitionsList).toHaveLength(1);
+    expect(payload.last24h.transitionsList[0]).toMatchObject({
+      cardId: 1,
+      action: "claim",
+      model: "step-sys-anthropic/deepseek-v4.1-flash-working",
+    });
   });
 
   it("keeps the gui section in step with the Pi extension's own help", async () => {
