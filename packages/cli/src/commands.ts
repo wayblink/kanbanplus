@@ -191,8 +191,11 @@ board:
   kb board [--project p] [--subproject s] [--json [--brief]]
                                      the whole board, or one project's slice
                                      (--json emits { projects, someday, todo,
-                                     doing, review, done } for scripts and the
-                                     overlay)
+                                      doing, review, done } for scripts and the
+                                      overlay)
+                                      (--pulse adds live + historical telemetry;
+                                      --pulse-from <iso> --pulse-to <iso> select
+                                      the historical range, default last 24h)
   kb show <id>                     card detail + event history
 
 work:
@@ -522,6 +525,8 @@ export async function runCommand(
               timeZone: flagString(parsed.flags, "tz") ?? "UTC",
               project: flagString(parsed.flags, "project"),
               liveAgents: liveAgentsForPulse(dir),
+              pulseFrom: flagString(parsed.flags, "pulse-from"),
+              pulseTo: flagString(parsed.flags, "pulse-to"),
             });
             telemetry = { live: summary.live, last24h: summary.last24h };
           }

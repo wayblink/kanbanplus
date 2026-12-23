@@ -818,11 +818,19 @@ export const I18N = {
     "insights.empty": "No cards yet.",
     "insights.chartThroughput": "Throughput over time",
     "insights.chartFlow": "Cumulative flow over time",
-    "insights.pulseTitle": "Live Command Center · 24h Pulse",
+    "insights.pulseTitle": "Live Command Center",
     "insights.pulseLead":
-      "Row 1 shows live execution; Row 2 shows rolling 24h output — both obey the project filter.",
+      "Row 1 shows live execution; Row 2 summarizes the selected time range — both obey the project filter.",
     "insights.liveRow": "Live status · NOW",
-    "insights.row24h": "Past 24 hours · ROLLING 24H",
+    "insights.row24h": "Selected period",
+    "insights.rangeFrom": "From",
+    "insights.rangeTo": "To",
+    "insights.rangeApply": "Apply",
+    "insights.rangeReset": "Reset 24h",
+    "insights.rangeInvalid": "Choose a valid start and end time.",
+    "insights.rangeOrder": "Start must be before end.",
+    "insights.rangeFuture": "End cannot be in the future.",
+    "insights.rangeTooLong": "Range cannot exceed 366 days.",
     "insights.liveAgents": "Active Agents",
     "insights.liveAgentsNote": "{n} model families active",
     "insights.liveAgentsRuntime":
@@ -838,36 +846,36 @@ export const I18N = {
     "insights.liveTodo": "Ready Queue",
     "insights.liveTodoNote": "Todo cards ready to claim",
     "insights.modelOther": "Other",
-    "insights.pulseDone": "24h Completed",
+    "insights.pulseDone": "Completed",
     "insights.pulseNet": "Net Cleared",
     "insights.pulseMomentum": "Momentum",
-    "insights.pulseActors": "24h Contributors",
-    "insights.pulsePrevious": "vs prev 24h",
+    "insights.pulseActors": "Contributors",
+    "insights.pulsePrevious": "vs previous period",
     "insights.pulseFresh": "Fresh sprint",
     "insights.pulseBalanced": "Balanced",
     "insights.pulseExpanded": "+{n} scope",
     "insights.pulseCards": "{n} cards",
     "insights.pulseTransitions": "{n} transitions",
     "insights.pulsePeople": "{humans} human · {agents} agents",
-    "insights.pulseChart": "24h State Transition Starfield",
+    "insights.pulseChart": "State Transition Starfield",
     "insights.pulseScatterHint":
       "Click legend pills to toggle · Hover any dot for card & transition details",
     "insights.pulseScatterEmpty":
-      "No state transitions recorded in the last 24 hours.",
+      "No state transitions recorded in the selected period.",
     "insights.actionClaim": "Claim",
     "insights.actionReview": "Review",
     "insights.actionDone": "Done",
     "insights.actionMove": "Other moves",
-    "insights.pulseProjects": "24h by Project",
+    "insights.pulseProjects": "Selected period by Project",
     "insights.pulseProjectsLead":
       "Click a project row to scope the command center and scatter plot.",
     "insights.pulseRecent": "Recent Wins (Latest 8)",
     "insights.pulseRecentLead":
-      "Completed in the last 24 hours and still Done — click to inspect.",
+      "Completed in the selected period and still Done — click to inspect.",
     "insights.pulseMore": "{n} more completed cards in the Done column.",
-    "insights.pulseQuiet": "The board was quiet over the last 24 hours.",
+    "insights.pulseQuiet": "The board was quiet over the selected period.",
     "insights.pulsePush":
-      "{n} cards moved in the last 24 hours but none reached Done yet — keep pushing!",
+      "{n} cards moved in the selected period but none reached Done yet — keep pushing!",
     "insights.pulseNow": "Now",
     "events.title": "Events",
     "events.project": "Project",
@@ -1073,11 +1081,19 @@ export const I18N = {
     "insights.empty": "还没有卡片。",
     "insights.chartThroughput": "吞吐趋势",
     "insights.chartFlow": "累积流趋势",
-    "insights.pulseTitle": "实时指挥台 · 24h 战果",
+    "insights.pulseTitle": "实时指挥台",
     "insights.pulseLead":
-      "第 1 行看此刻实时态势，第 2 行看过去 24 小时统计，统一受项目筛选控制。",
+      "第 1 行看此刻实时态势，第 2 行统计所选时间范围，统一受项目筛选控制。",
     "insights.liveRow": "实时状态 · LIVE NOW",
-    "insights.row24h": "过去 24 小时统计 · ROLLING 24H",
+    "insights.row24h": "所选时间范围",
+    "insights.rangeFrom": "开始时间",
+    "insights.rangeTo": "结束时间",
+    "insights.rangeApply": "应用",
+    "insights.rangeReset": "重置 24h",
+    "insights.rangeInvalid": "请选择有效的开始和结束时间。",
+    "insights.rangeOrder": "开始时间必须早于结束时间。",
+    "insights.rangeFuture": "结束时间不能晚于现在。",
+    "insights.rangeTooLong": "时间范围不能超过 366 天。",
     "insights.liveAgents": "活跃 Agent",
     "insights.liveAgentsNote": "{n} 类模型协同中",
     "insights.liveAgentsRuntime":
@@ -1093,35 +1109,35 @@ export const I18N = {
     "insights.liveTodo": "待办队列",
     "insights.liveTodoNote": "就绪可补位认领",
     "insights.modelOther": "其他",
-    "insights.pulseDone": "24h 已完成",
+    "insights.pulseDone": "已完成",
     "insights.pulseNet": "净清库",
     "insights.pulseMomentum": "推进流转",
-    "insights.pulseActors": "24h 活跃执行者",
-    "insights.pulsePrevious": "较前 24h",
+    "insights.pulseActors": "活跃执行者",
+    "insights.pulsePrevious": "较上一周期",
     "insights.pulseFresh": "新一轮冲刺",
     "insights.pulseBalanced": "收支平衡",
     "insights.pulseExpanded": "扩容 {n}",
     "insights.pulseCards": "{n} 张卡",
     "insights.pulseTransitions": "{n} 次状态转移",
     "insights.pulsePeople": "{humans} 人 · {agents} Agent",
-    "insights.pulseChart": "24h 状态转移星图",
+    "insights.pulseChart": "状态转移星图",
     "insights.pulseScatterHint":
       "点击左上角胶囊开关类型 · 悬停散点查看卡片详情",
-    "insights.pulseScatterEmpty": "过去 24 小时暂无状态转移记录。",
+    "insights.pulseScatterEmpty": "所选时间范围内暂无状态转移记录。",
     "insights.actionClaim": "认领",
     "insights.actionReview": "提审",
     "insights.actionDone": "完成",
     "insights.actionMove": "其他流转",
-    "insights.pulseProjects": "分项目 24h 战果",
+    "insights.pulseProjects": "分项目周期战果",
     "insights.pulseProjectsLead":
       "点击任意项目行，指挥台与状态转移星图同步切换至该项目。",
     "insights.pulseRecent": "刚交付的卡片（最新 8 张）",
     "insights.pulseRecentLead":
-      "过去 24 小时内完成且当前仍在 Done 列，点击直达卡片详情。",
+      "所选时间范围内完成且当前仍在 Done 列，点击直达卡片详情。",
     "insights.pulseMore": "还有 {n} 张完成卡片，可在看板 Done 列查看。",
-    "insights.pulseQuiet": "过去 24 小时看板很安静。",
+    "insights.pulseQuiet": "所选时间范围内看板很安静。",
     "insights.pulsePush":
-      "过去 24 小时推进了 {n} 张卡，还没有卡片到达完成列——继续推一把！",
+      "所选时间范围内推进了 {n} 张卡，还没有卡片到达完成列——继续推一把！",
     "insights.pulseNow": "现在",
     "events.title": "事件",
     "events.project": "项目",
@@ -2097,6 +2113,10 @@ function startApp() {
       project: "",
       /** Project filter for the top live + 24h command center (`""` = all). */
       pulseProject: "",
+      /** Optional ISO bounds for the command center's historical statistics. */
+      pulseFrom: null,
+      pulseTo: null,
+      pulseRangeError: null,
       /** Hidden action categories in the 24h state transition scatter plot. */
       hiddenActions: new Set(),
     },
@@ -4099,7 +4119,11 @@ function startApp() {
     const projectParam = project
       ? `&project=${encodeURIComponent(project)}`
       : "";
-    return `/api/insights?days=${state.insights.days}&tz=${encodeURIComponent(timeZone)}${projectParam}`;
+    const rangeParam =
+      state.insights.pulseFrom && state.insights.pulseTo
+        ? `&pulseFrom=${encodeURIComponent(state.insights.pulseFrom)}&pulseTo=${encodeURIComponent(state.insights.pulseTo)}`
+        : "";
+    return `/api/insights?days=${state.insights.days}&tz=${encodeURIComponent(timeZone)}${projectParam}${rangeParam}`;
   }
 
   async function loadInsights({ quiet = false } = {}) {
@@ -4334,7 +4358,7 @@ function startApp() {
       insightEl("span", "cockpit-live-pill", "LIVE · SSE"),
     );
     head.append(titleWrap, controls);
-    cockpit.append(head);
+    cockpit.append(head, pulseRangeControls(pulse));
 
     // Row 1: Live Status (Active Agents FIRST!)
     const row1 = insightEl("div", "cockpit-row-block");
@@ -4537,6 +4561,89 @@ function startApp() {
       void loadInsights();
     });
     return select;
+  }
+
+  function pulseRangeControls(pulse) {
+    const form = insightEl("form", "cockpit-range");
+    const from = insightEl("input");
+    from.type = "datetime-local";
+    from.step = "60";
+    from.required = true;
+    from.value = toLocalInputValue(state.insights.pulseFrom ?? pulse.from);
+    from.setAttribute("aria-label", t("insights.rangeFrom"));
+    const to = insightEl("input");
+    to.type = "datetime-local";
+    to.step = "60";
+    to.required = true;
+    to.value = toLocalInputValue(state.insights.pulseTo ?? pulse.to);
+    to.max = toLocalInputValue(new Date().toISOString());
+    to.setAttribute("aria-label", t("insights.rangeTo"));
+    const fromLabel = insightEl("label", null, t("insights.rangeFrom"));
+    fromLabel.append(from);
+    const toLabel = insightEl("label", null, t("insights.rangeTo"));
+    toLabel.append(to);
+    const apply = insightEl(
+      "button",
+      "cockpit-range-apply",
+      t("insights.rangeApply"),
+    );
+    apply.type = "submit";
+    const reset = insightEl(
+      "button",
+      "cockpit-range-reset",
+      t("insights.rangeReset"),
+    );
+    reset.type = "button";
+    reset.addEventListener("click", () => {
+      state.insights.pulseFrom = null;
+      state.insights.pulseTo = null;
+      state.insights.pulseRangeError = null;
+      void loadInsights();
+    });
+    form.append(fromLabel, toLabel, apply, reset);
+    if (state.insights.pulseRangeError) {
+      const error = insightEl(
+        "span",
+        "cockpit-range-error",
+        state.insights.pulseRangeError,
+      );
+      error.setAttribute("role", "alert");
+      form.append(error);
+    }
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const fromIso = new Date(from.value).toISOString();
+      const toIso = new Date(to.value).toISOString();
+      const error = validatePulseRange(fromIso, toIso);
+      state.insights.pulseRangeError = error;
+      if (error) {
+        renderInsights();
+        return;
+      }
+      state.insights.pulseFrom = fromIso;
+      state.insights.pulseTo = toIso;
+      void loadInsights();
+    });
+    return form;
+  }
+
+  function toLocalInputValue(iso) {
+    const date = new Date(iso);
+    if (!Number.isFinite(date.getTime())) return "";
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+      .toISOString()
+      .slice(0, 16);
+  }
+
+  function validatePulseRange(from, to) {
+    const start = Date.parse(from);
+    const end = Date.parse(to);
+    if (!Number.isFinite(start) || !Number.isFinite(end))
+      return t("insights.rangeInvalid");
+    if (start >= end) return t("insights.rangeOrder");
+    if (end > Date.now()) return t("insights.rangeFuture");
+    if (end - start > 366 * 86_400_000) return t("insights.rangeTooLong");
+    return null;
   }
 
   function pulseScatterBox(pulse) {

@@ -135,6 +135,43 @@ describe("buildInsights", () => {
     expect(insights.last24h.recentWins).toEqual([]);
   });
 
+  it("honours an explicit pulse range and compares with the preceding equal-length period", () => {
+    const insights = buildInsights({
+      events: [
+        created("2026-10-15T23:00:00.000Z", 1),
+        created("2026-10-16T00:00:00.000Z", 2),
+        moved("2026-10-17T00:00:00.000Z", 2, "todo", "done"),
+        created("2026-10-18T23:59:59.000Z", 3),
+      ],
+      cards: [card({ id: 2, state: "done" })],
+      now: NOW,
+      pulseFrom: "2026-10-16T00:00:00.000Z",
+      pulseTo: "2026-10-18T00:00:00.000Z",
+    });
+    expect(insights.last24h).toMatchObject({
+      from: "2026-10-16T00:00:00.000Z",
+      to: "2026-10-18T00:00:00.000Z",
+      created: 1,
+      done: 1,
+      previous: { created: 1, done: 0 },
+    });
+    expect(insights.last24h.hourly).toHaveLength(48);
+  });
+
+  it("rejects invalid, reversed, future and oversized pulse ranges", () => {
+    const base = { events: [], cards: [], now: NOW };
+    for (const range of [
+      { pulseFrom: "not-a-date", pulseTo: NOW.toISOString() },
+      { pulseFrom: NOW.toISOString(), pulseTo: NOW.toISOString() },
+      { pulseFrom: NOW.toISOString(), pulseTo: "2026-10-18T00:00:00.000Z" },
+      { pulseFrom: "2026-10-20T00:00:00.000Z", pulseTo: NOW.toISOString() },
+      { pulseFrom: "2025-01-01T00:00:00.000Z", pulseTo: NOW.toISOString() },
+      { pulseFrom: NOW.toISOString() },
+    ]) {
+      expect(() => buildInsights({ ...base, ...range })).toThrow(RangeError);
+    }
+  });
+
   it("counts deleted-card history and separates human and agent actors", () => {
     const agent = { type: "agent", name: "dev-1" } as const;
     const events = [

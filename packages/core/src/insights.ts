@@ -230,6 +230,9 @@ export interface BuildInsightsOptions {
   readonly project?: string | null | undefined;
   /** Optional live runtime agent snapshot (main conversations + subagents). */
   readonly liveAgents?: readonly LiveAgentSample[] | undefined;
+  /** Optional ISO bounds for the historical pulse; defaults to the last 24h. */
+  readonly pulseFrom?: string | undefined;
+  readonly pulseTo?: string | undefined;
   /** Injectable clock — tests should not depend on today. */
   readonly now?: Date | undefined;
 }
@@ -439,6 +442,7 @@ export function buildInsights(options: BuildInsightsOptions): Insights {
   }
 
   const projectFilter = normalizeProjectFilter(options.project);
+  const pulseRange = resolvePulseRange(options, now);
   return {
     days,
     timeZone,
@@ -465,11 +469,36 @@ export function buildInsights(options: BuildInsightsOptions): Insights {
     last24h: rolling24h(
       options.events,
       options.cards,
-      now,
       timeZone,
       projectFilter,
+      pulseRange.start,
+      pulseRange.end,
     ),
   };
+}
+
+function resolvePulseRange(
+  options: BuildInsightsOptions,
+  now: Date,
+): { start: number; end: number } {
+  const hasFrom = options.pulseFrom !== undefined;
+  const hasTo = options.pulseTo !== undefined;
+  if (hasFrom !== hasTo) {
+    throw new RangeError("pulseFrom and pulseTo must be supplied together");
+  }
+  const end = hasTo ? Date.parse(options.pulseTo!) : now.getTime();
+  const start = hasFrom ? Date.parse(options.pulseFrom!) : end - DAY_MS;
+  if (!Number.isFinite(start) || !Number.isFinite(end)) {
+    throw new RangeError("pulse range must contain valid ISO timestamps");
+  }
+  if (start >= end) throw new RangeError("pulseFrom must be before pulseTo");
+  if (end > now.getTime()) {
+    throw new RangeError("pulseTo cannot be in the future");
+  }
+  if (end - start > 366 * DAY_MS) {
+    throw new RangeError("pulse range cannot exceed 366 days");
+  }
+  return { start, end };
 }
 
 const MODEL_LABELS: Record<ModelFamily, string> = {
@@ -741,14 +770,13 @@ function classifyTransitionAction(
 function rolling24h(
   sourceEvents: readonly Event[],
   cards: readonly Card[],
-  now: Date,
   timeZone: string,
   projectFilter: string | null = null,
+  start: number,
+  end: number,
 ): InsightsLast24h {
-  const end = now.getTime();
-  const start = end - DAY_MS;
-  const previousStart = start - DAY_MS;
   const hourMs = 3_600_000;
+  const previousStart = start - (end - start);
   const hourFormatter = new Intl.DateTimeFormat("en-GB", {
     timeZone,
     hour: "2-digit",
@@ -761,16 +789,19 @@ function rolling24h(
     created: number;
     done: number;
     moved: number;
-  }> = Array.from({ length: 24 }, (_, index) => {
-    const instant = new Date(start + index * hourMs);
-    return {
-      start: instant.toISOString(),
-      label: hourFormatter.format(instant),
-      created: 0,
-      done: 0,
-      moved: 0,
-    };
-  });
+  }> = Array.from(
+    { length: Math.max(1, Math.ceil((end - start) / hourMs)) },
+    (_, index) => {
+      const instant = new Date(start + index * hourMs);
+      return {
+        start: instant.toISOString(),
+        label: hourFormatter.format(instant),
+        created: 0,
+        done: 0,
+        moved: 0,
+      };
+    },
+  );
   const currentCards = new Map(cards.map((card) => [card.id, card]));
   const active = new Set<number>();
   const done = new Map<number, { ts: string; actor: string }>();
@@ -822,7 +853,7 @@ function rolling24h(
     const ts = Date.parse(event.ts);
     const inWindow = ts >= start;
     const bucket = inWindow
-      ? hourly[Math.min(23, Math.floor((ts - start) / hourMs))]
+      ? hourly[Math.min(hourly.length - 1, Math.floor((ts - start) / hourMs))]
       : undefined;
     const project =
       currentCards.get(event.cardId)?.project ??
@@ -894,7 +925,7 @@ function rolling24h(
   // recent-wins timestamp, while a currently open card is excluded from wins.
   for (const completion of done.values()) {
     const index = Math.min(
-      23,
+      hourly.length - 1,
       Math.floor((Date.parse(completion.ts) - start) / hourMs),
     );
     const bucket = hourly[index];
@@ -935,7 +966,7 @@ function rolling24h(
     .slice(0, 8);
   return {
     from: new Date(start).toISOString(),
-    to: now.toISOString(),
+    to: new Date(end).toISOString(),
     done: done.size,
     created,
     net: done.size - created,

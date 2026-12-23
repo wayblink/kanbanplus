@@ -461,8 +461,8 @@ export function apply(ctx, rowConfig = {}) {
     };
 
     /** @param {string | null} project */
-    const readBoard = async (project, timeZone = "UTC") => {
-      const key = `${project ?? ""}\n${timeZone}`;
+    const readBoard = async (project, timeZone = "UTC", pulseFrom, pulseTo) => {
+      const key = `${project ?? ""}\n${timeZone}\n${pulseFrom ?? ""}\n${pulseTo ?? ""}`;
       if (Date.now() - cache.at < 4_000 && cache.key === key)
         return cache.value;
       const argv = [
@@ -473,6 +473,8 @@ export function apply(ctx, rowConfig = {}) {
         "--tz",
         timeZone,
         ...(project === null ? [] : ["--project", project]),
+        ...(pulseFrom ? ["--pulse-from", pulseFrom] : []),
+        ...(pulseTo ? ["--pulse-to", pulseTo] : []),
       ];
       const { code, output } = await invoke(argv, undefined);
       if (code !== 0) throw new Error(output);
@@ -584,7 +586,39 @@ export function apply(ctx, rowConfig = {}) {
                 ? null
                 : rawProject.trim().toLowerCase();
             const timeZone = url.searchParams.get("tz")?.trim() || "UTC";
-            const board = await readBoard(project, timeZone);
+            const pulseFrom =
+              url.searchParams.get("pulseFrom")?.trim() || undefined;
+            const pulseTo =
+              url.searchParams.get("pulseTo")?.trim() || undefined;
+            if (
+              (pulseFrom === undefined) !== (pulseTo === undefined) ||
+              (pulseFrom !== undefined &&
+                (!Number.isFinite(Date.parse(pulseFrom)) ||
+                  !Number.isFinite(Date.parse(pulseTo)) ||
+                  Date.parse(pulseFrom) >= Date.parse(pulseTo) ||
+                  Date.parse(pulseTo) > Date.now() ||
+                  Date.parse(pulseTo) - Date.parse(pulseFrom) >
+                    366 * 86_400_000))
+            ) {
+              return new Response(
+                JSON.stringify({
+                  error: {
+                    code: "invalid_input",
+                    message: "invalid pulse range",
+                  },
+                }),
+                {
+                  status: 400,
+                  headers: { "content-type": "application/json" },
+                },
+              );
+            }
+            const board = await readBoard(
+              project,
+              timeZone,
+              pulseFrom,
+              pulseTo,
+            );
             const body = {
               project,
               generatedAt: new Date().toISOString(),

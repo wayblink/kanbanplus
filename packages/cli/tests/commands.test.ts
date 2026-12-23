@@ -604,6 +604,30 @@ describe("board commands", () => {
     ]);
   });
 
+  it("passes explicit pulse bounds through board JSON", async () => {
+    const dir = tempDir();
+    await run(["add", "range demo"], dir);
+    const from = "2026-01-01T00:00:00.000Z";
+    const to = "2026-01-02T00:00:00.000Z";
+    const result = await run(
+      [
+        "board",
+        "--json",
+        "--brief",
+        "--pulse",
+        "--pulse-from",
+        from,
+        "--pulse-to",
+        to,
+      ],
+      dir,
+    );
+    expect(JSON.parse(result.out.join("\n")).last24h).toMatchObject({
+      from,
+      to,
+    });
+  });
+
   it("clears one writer with a valid empty snapshot", async () => {
     const dir = tempDir();
     await run(

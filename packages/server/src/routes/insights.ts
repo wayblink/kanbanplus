@@ -27,15 +27,31 @@ export async function getInsights(ctx: RequestContext): Promise<void> {
       ? null
       : rawProject.trim().toLowerCase();
   const runtime = readRuntimeAgentsSnapshot(ctx.options.dir);
-  const insights = buildInsights({
-    events: await ctx.kanban.events(),
-    cards: await ctx.kanban.cards(),
-    days,
-    timeZone,
-    project,
-    liveAgents: runtime.state === "missing" ? undefined : runtime.agents,
-  });
-  sendJson(ctx.res, 200, insights);
+  const pulseFrom = optionalQuery(ctx, "pulseFrom");
+  const pulseTo = optionalQuery(ctx, "pulseTo");
+  try {
+    const insights = buildInsights({
+      events: await ctx.kanban.events(),
+      cards: await ctx.kanban.cards(),
+      days,
+      timeZone,
+      project,
+      liveAgents: runtime.state === "missing" ? undefined : runtime.agents,
+      pulseFrom,
+      pulseTo,
+    });
+    sendJson(ctx.res, 200, insights);
+  } catch (error) {
+    if (error instanceof RangeError) {
+      throw new HttpError(400, "invalid_input", error.message);
+    }
+    throw error;
+  }
+}
+
+function optionalQuery(ctx: RequestContext, name: string): string | undefined {
+  const value = ctx.query.get(name)?.trim();
+  return value ? value : undefined;
 }
 
 function parseDays(ctx: RequestContext): number {

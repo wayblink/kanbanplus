@@ -56,6 +56,7 @@ window.__ModuleLoader__.load({
     const TAB_KIND = "ukb-board";
     const TAB_ID = "@wayblink/kanbanplus-dsh/board";
     const COCKPIT_COLLAPSED_KEY = "ukb.panel.cockpit.collapsed";
+    const PULSE_RANGE_KEY = "ukb.panel.cockpit.range";
 
     // Flow order: work first, history third-from-last, the shelf last — the same
     // order the `ukb web` board uses.
@@ -1588,8 +1589,13 @@ window.__ModuleLoader__.load({
     }
 
     /** Candidate URLs for the Host-scoped live + 24h telemetry route. */
-    function cockpitUrls(project) {
-      return routeUrls("api/ukb/cockpit", { project, tz: localTimeZone() });
+    function cockpitUrls(project, range) {
+      return routeUrls("api/ukb/cockpit", {
+        project,
+        tz: localTimeZone(),
+        pulseFrom: range?.from,
+        pulseTo: range?.to,
+      });
     }
 
     /** One JSON answer from the first candidate that speaks JSON. */
@@ -1629,9 +1635,9 @@ window.__ModuleLoader__.load({
      * `project` (all projects when omitted), so a selected project never has to
      * be reconstructed from the global board payload on the client.
      */
-    async function readCockpitJson(project) {
+    async function readCockpitJson(project, range) {
       const tried = [];
-      for (const url of cockpitUrls(project)) {
+      for (const url of cockpitUrls(project, range)) {
         tried.push(url);
         try {
           const response = await fetch(url, {
@@ -1835,7 +1841,7 @@ window.__ModuleLoader__.load({
      * keeps the same state object. A failed refresh keeps the last good answer
      * for that exact scope; it never supplies global numbers for a project.
      */
-    function useCockpit(project) {
+    function useCockpit(project, range) {
       const [state, setState] = useState({
         status: "loading",
         data: null,
@@ -1846,13 +1852,9 @@ window.__ModuleLoader__.load({
         const scope = project ?? null;
         // Drop another scope's answer the moment the filter changes; the stale
         // project must never be readable as this project's numbers.
-        setState((current) =>
-          current.data !== null && (current.data.project ?? null) === scope
-            ? current
-            : { status: "loading", data: null, error: null },
-        );
+        setState({ status: "loading", data: null, error: null });
         const read = async () => {
-          const result = await readCockpitJson(scope);
+          const result = await readCockpitJson(scope, range);
           if (!alive) return;
           if (!result.ok) {
             setState((current) => ({
@@ -1874,7 +1876,7 @@ window.__ModuleLoader__.load({
           alive = false;
           clearInterval(timer);
         };
-      }, [project]);
+      }, [project, range?.from, range?.to]);
       return state;
     }
 
@@ -1984,6 +1986,62 @@ window.__ModuleLoader__.load({
       } catch {
         // Storage may be unavailable; collapse still works for this render.
       }
+    }
+
+    function readPulseRange() {
+      try {
+        const value = JSON.parse(
+          globalThis.localStorage?.getItem(PULSE_RANGE_KEY) ?? "null",
+        );
+        if (
+          value &&
+          typeof value.from === "string" &&
+          typeof value.to === "string" &&
+          Number.isFinite(Date.parse(value.from)) &&
+          Number.isFinite(Date.parse(value.to)) &&
+          Date.parse(value.from) < Date.parse(value.to)
+        ) {
+          return { from: value.from, to: value.to };
+        }
+      } catch {
+        // Ignore malformed or unavailable storage and use the default range.
+      }
+      return null;
+    }
+
+    function writePulseRange(range) {
+      try {
+        if (range === null)
+          globalThis.localStorage?.removeItem?.(PULSE_RANGE_KEY);
+        else
+          globalThis.localStorage?.setItem(
+            PULSE_RANGE_KEY,
+            JSON.stringify(range),
+          );
+      } catch {
+        // The selected range still works for this render.
+      }
+    }
+
+    function localInputValue(iso) {
+      const date = new Date(iso);
+      if (!Number.isFinite(date.getTime())) return "";
+      return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+        .toISOString()
+        .slice(0, 16);
+    }
+
+    function validatePulseRange(from, to) {
+      const start = Date.parse(from);
+      const end = Date.parse(to);
+      if (!Number.isFinite(start) || !Number.isFinite(end)) {
+        return "Choose a valid start and end time.";
+      }
+      if (start >= end) return "Start must be before end.";
+      if (end > Date.now()) return "End cannot be in the future.";
+      if (end - start > 366 * 86_400_000)
+        return "Range cannot exceed 366 days.";
+      return null;
     }
 
     /* ------------------------------- full board ------------------------------- */
@@ -2141,6 +2199,53 @@ window.__ModuleLoader__.load({
 .kp-cockpit .kp-collapse:hover {
   background: rgba(148, 163, 184, 0.12);
   color: #e2e8f0;
+}
+.kp-cockpit .kp-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.kp-cockpit .kp-range label {
+  display: flex;
+  flex: 1 1 150px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: #94a3b8;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.kp-cockpit .kp-range input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 7px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 7px;
+  outline: none;
+  background: rgba(2, 6, 23, 0.55);
+  color: #e2e8f0;
+  font: 500 11px/1.2 inherit;
+  color-scheme: dark;
+}
+.kp-cockpit .kp-range input:focus { border-color: #38bdf8; }
+.kp-cockpit .kp-range-apply,
+.kp-cockpit .kp-range-reset {
+  height: 29px;
+  padding: 0 10px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 7px;
+  background: rgba(148, 163, 184, 0.1);
+  color: #cbd5e1;
+  font: 600 11px/1 inherit;
+  cursor: pointer;
+}
+.kp-cockpit .kp-range-apply { border-color: rgba(56, 189, 248, 0.4); color: #7dd3fc; }
+.kp-cockpit .kp-range-error {
+  flex: 1 1 100%;
+  color: #fca5a5;
+  font-size: 11px;
 }
 .kp-cockpit .kp-row-block { margin-bottom: 12px; }
 .kp-cockpit .kp-row-tag {
@@ -2700,12 +2805,86 @@ window.__ModuleLoader__.load({
      * interaction state (legend toggles, hover tooltip) and calls this during
      * its own render, so the hook order stays BoardPanel's.
      */
+    function cockpitRangeControls({
+      pulse,
+      draft,
+      error,
+      onFrom,
+      onTo,
+      onApply,
+      onReset,
+    }) {
+      const from = draft?.from ?? localInputValue(pulse?.from);
+      const to = draft?.to ?? localInputValue(pulse?.to);
+      return h(
+        "form",
+        {
+          className: "kp-range",
+          "data-action": "pulse-range",
+          onSubmit: (event) => {
+            event.preventDefault?.();
+            onApply();
+          },
+        },
+        h(
+          "label",
+          null,
+          h("span", null, "From"),
+          h("input", {
+            type: "datetime-local",
+            value: from,
+            step: 60,
+            required: true,
+            "aria-label": "Pulse range start",
+            onChange: (event) => onFrom(event.target.value),
+          }),
+        ),
+        h(
+          "label",
+          null,
+          h("span", null, "To"),
+          h("input", {
+            type: "datetime-local",
+            value: to,
+            step: 60,
+            required: true,
+            max: localInputValue(new Date().toISOString()),
+            "aria-label": "Pulse range end",
+            onChange: (event) => onTo(event.target.value),
+          }),
+        ),
+        h(
+          "button",
+          {
+            type: "submit",
+            className: "kp-range-apply",
+            "data-action": "apply-pulse-range",
+          },
+          "Apply",
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "kp-range-reset",
+            "data-action": "reset-pulse-range",
+            onClick: onReset,
+          },
+          "Reset 24h",
+        ),
+        error
+          ? h("span", { className: "kp-range-error", role: "alert" }, error)
+          : null,
+      );
+    }
+
     function renderCockpit({
       data,
       hiddenActions,
       setHiddenActions,
       tip,
       setTip,
+      rangeControls,
       collapsed = false,
       setCollapsed,
       onOpenCard,
@@ -2884,7 +3063,7 @@ window.__ModuleLoader__.load({
         ),
       );
 
-      const doneNote = `24h Completed ${done} · Created ${created}`;
+      const doneNote = `Completed ${done} · Created ${created}`;
       const netNote =
         net > 0 ? doneNote : net === 0 ? "Balanced" : `+${Math.abs(net)} scope`;
       const actorNote = `${countLabel(humans, "human", "humans")} · ${countLabel(agents, "agent")}`;
@@ -2895,17 +3074,17 @@ window.__ModuleLoader__.load({
           "div",
           { className: "kp-row-tag" },
           h("i", { style: { background: "#38bdf8" } }),
-          "PAST 24 HOURS · ROLLING 24H",
+          "SELECTED PERIOD",
         ),
         h(
           "div",
           { className: "kp-row-24h" },
-          stat("done", "24h Completed", done, doneNote, {
+          stat("done", "Completed", done, doneNote, {
             className: "kp-hero-done",
             badge:
               prevDone === 0 && done > 0
                 ? "Fresh sprint"
-                : `${signed(done - prevDone)} vs prev 24h`,
+                : `${signed(done - prevDone)} vs previous period`,
             badgeClass: "kp-pill-emerald",
             valueClass: "kp-emerald",
           }),
@@ -2922,7 +3101,7 @@ window.__ModuleLoader__.load({
             activeCards,
             `${activeCards} cards · ${transitionCount} transitions`,
           ),
-          stat("actors", "24h Contributors", humans + agents, actorNote),
+          stat("actors", "Contributors", humans + agents, actorNote),
         ),
       );
 
@@ -2940,7 +3119,7 @@ window.__ModuleLoader__.load({
         h(
           "span",
           { className: "kp-scatter-title" },
-          "24h State Transition Starfield",
+          "State Transition Starfield",
         ),
         ...COCKPIT_ACTIONS.map((spec) => {
           const off = hidden.has(spec.key);
@@ -2968,7 +3147,7 @@ window.__ModuleLoader__.load({
       const scatterEmpty = h(
         "p",
         { className: "kp-scatter-empty" },
-        "No state transitions recorded in the last 24 hours.",
+        "No state transitions recorded in the selected period.",
       );
 
       let scatterBody = scatterEmpty;
@@ -3244,7 +3423,7 @@ window.__ModuleLoader__.load({
             viewBox: `0 0 ${W} ${H}`,
             className: "kp-pulse-svg",
             role: "img",
-            "aria-label": "24h State Transition Starfield",
+            "aria-label": "State Transition Starfield",
           },
           ...svgChildren,
         );
@@ -3338,14 +3517,10 @@ window.__ModuleLoader__.load({
               "div",
               { className: "kp-title" },
               h("span", { className: "kp-live-dot" }),
-              h(
-                "h2",
-                { className: "kp-heading" },
-                "Live Command Center · 24h Pulse",
-              ),
+              h("h2", { className: "kp-heading" }, "Live Command Center"),
             ),
           ),
-          ...(collapsed ? [] : [liveRow, row24, scatterBox]),
+          ...(collapsed ? [] : [rangeControls, liveRow, row24, scatterBox]),
         ),
       );
     }
@@ -3445,9 +3620,12 @@ window.__ModuleLoader__.load({
       );
       const project =
         projectChoice === undefined ? workspaceProject : projectChoice;
+      const [pulseRange, setPulseRange] = useState(readPulseRange);
+      const [pulseDraft, setPulseDraft] = useState(pulseRange);
+      const [pulseRangeError, setPulseRangeError] = useState(null);
       // Live + 24h telemetry scoped by the Host to the same project the board
       // list is filtered to. It polls on its own clock; see `useCockpit`.
-      const cockpit = useCockpit(project);
+      const cockpit = useCockpit(project, pulseRange);
       // Cockpit-only interaction state. Appended after the board hooks so the
       // existing hook slots keep their order.
       const [hiddenActions, setHiddenActions] = useState(() => new Set());
@@ -3460,6 +3638,23 @@ window.__ModuleLoader__.load({
           writeCockpitCollapsed(next);
           return next;
         });
+      }, []);
+      const applyPulseRange = useCallback(() => {
+        if (pulseDraft === null) return;
+        const error = validatePulseRange(pulseDraft.from, pulseDraft.to);
+        setPulseRangeError(error);
+        if (error) return;
+        const from = new Date(pulseDraft.from).toISOString();
+        const to = new Date(pulseDraft.to).toISOString();
+        const next = { from, to };
+        setPulseRange(next);
+        writePulseRange(next);
+      }, [pulseDraft]);
+      const resetPulseRange = useCallback(() => {
+        setPulseRange(null);
+        setPulseDraft(null);
+        setPulseRangeError(null);
+        writePulseRange(null);
       }, []);
       useCockpitStyle();
       const filters = useMemo(() => ({ query, project }), [query, project]);
@@ -3507,6 +3702,25 @@ window.__ModuleLoader__.load({
               last24h: board.last24h,
             }
           : null);
+      const rangeControls = telemetry
+        ? cockpitRangeControls({
+            pulse: telemetry.last24h,
+            draft: pulseDraft,
+            error: pulseRangeError,
+            onFrom: (from) =>
+              setPulseDraft((current) => ({
+                from,
+                to: current?.to ?? localInputValue(telemetry.last24h?.to),
+              })),
+            onTo: (to) =>
+              setPulseDraft((current) => ({
+                from: current?.from ?? localInputValue(telemetry.last24h?.from),
+                to,
+              })),
+            onApply: applyPulseRange,
+            onReset: resetPulseRange,
+          })
+        : null;
 
       return h(
         "div",
@@ -3658,6 +3872,7 @@ window.__ModuleLoader__.load({
               setHiddenActions,
               tip,
               setTip,
+              rangeControls,
               collapsed: Boolean(cockpitCollapsed),
               setCollapsed: toggleCockpit,
               onOpenCard: openCardFromCockpit,

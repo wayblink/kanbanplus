@@ -140,20 +140,20 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
   const tree = renderPanel({ state });
   const text = JSON.stringify(tree);
   for (const expected of [
-    "Live Command Center · 24h Pulse",
+    "Live Command Center",
     "LIVE STATUS · NOW",
-    "PAST 24 HOURS · ROLLING 24H",
+    "SELECTED PERIOD",
     "Active Agents",
     "2 main · 1 sub-agent · 1 orchestrating · 23 idle",
     "DeepSeek 2",
     "Gemini 1",
     "Step 6",
-    "24h Completed",
-    "+16 vs prev 24h",
+    "Completed",
+    "+16 vs previous period",
     "Net Cleared",
     "Momentum",
-    "24h Contributors",
-    "24h State Transition Starfield",
+    "Contributors",
+    "State Transition Starfield",
     "Click legend pills to toggle",
   ]) {
     assert.ok(text.includes(expected), `missing cockpit value ${expected}`);
@@ -199,14 +199,14 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
     active.includes("2 main · 1 sub-agent · 1 orchestrating · 23 idle"),
   );
   assert.equal(controls(tree, "toggle-cockpit").length, 1);
-  const completed = statText(tree, "24h Completed");
+  const completed = statText(tree, "Completed");
   assert.ok(completed.includes("28"));
-  assert.ok(completed.includes("+16 vs prev 24h"));
+  assert.ok(completed.includes("+16 vs previous period"));
   assert.ok(completed.includes("Created 12"));
   assert.ok(statText(tree, "Net Cleared").includes("+16"));
   assert.ok(statText(tree, "Momentum").includes("41 cards · 4 transitions"));
-  assert.ok(statText(tree, "24h Contributors").includes("13"));
-  assert.ok(statText(tree, "24h Contributors").includes("1 human · 12 agents"));
+  assert.ok(statText(tree, "Contributors").includes("13"));
+  assert.ok(statText(tree, "Contributors").includes("1 human · 12 agents"));
   assert.ok(statText(tree, "In Progress").includes("3"), "doing tile");
   assert.ok(
     textOf(statNode(tree, "In Progress")).includes("Cards currently claimed"),
@@ -286,6 +286,46 @@ test("the cockpit accepts the legacy dsh live source as runtime telemetry", () =
   const text = JSON.stringify(renderPanel({ state }));
   assert.ok(text.includes("1 main · 0 sub-agent"));
   assert.ok(!text.includes("1 model families active"));
+});
+
+test("the cockpit requests and renders an adjustable historical range", async () => {
+  const state = board();
+  state.live = {
+    doing: 0,
+    review: 0,
+    todo: 0,
+    activeAgents: 0,
+    mainAgents: 0,
+    subagents: 0,
+    idleAgents: 0,
+    source: "runtime",
+    models: [],
+  };
+  state.last24h = pulse24h([]);
+  const from = "2026-10-01T00:00:00.000Z";
+  const to = "2026-10-02T00:00:00.000Z";
+  const panel = interactivePanel({ state, pulseRange: { from, to } });
+  let tree = panel.render();
+  const inputs = elementNodes(tree).filter(
+    (node) => node.type === "input" && node.props.type === "datetime-local",
+  );
+  assert.equal(inputs.length, 2, "start and end controls are rendered");
+  assert.equal(controls(tree, "apply-pulse-range").length, 1);
+  assert.equal(controls(tree, "reset-pulse-range").length, 1);
+  const dispose = panel.flushEffects();
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(
+      panel.fetched.some(
+        (url) =>
+          url.includes("pulseFrom=2026-10-01T00%3A00%3A00.000Z") &&
+          url.includes("pulseTo=2026-10-02T00%3A00%3A00.000Z"),
+      ),
+      "the cockpit request carries the selected range",
+    );
+  } finally {
+    dispose();
+  }
 });
 
 test("a selected project gets its own cockpit telemetry, not the global totals", async () => {
@@ -378,16 +418,14 @@ test("a selected project gets its own cockpit telemetry, not the global totals",
     assert.ok(!active.includes("Gemini"), "no global model chip");
     assert.ok(!active.includes("9 main"), "no global agent count");
 
-    const completed = statText(tree, "24h Completed");
+    const completed = statText(tree, "Completed");
     assert.ok(completed.includes("3"));
-    assert.ok(completed.includes("+1 vs prev 24h"));
+    assert.ok(completed.includes("+1 vs previous period"));
     assert.ok(completed.includes("Created 2"));
     assert.ok(!completed.includes("99"), "global done total does not leak in");
     assert.ok(statText(tree, "Net Cleared").includes("+1"));
     assert.ok(statText(tree, "Momentum").includes("2 cards · 1 transitions"));
-    assert.ok(
-      statText(tree, "24h Contributors").includes("1 human · 0 agents"),
-    );
+    assert.ok(statText(tree, "Contributors").includes("1 human · 0 agents"));
     assert.ok(text.includes("Scoped transition"), "the scoped scatter renders");
     assert.ok(
       elementNodes(tree).filter((node) => node.props?.["data-dot"] === true)
@@ -556,6 +594,9 @@ function panelStateSlots({
   pages = {},
   expandedStates = new Set(),
   fullBoard = { status: "idle" },
+  pulseRange = null,
+  pulseDraft = null,
+  pulseRangeError = null,
   cockpit = { status: "ready", data: state, error: null },
   hiddenActions = new Set(),
   tip = null,
@@ -578,6 +619,9 @@ function panelStateSlots({
     pages,
     expandedStates,
     fullBoard,
+    pulseRange,
+    pulseDraft,
+    pulseRangeError,
     cockpit,
     hiddenActions,
     tip,

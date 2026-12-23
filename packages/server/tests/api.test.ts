@@ -870,6 +870,7 @@ describe("insights", () => {
       thresholds: { doing: number; review: number };
     };
     cycle: { completed: number; medianDays: number } | null;
+    last24h: { from: string; to: string; hourly: unknown[] };
   }
 
   function today(): string {
@@ -931,6 +932,30 @@ describe("insights", () => {
 
     const zone = await request("/api/insights?tz=Mars/Olympus");
     expect(zone.status).toBe(400);
+  });
+
+  it("accepts an explicit historical pulse range", async () => {
+    await createCard("range test");
+    const from = "2026-01-01T00:00:00.000Z";
+    const to = "2026-01-02T00:00:00.000Z";
+    const response = await request(
+      `/api/insights?days=1&pulseFrom=${encodeURIComponent(from)}&pulseTo=${encodeURIComponent(to)}`,
+    );
+    expect(response.status).toBe(200);
+    const body = await json<InsightsBody>(response);
+    expect(body.last24h).toMatchObject({ from, to });
+    expect(body.last24h.hourly).toHaveLength(24);
+  });
+
+  it("rejects malformed pulse bounds", async () => {
+    for (const query of [
+      "pulseFrom=2026-01-01T00:00:00.000Z",
+      "pulseFrom=nope&pulseTo=2026-01-02T00:00:00.000Z",
+      "pulseFrom=2026-01-02T00:00:00.000Z&pulseTo=2026-01-01T00:00:00.000Z",
+    ]) {
+      const response = await request(`/api/insights?${query}`);
+      expect(response.status, query).toBe(400);
+    }
   });
 
   it("cuts days in the requested zone", async () => {
