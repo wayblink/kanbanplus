@@ -2,9 +2,12 @@ import Database from "better-sqlite3";
 import { EventRowSchema, StoredEventSchema } from "./schemas.js";
 import type { Event, EventType, NewEvent } from "./types.js";
 import {
+  assertExpectedCardRevision,
   assertImportable,
   importBlockedByTarget,
+  type AppendOptions,
   type EventLog,
+  type ExpectedCardRevision,
   type ImportEventsOptions,
   type ImportSummary,
 } from "./event-log.js";
@@ -41,7 +44,12 @@ export class SqliteEventLog implements EventLog {
   private readonly nextCardSeqStatement: Database.Statement;
   private readonly sinceStatement: Database.Statement;
   private readonly byCardStatement: Database.Statement;
-  private readonly appendTransaction: (rows: readonly NewEvent[]) => Event[];
+  private readonly appendTransaction: Database.Transaction<
+    (
+      rows: readonly NewEvent[],
+      expected: ExpectedCardRevision | undefined,
+    ) => Event[]
+  >;
 
   constructor(path: string) {
     this.db = new Database(path);
@@ -74,7 +82,18 @@ export class SqliteEventLog implements EventLog {
     );
 
     this.appendTransaction = this.db.transaction(
-      (rows: readonly NewEvent[]): Event[] => {
+      (
+        rows: readonly NewEvent[],
+        expected: ExpectedCardRevision | undefined,
+      ): Event[] => {
+        if (expected !== undefined) {
+          // Inside the write transaction (BEGIN IMMEDIATE below), another
+          // process cannot commit an edit between this replay and our insert.
+          assertExpectedCardRevision(
+            this.sinceStatement.all(0).map((row) => this.toEvent(row)),
+            expected,
+          );
+        }
         const stored: Event[] = [];
         for (const row of rows) {
           const ts = new Date().toISOString();
@@ -114,8 +133,15 @@ export class SqliteEventLog implements EventLog {
     return Number(this.nextCardSeqStatement.run().lastInsertRowid);
   }
 
-  async append(rows: readonly NewEvent[]): Promise<Event[]> {
-    return this.appendTransaction(rows);
+  async append(
+    rows: readonly NewEvent[],
+    options: AppendOptions = {},
+  ): Promise<Event[]> {
+    if (rows.length === 0) return [];
+    // `.immediate` is BEGIN IMMEDIATE: the write lock is taken before the
+    // revision check, so a concurrent writer either commits before our check
+    // or waits until after our append.
+    return this.appendTransaction.immediate(rows, options.expectedCardRevision);
   }
 
   async since(id: number): Promise<Event[]> {

@@ -16,7 +16,11 @@ import pg from "pg";
 import type { PoolClient, QueryResultRow } from "pg";
 import { EventRowSchema, StoredEventSchema } from "./schemas.js";
 import type { Event, EventType, NewEvent } from "./types.js";
-import type { EventLog } from "./event-log.js";
+import {
+  assertExpectedCardRevision,
+  type AppendOptions,
+  type EventLog,
+} from "./event-log.js";
 import { KanbanError } from "./errors.js";
 
 const { Pool } = pg;
@@ -107,12 +111,29 @@ export class PgEventLog implements EventLog {
     `);
   }
 
-  async append(rows: readonly NewEvent[]): Promise<Event[]> {
+  async append(
+    rows: readonly NewEvent[],
+    options: AppendOptions = {},
+  ): Promise<Event[]> {
     await this.ready;
     if (rows.length === 0) return [];
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      // Serialise writers at the table boundary so the revision check below
+      // and our inserts are one atomic step across server processes. Plain
+      // SELECTs (the API's reads) remain allowed under EXCLUSIVE.
+      await client.query("LOCK TABLE events IN EXCLUSIVE MODE");
+      if (options.expectedCardRevision !== undefined) {
+        const existing = await client.query<QueryResultRow>(
+          `SELECT id, ts, actor_type, actor_name, source, type, card_id, payload
+           FROM events ORDER BY id ASC`,
+        );
+        assertExpectedCardRevision(
+          existing.rows.map(toEvent),
+          options.expectedCardRevision,
+        );
+      }
 
       const stored: Event[] = [];
       for (const row of rows) {
@@ -207,6 +228,7 @@ export class PgEventLog implements EventLog {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query("LOCK TABLE events IN EXCLUSIVE MODE");
       const existing = await client.query<{ count: string }>(
         `SELECT COUNT(*)::text AS count FROM events`,
       );

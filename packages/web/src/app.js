@@ -4333,7 +4333,10 @@ function startApp() {
     }
     if (state.selection.size === 0) {
       state.bulkTarget = "";
-      state.bulkNotice = null;
+      // Keep an existing failure notice: a live refresh can empty the
+      // selection (the failed cards moved away), and wiping the notice here
+      // would erase the only report of what failed. Explicit user actions —
+      // Clear, ticking, Exit selection, starting another batch — clear it.
     }
   }
 
@@ -4444,7 +4447,10 @@ function startApp() {
     bar.append(label, select, move, del, clear);
 
     if (state.bulkNotice) {
+      const noticeState = state.bulkNotice;
       const notice = document.createElement("div");
+      notice.id = "bulk-notice";
+      notice.tabIndex = -1;
       notice.className = `bulk-notice ${state.bulkNotice.kind}`;
       notice.setAttribute(
         "role",
@@ -4463,7 +4469,15 @@ function startApp() {
       if (state.bulkNotice.failures.length > 3) {
         const details = document.createElement("details");
         details.className = "bulk-failures";
+        // The state lives on the notice, not the rebuilt <details> node, so an
+        // SSE refresh keeps the per-card reasons open while the user is reading
+        // them.
+        details.open = noticeState.open === true;
+        details.addEventListener("toggle", () => {
+          noticeState.open = details.open;
+        });
         const toggle = document.createElement("summary");
+        toggle.id = "bulk-failures-toggle";
         toggle.textContent = t("bulk.allFailures", {
           n: state.bulkNotice.failures.length,
         });
@@ -4526,9 +4540,12 @@ function startApp() {
   }
 
   /**
-   * Freeze each target's { id, revision } when the user is asked to confirm.
-   * Requests then carry that revision, so a concurrent edit turns into a 409
-   * failure instead of silently moving or deleting the newer card.
+   * Freeze each target's { id, revision, title, fromState } when the user is
+   * asked to confirm. Requests then carry that revision, so a concurrent edit
+   * turns into a 409 failure instead of silently moving or deleting the newer
+   * card. The state at confirmation time is also what decides the move scope:
+   * an SSE refresh while requests are in flight must not add or remove cards
+   * from the set the user agreed to.
    */
   function bulkTargets(ids) {
     const targets = [];
@@ -4541,7 +4558,8 @@ function startApp() {
         targets.push({
           id: card.id,
           revision: card.revision,
-          state: card.state,
+          title: card.title,
+          fromState: card.state,
         });
       }
     }
@@ -4554,7 +4572,7 @@ function startApp() {
     if (targets.length === 0) return;
     // Cards already in the destination need no request, so only ask when at
     // least one card would actually move.
-    const changing = targets.filter((target) => target.state !== column);
+    const changing = targets.filter((target) => target.fromState !== column);
     if (changing.length === 0) {
       toast(t("bulk.alreadyThere"));
       return;
@@ -4576,12 +4594,11 @@ function startApp() {
     const succeeded = [];
     const failures = [];
     let moved = 0;
-    for (const target of targets) {
-      const card = state.cards.find((entry) => entry.id === target.id);
-      if (card?.state === column) {
-        succeeded.push(target.id);
-        continue;
-      }
+    // Only the cards the confirmation named. Re-read state here (or skip one
+    // that already appears in the target column) and a live move could turn a
+    // confirmed move into a silent no-op while moving a card the user never
+    // approved.
+    for (const target of changing) {
       try {
         await api(`/api/cards/${target.id}/${endpoint}`, {
           method: "POST",
@@ -4606,6 +4623,7 @@ function startApp() {
         key: "bulk.partialMoved",
         done: moved,
         failures,
+        open: false,
       };
       toast(bulkFailureText(moved, failures, state.bulkNotice.key), "error");
       state.bulkTarget = column;
@@ -4621,6 +4639,7 @@ function startApp() {
       }
     }
     syncSelectionUI();
+    if (failures.length > 0) focusBulkRecovery("bulk-move");
   }
 
   async function bulkDelete(ids) {
@@ -4661,6 +4680,7 @@ function startApp() {
         key: "bulk.partialDeleted",
         done: succeeded.length,
         failures,
+        open: false,
       };
       toast(
         bulkFailureText(succeeded.length, failures, state.bulkNotice.key),
@@ -4678,6 +4698,22 @@ function startApp() {
       }
     }
     syncSelectionUI();
+    if (failures.length > 0) focusBulkRecovery("bulk-delete");
+  }
+
+  /**
+   * After a partial failure the bar has been rebuilt and the control the user
+   * pressed may now be disabled. Put focus on the still-usable retry button,
+   * or on the failure notice when no selection remains to retry.
+   */
+  function focusBulkRecovery(preferredId) {
+    const preferred = document.getElementById(preferredId);
+    if (preferred instanceof HTMLElement && !preferred.disabled) {
+      preferred.focus({ preventScroll: true });
+      return;
+    }
+    const notice = document.getElementById("bulk-notice");
+    if (notice instanceof HTMLElement) notice.focus({ preventScroll: true });
   }
 
   /* ------------------------------ card page --------------------------- */

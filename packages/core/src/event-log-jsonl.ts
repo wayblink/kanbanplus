@@ -10,8 +10,10 @@ import { dirname } from "node:path";
 import { StoredEventSchema } from "./schemas.js";
 import type { Event, NewEvent } from "./types.js";
 import {
+  assertExpectedCardRevision,
   assertImportable,
   importBlockedByTarget,
+  type AppendOptions,
   type EventLog,
   type ImportEventsOptions,
   type ImportSummary,
@@ -39,7 +41,18 @@ export class JsonlEventLog implements EventLog {
     this.refresh();
   }
 
-  async append(rows: readonly NewEvent[]): Promise<Event[]> {
+  async append(
+    rows: readonly NewEvent[],
+    options: AppendOptions = {},
+  ): Promise<Event[]> {
+    if (rows.length === 0) return [];
+    // Pick up appends made by another instance before checking the revision
+    // and allocating ids. Everything below is synchronous, so within this
+    // process the check and the append cannot be interleaved. (Cross-process
+    // JSONL appends still need the SQLite or PostgreSQL log; see the class
+    // comment.)
+    this.refresh();
+    assertExpectedCardRevision(this.events, options.expectedCardRevision);
     const stored: Event[] = [];
     const lines: string[] = [];
     for (const row of rows) {

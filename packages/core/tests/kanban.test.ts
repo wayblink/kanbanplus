@@ -10,11 +10,17 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { KanbanError } from "../src/errors.js";
 import { compareByPriority } from "../src/projection.js";
-import { MemoryEventLog } from "../src/event-log.js";
+import {
+  MemoryEventLog,
+  type AppendOptions,
+  type EventLog,
+} from "../src/event-log.js";
+import { JsonlEventLog } from "../src/event-log-jsonl.js";
+import { SqliteEventLog } from "../src/event-log-sqlite.js";
 import { Kanban } from "../src/kanban.js";
 import { Projection } from "../src/projection.js";
 import { openKanban, DEFAULT_STORAGE_DIR } from "../src/open.js";
-import type { Actor } from "../src/types.js";
+import type { Actor, Event, NewEvent } from "../src/types.js";
 
 const human: Actor = { type: "human", name: "jyxc" };
 const agent: Actor = { type: "agent", name: "claude-code" };
@@ -37,6 +43,75 @@ afterAll(() => {
 function makeKanban(): Kanban {
   return new Kanban({ log: new MemoryEventLog() });
 }
+
+/**
+ * An EventLog decorator that can hold the next append of one event type until
+ * the test releases it. This makes "another writer commits after this caller's
+ * revision check but before its append" deterministic.
+ */
+class GatedEventLog implements EventLog {
+  private gate: {
+    type: string;
+    markReached: () => void;
+    wait: Promise<void>;
+  } | null = null;
+
+  constructor(private readonly inner: EventLog) {}
+
+  holdNext(type: string): { reached: Promise<void>; release: () => void } {
+    let markReached!: () => void;
+    let release!: () => void;
+    const reached = new Promise<void>((resolve) => {
+      markReached = resolve;
+    });
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.gate = { type, markReached, wait };
+    return { reached, release };
+  }
+
+  async append(
+    rows: readonly NewEvent[],
+    options?: AppendOptions,
+  ): Promise<Event[]> {
+    const gate = this.gate;
+    if (gate && rows.some((row) => row.type === gate.type)) {
+      this.gate = null;
+      gate.markReached();
+      await gate.wait;
+    }
+    return this.inner.append(rows, options);
+  }
+
+  since(id: number): Promise<Event[]> {
+    return this.inner.since(id);
+  }
+
+  byCard(cardId: number): Promise<Event[]> {
+    return this.inner.byCard(cardId);
+  }
+
+  maxId(): Promise<number> {
+    return this.inner.maxId();
+  }
+
+  importEvents(
+    ...args: Parameters<EventLog["importEvents"]>
+  ): ReturnType<EventLog["importEvents"]> {
+    return this.inner.importEvents(...args);
+  }
+
+  close(): void {
+    this.inner.close();
+  }
+}
+
+const sharedLogs = [
+  ["memory", () => new MemoryEventLog()],
+  ["sqlite", () => new SqliteEventLog(join(tempDir(), "board.db"))],
+  ["jsonl", () => new JsonlEventLog(join(tempDir(), "events.jsonl"))],
+] as const;
 
 async function expectKanbanError(
   fn: () => Promise<unknown>,
@@ -423,6 +498,83 @@ describe("optimistic concurrency", () => {
         }),
       "revision_conflict",
     );
+  });
+
+  it("guards the revision the projection derives after a relation change", async () => {
+    const kanban = makeKanban();
+    const blocker = (await kanban.add({ title: "blocker" }, human)).card;
+    const blocked = (await kanban.add({ title: "blocked" }, human)).card;
+
+    // The edge bumps both ends: the successor gains blockedBy and the upstream
+    // card gains it in `blocks`. A raw count of events for one cardId would
+    // miss the upstream bump.
+    await kanban.block(blocked.id, blocker.id, human);
+    expect((await kanban.card(blocker.id))?.revision).toBe(2);
+    expect((await kanban.card(blocked.id))?.revision).toBe(2);
+
+    await expectKanbanError(
+      () =>
+        kanban.move(blocker.id, "review", human, "cli", {
+          expectedRevision: 1,
+        }),
+      "revision_conflict",
+    );
+    const moved = await kanban.move(blocker.id, "review", human, "cli", {
+      expectedRevision: 2,
+    });
+    expect(moved.card.state).toBe("review");
+  });
+});
+
+describe.each(sharedLogs)("revision guard interleaving (%s)", (_name, open) => {
+  it("refuses a delete when another instance edits between check and append", async () => {
+    const log = new GatedEventLog(open());
+    const deleter = new Kanban({ log });
+    const editor = new Kanban({ log });
+    const { card } = await deleter.add({ title: "task" }, human);
+
+    const gate = log.holdNext("card.deleted");
+    const removal = deleter.remove(card.id, human, "cli", {
+      expectedRevision: card.revision,
+    });
+    await gate.reached;
+    // The editor commits revision 2 while the delete is paused just before
+    // its durable append. The storage-side check must see it.
+    await editor.edit(card.id, { title: "edited meanwhile" }, human);
+    gate.release();
+
+    await expectKanbanError(() => removal, "revision_conflict");
+    const after = await deleter.card(card.id);
+    expect(after?.title).toBe("edited meanwhile");
+    expect(after?.revision).toBe(2);
+    expect((await deleter.history(card.id)).map((event) => event.type)).toEqual(
+      ["card.created", "card.updated"],
+    );
+  });
+
+  it("refuses a guarded move when another instance edits between check and append", async () => {
+    const log = new GatedEventLog(open());
+    const mover = new Kanban({ log });
+    const editor = new Kanban({ log });
+    const { card } = await mover.add({ title: "moving" }, human);
+
+    const gate = log.holdNext("card.moved");
+    const moving = mover.move(card.id, "review", human, "cli", {
+      expectedRevision: card.revision,
+    });
+    await gate.reached;
+    await editor.edit(card.id, { body: "edited meanwhile" }, human);
+    gate.release();
+
+    await expectKanbanError(() => moving, "revision_conflict");
+    const after = await mover.card(card.id);
+    expect(after?.state).toBe("todo");
+    expect(after?.body).toBe("edited meanwhile");
+    expect(after?.revision).toBe(2);
+    expect((await mover.history(card.id)).map((event) => event.type)).toEqual([
+      "card.created",
+      "card.updated",
+    ]);
   });
 });
 

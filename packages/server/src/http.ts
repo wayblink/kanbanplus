@@ -150,10 +150,25 @@ export function setCorsHeaders(res: ServerResponse, origin: string): void {
   res.setHeader("Vary", "Origin");
 }
 
-/** `If-Match: 3` / `If-Match: "3"` / `If-Match: W/"3"` → 3 */
+/**
+ * `If-Match: 3` / `If-Match: "3"` / `If-Match: W/"3"` → 3.
+ *
+ * A missing header means "no precondition". A header that is present but
+ * malformed is different: it is an explicit condition the server could not
+ * understand, so it is refused with 400 rather than silently dropped (which
+ * would turn a guarded delete into an unconditional one).
+ */
 export function parseIfMatch(value: string | undefined): number | undefined {
-  if (!value) return undefined;
-  const match = /(\d+)/.exec(value);
-  if (!match?.[1]) return undefined;
-  return Number(match[1]);
+  if (value === undefined) return undefined;
+  const match = /^(?:W\/)?(?:"(\d+)"|(\d+))$/.exec(value.trim());
+  const raw = match?.[1] ?? match?.[2];
+  const revision = raw === undefined ? Number.NaN : Number(raw);
+  if (!Number.isInteger(revision) || revision <= 0) {
+    throw new HttpError(
+      400,
+      "invalid_input",
+      'If-Match must be a positive integer revision (for example 3, "3", or W/"3")',
+    );
+  }
+  return revision;
 }

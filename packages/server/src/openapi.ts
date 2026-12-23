@@ -337,9 +337,48 @@ export function openApiSpec(): Record<string, unknown> {
         },
         delete: {
           summary: "Delete a card (creator only)",
+          parameters: [
+            {
+              name: "If-Match",
+              in: "header",
+              required: false,
+              schema: { type: "string" },
+              description:
+                'positive integer revision, optionally quoted or weak: 3, "3", or W/"3"',
+            },
+            {
+              name: "expectedRevision",
+              in: "query",
+              required: false,
+              schema: { type: "integer", minimum: 1 },
+              description:
+                "positive integer revision; the body field of the same name is also accepted",
+            },
+          ],
+          requestBody: {
+            required: false,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    expectedRevision: { type: "integer", minimum: 1 },
+                  },
+                },
+              },
+            },
+          },
           responses: {
             "204": { description: "deleted" },
+            "400": {
+              description:
+                "explicit but invalid expectedRevision or If-Match; nothing was deleted",
+            },
             "403": { description: "forbidden" },
+            "409": {
+              description:
+                "revision_conflict — the card changed or was deleted since the supplied revision",
+            },
           },
         },
       },

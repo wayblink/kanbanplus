@@ -136,6 +136,29 @@ describe.each(logs)("%s event log", (_name, open) => {
     expect(await log.since(0)).toHaveLength(3);
     await log.close();
   });
+
+  it("refuses an append whose expected card revision is stale", async () => {
+    const log = open();
+    await log.append([created("a")]); // revision 1
+    await log.append([moved(1)]); // revision 2
+
+    await expect(
+      log.append([deleted(1)], {
+        expectedCardRevision: { cardId: 1, revision: 1 },
+      }),
+    ).rejects.toMatchObject({ code: "revision_conflict" });
+    // The refused append wrote nothing: the card still has its two events.
+    expect((await log.byCard(1)).map((event) => event.type)).toEqual([
+      "card.created",
+      "card.moved",
+    ]);
+
+    const [stored] = await log.append([deleted(1)], {
+      expectedCardRevision: { cardId: 1, revision: 2 },
+    });
+    expect(stored?.type).toBe("card.deleted");
+    await log.close();
+  });
 });
 
 describe("SqliteEventLog", () => {

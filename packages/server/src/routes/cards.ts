@@ -183,8 +183,9 @@ export async function updateCard(ctx: RequestContext): Promise<void> {
 
 export async function deleteCard(ctx: RequestContext): Promise<void> {
   const id = parseId(ctx);
+  const body = readBodyObject(ctx.body);
   await ctx.kanban.remove(id, ctx.actor, ctx.source, {
-    expectedRevision: expectedRevision(ctx, readBodyObject(ctx.body)),
+    expectedRevision: expectedRevision(ctx, body),
   });
   sendNoContent(ctx.res);
 }
@@ -446,16 +447,39 @@ function parseNoteId(ctx: RequestContext): number {
  * `If-Match` header wins over `expectedRevision` in the body, which wins over
  * the query parameter. Only the header is required for old clients to keep
  * working; the other two are conveniences for JSON-only or URL-only callers.
- */ function expectedRevision(
+ *
+ * Absent means no precondition. Present-but-invalid is always a 400: silently
+ * treating `"1"` or `abc` as "no revision" would delete a card the caller
+ * believed was guarded.
+ */
+function expectedRevision(
   ctx: RequestContext,
   body: Record<string, unknown>,
 ): number | undefined {
-  const fromHeader = parseIfMatch(ctx.req.headers["if-match"]);
-  if (fromHeader !== undefined) return fromHeader;
-  const fromBody = body.expectedRevision;
-  if (typeof fromBody === "number") return fromBody;
-  const raw = ctx.query.get("expectedRevision");
-  if (raw === null || raw.trim() === "") return undefined;
-  const fromQuery = Number(raw);
-  return Number.isInteger(fromQuery) && fromQuery > 0 ? fromQuery : undefined;
+  const header = ctx.req.headers["if-match"];
+  if (header !== undefined) return parseIfMatch(header);
+  if (Object.prototype.hasOwnProperty.call(body, "expectedRevision")) {
+    const value = body.expectedRevision;
+    if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+      throw new HttpError(
+        400,
+        "invalid_input",
+        "expectedRevision must be a positive integer",
+      );
+    }
+    return value;
+  }
+  if (ctx.query.has("expectedRevision")) {
+    const raw = (ctx.query.get("expectedRevision") ?? "").trim();
+    const value = Number(raw);
+    if (!/^[1-9]\d*$/.test(raw) || !Number.isInteger(value)) {
+      throw new HttpError(
+        400,
+        "invalid_input",
+        "expectedRevision query parameter must be a positive integer",
+      );
+    }
+    return value;
+  }
+  return undefined;
 }

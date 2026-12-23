@@ -468,6 +468,14 @@ try {
       notice.includes("1 moved, 1 failed"),
     notice,
   );
+  const focusAfterPartialMove = await page.evaluate(
+    () => document.activeElement?.id ?? null,
+  );
+  check(
+    "a partial move leaves focus on the still-usable retry button",
+    focusAfterPartialMove === "bulk-move",
+    String(focusAfterPartialMove),
+  );
   const refusedErrors = consoleErrors.splice(errorsBeforeFailure);
   check(
     "the refused move is the only console network error",
@@ -541,6 +549,15 @@ try {
       ),
     wideDetailTexts.join(" | "),
   );
+  await refreshViaSse();
+  check(
+    "an SSE refresh keeps the expanded failure details open and focused",
+    (await wideDetails.evaluate((element) => element.open)) &&
+      (await wideDetails.locator("li").count()) === 5 &&
+      (await page.evaluate(() => document.activeElement?.id)) ===
+        "bulk-failures-toggle",
+    await page.evaluate(() => document.activeElement?.id ?? "none"),
+  );
   await page.locator('.lang-option[data-lang="zh"]').click();
   const wideChinese = await page
     .locator(`${bulk} .bulk-notice`)
@@ -555,6 +572,10 @@ try {
       wideChinese.length === 5 &&
       wideChinese.every((text) => text.includes("状态无效")),
     wideChinese.join(" | "),
+  );
+  check(
+    "switching language keeps the failure details open",
+    await wideDetails.evaluate((element) => element.open),
   );
   await page.locator('.lang-option[data-lang="en"]').click();
   const wideErrors = consoleErrors.splice(errorsBeforeWideFailure);
@@ -763,6 +784,14 @@ try {
       raceDeleteNotice.includes("revision conflict"),
     raceDeleteNotice,
   );
+  const focusAfterPartialDelete = await page.evaluate(
+    () => document.activeElement?.id ?? null,
+  );
+  check(
+    "a partial delete with no selection left focuses its failure notice",
+    focusAfterPartialDelete === "bulk-notice",
+    String(focusAfterPartialDelete),
+  );
   const raceDeleteWrites = writeRequests.filter(
     (write) =>
       write.method === "DELETE" &&
@@ -783,6 +812,121 @@ try {
     "the refused bulk delete is the only extra console error",
     raceDeleteErrors.length === 1 && raceDeleteErrors[0].includes("409"),
     raceDeleteErrors.join(" | "),
+  );
+
+  // The confirmation names exactly the cards that will change. While the
+  // first request is held, another client moves B into the destination and
+  // moves C (which was selected but already in Review, so it was not part of
+  // the confirmed change set) out of it. The loop must still send B's guarded
+  // request — it fails with 409 — and must not touch C.
+  const frozenA = await create("Bulk frozen snapshot A");
+  const frozenB = await create("Bulk frozen snapshot B");
+  const frozenC = await create("Bulk frozen snapshot C");
+  await api(`/api/cards/${frozenC.id}/move`, {
+    method: "POST",
+    body: { to: "review" },
+  });
+  await page
+    .locator(`.column[data-column="review"] ${cardSelector(frozenC.id)}`)
+    .waitFor();
+  await page.locator(cardSelector(frozenA.id)).waitFor();
+  await page.locator(cardSelector(frozenB.id)).waitFor();
+  await page.locator(checkbox(frozenA.id)).click();
+  await page.locator(checkbox(frozenB.id)).click();
+  await page.locator(checkbox(frozenC.id)).click();
+  await page.locator(`${bulk} .bulk-target`).selectOption("review");
+
+  let frozenPrompt = "";
+  let markFrozenAArrived;
+  let releaseFrozenA;
+  const frozenAArrived = new Promise((resolve) => {
+    markFrozenAArrived = resolve;
+  });
+  const frozenARelease = new Promise((resolve) => {
+    releaseFrozenA = resolve;
+  });
+  // Moving to Review uses the review action endpoint, not /move.
+  const frozenAPattern = new RegExp(`/api/cards/${frozenA.id}/review(?:\\?|$)`);
+  await page.route(frozenAPattern, async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    markFrozenAArrived();
+    await frozenARelease;
+    await route.continue();
+  });
+  const errorsBeforeFrozen = consoleErrors.length;
+  page.once("dialog", (dialog) => {
+    frozenPrompt = dialog.message();
+    void dialog.accept();
+  });
+  await page.locator(`${bulk} .bulk-move`).click();
+  await frozenAArrived;
+  await api(`/api/cards/${frozenB.id}/move`, {
+    method: "POST",
+    body: { to: "review" },
+  });
+  await api(`/api/cards/${frozenC.id}/move`, {
+    method: "POST",
+    body: { to: "todo" },
+  });
+  // Let the page consume the SSE updates before releasing the held request.
+  await page
+    .locator(`.column[data-column="review"] ${cardSelector(frozenB.id)}`)
+    .waitFor();
+  await page
+    .locator(`.column[data-column="todo"] ${cardSelector(frozenC.id)}`)
+    .waitFor();
+  releaseFrozenA();
+  await page
+    .locator(`${bulk} .bulk-notice`)
+    .filter({ hasText: `#${frozenB.id}` })
+    .waitFor();
+  await page.unroute(frozenAPattern);
+  const frozenAAfter = await api(`/api/cards/${frozenA.id}`);
+  const frozenBAfter = await api(`/api/cards/${frozenB.id}`);
+  const frozenCAfter = await api(`/api/cards/${frozenC.id}`);
+  const frozenNotice = await page.locator(`${bulk} .bulk-notice`).textContent();
+  const frozenWrites = writeRequests.filter(
+    (write) =>
+      write.method === "POST" &&
+      [frozenA.id, frozenB.id, frozenC.id].some((id) =>
+        write.path.startsWith(`/api/cards/${id}/`),
+      ),
+  );
+  const frozenBWrites = frozenWrites.filter((write) =>
+    write.path.endsWith(`/api/cards/${frozenB.id}/review`),
+  );
+  const frozenCWrites = frozenWrites.filter((write) =>
+    write.path.startsWith(`/api/cards/${frozenC.id}/`),
+  );
+  check(
+    "a bulk move keeps the confirmed changing snapshot across live updates",
+    frozenPrompt.includes("2 selected cards") &&
+      frozenAAfter.card.state === "review" &&
+      frozenBAfter.card.state === "review" &&
+      frozenCAfter.card.state === "todo" &&
+      frozenBWrites.length === 1 &&
+      frozenBWrites[0].body?.expectedRevision === frozenB.revision &&
+      frozenCWrites.length === 0 &&
+      frozenNotice.includes(`#${frozenB.id}`) &&
+      frozenNotice.includes("revision conflict"),
+    `prompt=${frozenPrompt} A=${frozenAAfter.card.state} B=${frozenBAfter.card.state} C=${frozenCAfter.card.state} notice=${frozenNotice}`,
+  );
+  const focusAfterFrozenMove = await page.evaluate(
+    () => document.activeElement?.id ?? null,
+  );
+  check(
+    "a partial move with no selection left focuses the failure notice",
+    focusAfterFrozenMove === "bulk-notice",
+    String(focusAfterFrozenMove),
+  );
+  const frozenErrors = consoleErrors.splice(errorsBeforeFrozen);
+  check(
+    "the refused frozen-snapshot move is the only extra console error",
+    frozenErrors.length === 1 && frozenErrors[0].includes("409"),
+    frozenErrors.join(" | "),
   );
 
   // A collapsed Done column renders only a preview. Select-all must only take

@@ -1,5 +1,6 @@
 import type { Event, NewEvent } from "./types.js";
 import { KanbanError } from "./errors.js";
+import { Projection } from "./projection.js";
 
 /**
  * Durable append-only event log. All front doors (CLI, MCP stdio, HTTP server)
@@ -26,9 +27,32 @@ export interface ImportSummary {
   readonly maxCardId: number;
 }
 
+/** The revision of a card as the projection would report it right now. */
+export interface ExpectedCardRevision {
+  readonly cardId: number;
+  readonly revision: number;
+}
+
+export interface AppendOptions {
+  /**
+   * Reject the append unless `cardId` still has exactly `revision` at the
+   * instant of the write. Implementations evaluate this in the same
+   * transaction (or synchronous critical section) as the append, so an edit
+   * by another writer cannot slip in between the caller's check and the write.
+   */
+  readonly expectedCardRevision?: ExpectedCardRevision | undefined;
+}
+
 export interface EventLog {
-  /** Atomically appends events and returns them with assigned ids. */
-  append(events: readonly NewEvent[]): Promise<Event[]>;
+  /**
+   * Atomically appends events and returns them with assigned ids. When an
+   * expected card revision is supplied, the whole append is refused with
+   * `revision_conflict` if that revision no longer holds.
+   */
+  append(
+    events: readonly NewEvent[],
+    options?: AppendOptions,
+  ): Promise<Event[]>;
   /** All events with an id greater than `id` (ascending). */
   since(id: number): Promise<Event[]>;
   /** All events for one card (ascending). */
@@ -43,6 +67,31 @@ export interface EventLog {
     options?: ImportEventsOptions,
   ): Promise<ImportSummary>;
   close(): void;
+}
+
+/**
+ * Refuses to append when the card's projected revision is not the expected
+ * one. Replaying through `Projection` is deliberate: revision is not simply
+ * "one per event carrying this cardId" — relation edges, parents and deleting
+ * another card can bump a card's revision too. Using the same projection the
+ * readers use keeps the storage-side check in step with what callers saw.
+ */
+export function assertExpectedCardRevision(
+  events: readonly Event[],
+  expected: ExpectedCardRevision | undefined,
+): void {
+  if (expected === undefined) return;
+  const projection = new Projection();
+  for (const event of events) projection.apply(event);
+  const current = projection.card(expected.cardId);
+  if (current === undefined || current.revision !== expected.revision) {
+    throw new KanbanError(
+      "revision_conflict",
+      current === undefined
+        ? `card ${expected.cardId} changed: expected revision ${expected.revision}, but the card no longer exists`
+        : `card ${expected.cardId} changed: expected revision ${expected.revision}, current revision ${current.revision}`,
+    );
+  }
 }
 
 /** Rejects imports that would not be a faithful, ordered replay. */
@@ -84,7 +133,15 @@ export class MemoryEventLog implements EventLog {
   private nextId = 1;
   private nextCardId = 1;
 
-  async append(rows: readonly NewEvent[]): Promise<Event[]> {
+  async append(
+    rows: readonly NewEvent[],
+    options: AppendOptions = {},
+  ): Promise<Event[]> {
+    if (rows.length === 0) return [];
+    // No `await` in this method: the check and the push run in one synchronous
+    // critical section, so two Kanban instances sharing this log cannot
+    // interleave a write between them.
+    assertExpectedCardRevision(this.events, options.expectedCardRevision);
     const stored: Event[] = [];
     for (const row of rows) {
       const id = this.nextId;

@@ -427,6 +427,67 @@ describe("cards REST", () => {
     expect(unconditional.status).toBe(204);
   });
 
+  it("rejects explicit but malformed revision conditions without deleting", async () => {
+    const card = await createCard("must survive a bad revision condition");
+    const attempts: { label: string; path: string; init: RequestInit }[] = [
+      {
+        label: "body string",
+        path: `/api/cards/${card.id}`,
+        init: {
+          method: "DELETE",
+          body: JSON.stringify({ expectedRevision: "1" }),
+        },
+      },
+      {
+        label: "query text",
+        path: `/api/cards/${card.id}?expectedRevision=abc`,
+        init: { method: "DELETE" },
+      },
+      {
+        label: "If-Match garbage",
+        path: `/api/cards/${card.id}`,
+        init: { method: "DELETE", headers: { "If-Match": "bogus" } },
+      },
+      {
+        label: "body zero",
+        path: `/api/cards/${card.id}`,
+        init: {
+          method: "DELETE",
+          body: JSON.stringify({ expectedRevision: 0 }),
+        },
+      },
+      {
+        label: "query float",
+        path: `/api/cards/${card.id}?expectedRevision=1.5`,
+        init: { method: "DELETE" },
+      },
+    ];
+    for (const attempt of attempts) {
+      const response = await request(attempt.path, attempt.init);
+      expect(response.status, attempt.label).toBe(400);
+      expect(
+        (await json<{ error: { code: string } }>(response)).error.code,
+        attempt.label,
+      ).toBe("invalid_input");
+      const stillThere = await request(`/api/cards/${card.id}`, {
+        auth: false,
+      });
+      expect(stillThere.status, attempt.label).toBe(200);
+      expect(
+        (await json<{ card: { title: string } }>(stillThere)).card.title,
+        attempt.label,
+      ).toBe("must survive a bad revision condition");
+    }
+
+    // A valid condition still works after the refused attempts: nothing was
+    // deleted and the guard was not silently disabled.
+    const fresh = await request(`/api/cards/${card.id}`, {
+      method: "DELETE",
+      headers: { "If-Match": '"1"' },
+    });
+    expect(fresh.status).toBe(204);
+  });
+
   it("runs the claim → review → done workflow with actor identity", async () => {
     const card = await createCard("implement", { reviewer: "jyxc" });
     const agentAuth = authHeaders({

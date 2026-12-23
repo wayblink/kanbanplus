@@ -249,7 +249,7 @@ export class Kanban {
     const parsed = this.parseInput(EditCardInputSchema, input);
     await this.projection.sync(this.log);
     const card = this.mustCard(id);
-    this.checkRevision(card, options);
+    const expectedRevision = this.checkRevision(card, options);
     this.assertCanModify(card, actor);
 
     const patch: Record<string, string | null> = {};
@@ -311,13 +311,16 @@ export class Kanban {
       }
     }
 
-    return this.emit({
-      actor,
-      source,
-      type: "card.updated",
-      cardId: id,
-      payload: { patch },
-    });
+    return this.emit(
+      {
+        actor,
+        source,
+        type: "card.updated",
+        cardId: id,
+        payload: { patch },
+      },
+      expectedRevision,
+    );
   }
 
   /** Start working a todo card: moves it to `doing` and assigns it to the actor. */
@@ -329,7 +332,7 @@ export class Kanban {
   ): Promise<MutationResult> {
     await this.projection.sync(this.log);
     const card = this.mustCard(id);
-    this.checkRevision(card, options);
+    const expectedRevision = this.checkRevision(card, options);
     if (card.state === "done") {
       throw new KanbanError(
         "invalid_state",
@@ -349,9 +352,15 @@ export class Kanban {
       // that means "this is mine", and refusing here would report a phantom
       // owner and send the caller off to "pick another card" over work that
       // is genuinely up for grabs.
-      return this.transition(id, "doing", "claim", actor, source, {
-        assignee: actor.name,
-      });
+      return this.transition(
+        id,
+        "doing",
+        "claim",
+        actor,
+        source,
+        { assignee: actor.name },
+        expectedRevision,
+      );
     }
     if (card.state === "review") {
       throw new KanbanError(
@@ -359,9 +368,15 @@ export class Kanban {
         `card ${id} is in review and cannot be claimed`,
       );
     }
-    return this.transition(id, "doing", "claim", actor, source, {
-      assignee: actor.name,
-    });
+    return this.transition(
+      id,
+      "doing",
+      "claim",
+      actor,
+      source,
+      { assignee: actor.name },
+      expectedRevision,
+    );
   }
 
   /** Hand a card to its reviewer: moves it to `review`. */
@@ -373,14 +388,22 @@ export class Kanban {
   ): Promise<MutationResult> {
     await this.projection.sync(this.log);
     const card = this.mustCard(id);
-    this.checkRevision(card, options);
+    const expectedRevision = this.checkRevision(card, options);
     if (card.state === "done") {
       throw new KanbanError(
         "invalid_state",
         `card ${id} is done and cannot be reviewed`,
       );
     }
-    return this.transition(id, "review", "review", actor, source);
+    return this.transition(
+      id,
+      "review",
+      "review",
+      actor,
+      source,
+      undefined,
+      expectedRevision,
+    );
   }
 
   /** Mark a card complete. Idempotent. */
@@ -392,9 +415,17 @@ export class Kanban {
   ): Promise<MutationResult> {
     await this.projection.sync(this.log);
     const card = this.mustCard(id);
-    this.checkRevision(card, options);
+    const expectedRevision = this.checkRevision(card, options);
     if (card.state === "done") return { card, events: [] };
-    return this.transition(id, "done", "done", actor, source);
+    return this.transition(
+      id,
+      "done",
+      "done",
+      actor,
+      source,
+      undefined,
+      expectedRevision,
+    );
   }
 
   /** Send a card back to `todo` (from any state). */
@@ -406,8 +437,16 @@ export class Kanban {
   ): Promise<MutationResult> {
     await this.projection.sync(this.log);
     const card = this.mustCard(id);
-    this.checkRevision(card, options);
-    return this.transition(id, "todo", "reopen", actor, source);
+    const expectedRevision = this.checkRevision(card, options);
+    return this.transition(
+      id,
+      "todo",
+      "reopen",
+      actor,
+      source,
+      undefined,
+      expectedRevision,
+    );
   }
 
   /** Move a card to an arbitrary column. */
@@ -421,8 +460,16 @@ export class Kanban {
     const target = this.parseInput(CardStateSchema, to);
     await this.projection.sync(this.log);
     const card = this.mustCard(id);
-    this.checkRevision(card, options);
-    return this.transition(id, target, "move", actor, source);
+    const expectedRevision = this.checkRevision(card, options);
+    return this.transition(
+      id,
+      target,
+      "move",
+      actor,
+      source,
+      undefined,
+      expectedRevision,
+    );
   }
 
   /** Permanently delete a card. Creator or the machine's owner. */
@@ -444,14 +491,17 @@ export class Kanban {
         `only the creator (${card.createdBy}) can delete card ${id}`,
       );
     }
-    this.checkRevision(card, options);
-    return this.emit({
-      actor,
-      source,
-      type: "card.deleted",
-      cardId: id,
-      payload: {},
-    });
+    const expectedRevision = this.checkRevision(card, options);
+    return this.emit(
+      {
+        actor,
+        source,
+        type: "card.deleted",
+        cardId: id,
+        payload: {},
+      },
+      expectedRevision,
+    );
   }
 
   /** Make card `id` wait on card `blockedById`. */
@@ -507,7 +557,7 @@ export class Kanban {
     await this.projection.sync(this.log);
     const card = this.mustCard(id);
     const parentCard = this.mustCard(parentId);
-    this.checkRevision(card, options);
+    const expectedRevision = this.checkRevision(card, options);
     this.assertCanModify(card, actor);
     if (id === parentId) {
       throw new KanbanError(
@@ -547,13 +597,16 @@ export class Kanban {
         `card ${parentId} is in ${parentCard.state} — an umbrella cannot take on the unfinished card ${id} (${card.state})`,
       );
     }
-    return this.emit({
-      actor,
-      source,
-      type: "card.parent_set",
-      cardId: id,
-      payload: { parent: parentId },
-    });
+    return this.emit(
+      {
+        actor,
+        source,
+        type: "card.parent_set",
+        cardId: id,
+        payload: { parent: parentId },
+      },
+      expectedRevision,
+    );
   }
 
   /** Make card `id` a top-level card again. Idempotent. */
@@ -565,16 +618,19 @@ export class Kanban {
   ): Promise<MutationResult> {
     await this.projection.sync(this.log);
     const card = this.mustCard(id);
-    this.checkRevision(card, options);
+    const expectedRevision = this.checkRevision(card, options);
     this.assertCanModify(card, actor);
     if (card.parent === null) return { card, events: [] };
-    return this.emit({
-      actor,
-      source,
-      type: "card.parent_cleared",
-      cardId: id,
-      payload: {},
-    });
+    return this.emit(
+      {
+        actor,
+        source,
+        type: "card.parent_cleared",
+        cardId: id,
+        payload: {},
+      },
+      expectedRevision,
+    );
   }
 
   /**
@@ -635,15 +691,18 @@ export class Kanban {
     const parsed = this.parseInput(AddNoteInputSchema, input);
     await this.projection.sync(this.log);
     const card = this.mustCard(id);
-    this.checkRevision(card, options);
+    const expectedRevision = this.checkRevision(card, options);
     this.assertCanModify(card, actor);
-    return this.emit({
-      actor,
-      source,
-      type: "card.note_added",
-      cardId: id,
-      payload: { text: parsed.text, url: parsed.url ?? null },
-    });
+    return this.emit(
+      {
+        actor,
+        source,
+        type: "card.note_added",
+        cardId: id,
+        payload: { text: parsed.text, url: parsed.url ?? null },
+      },
+      expectedRevision,
+    );
   }
 
   /** Edit a note's text and/or link. The note id is its `card.note_added` id. */
@@ -658,22 +717,25 @@ export class Kanban {
     const parsed = this.parseInput(UpdateNoteInputSchema, input);
     await this.projection.sync(this.log);
     const card = this.mustCard(id);
-    this.checkRevision(card, options);
+    const expectedRevision = this.checkRevision(card, options);
     this.assertCanModify(card, actor);
     this.mustNote(card, noteId);
-    return this.emit({
-      actor,
-      source,
-      type: "card.note_updated",
-      cardId: id,
-      payload: {
-        note: noteId,
-        patch: {
-          ...(parsed.text !== undefined ? { text: parsed.text } : {}),
-          ...(parsed.url !== undefined ? { url: parsed.url } : {}),
+    return this.emit(
+      {
+        actor,
+        source,
+        type: "card.note_updated",
+        cardId: id,
+        payload: {
+          note: noteId,
+          patch: {
+            ...(parsed.text !== undefined ? { text: parsed.text } : {}),
+            ...(parsed.url !== undefined ? { url: parsed.url } : {}),
+          },
         },
       },
-    });
+      expectedRevision,
+    );
   }
 
   /** Remove a note from a card. */
@@ -686,16 +748,19 @@ export class Kanban {
   ): Promise<MutationResult> {
     await this.projection.sync(this.log);
     const card = this.mustCard(id);
-    this.checkRevision(card, options);
+    const expectedRevision = this.checkRevision(card, options);
     this.assertCanModify(card, actor);
     this.mustNote(card, noteId);
-    return this.emit({
-      actor,
-      source,
-      type: "card.note_removed",
-      cardId: id,
-      payload: { note: noteId },
-    });
+    return this.emit(
+      {
+        actor,
+        source,
+        type: "card.note_removed",
+        cardId: id,
+        payload: { note: noteId },
+      },
+      expectedRevision,
+    );
   }
 
   close(): void {
@@ -764,6 +829,7 @@ export class Kanban {
     actor: Actor,
     source: EventSource,
     patch?: CardPatch,
+    expectedRevision?: number,
   ): Promise<MutationResult> {
     const card = this.mustCard(id);
     // Entering `someday` clears both owner fields. This is the engine's
@@ -811,18 +877,21 @@ export class Kanban {
     // An umbrella is the goal and its children are the parts of it, so the two
     // ends cannot disagree. See `assertHierarchy`.
     this.assertHierarchy(card, to);
-    return this.emit({
-      actor,
-      source,
-      type: "card.moved",
-      cardId: id,
-      payload: {
-        from: card.state,
-        to,
-        action,
-        ...(Object.keys(effective).length > 0 ? { patch: effective } : {}),
+    return this.emit(
+      {
+        actor,
+        source,
+        type: "card.moved",
+        cardId: id,
+        payload: {
+          from: card.state,
+          to,
+          action,
+          ...(Object.keys(effective).length > 0 ? { patch: effective } : {}),
+        },
       },
-    });
+      expectedRevision,
+    );
   }
 
   /**
@@ -935,13 +1004,25 @@ export class Kanban {
     return this.projection.hierarchyViolations();
   }
 
-  private async emit(event: NewEvent): Promise<MutationResult> {
+  private async emit(
+    event: NewEvent,
+    expectedRevision?: number,
+  ): Promise<MutationResult> {
     const model = event.actor.model?.trim();
     const normalized: NewEvent =
       model && event.payload.model === undefined
         ? { ...event, payload: { ...event.payload, model } }
         : event;
-    const [stored] = await this.log.append([normalized]);
+    const appendOptions =
+      expectedRevision === undefined || event.cardId === null
+        ? undefined
+        : {
+            expectedCardRevision: {
+              cardId: event.cardId,
+              revision: expectedRevision,
+            },
+          };
+    const [stored] = await this.log.append([normalized], appendOptions);
     if (!stored) {
       throw new KanbanError(
         "internal_error",
@@ -1009,7 +1090,16 @@ export class Kanban {
     return note;
   }
 
-  private checkRevision(card: Card, options?: MutationOptions): void {
+  /**
+   * Validates the caller's view of the card and returns the revision that the
+   * append itself must re-check inside the storage transaction. That second
+   * check is what closes the window between this read and the write when
+   * another Kanban instance or process commits in between.
+   */
+  private checkRevision(
+    card: Card,
+    options?: MutationOptions,
+  ): number | undefined {
     const parsed = this.parseInput(MutationOptionsSchema, options ?? {});
     const expected = parsed.expectedRevision;
     if (expected !== undefined && expected !== card.revision) {
@@ -1018,5 +1108,6 @@ export class Kanban {
         `card ${card.id} changed: expected revision ${expected}, current revision ${card.revision}`,
       );
     }
+    return expected;
   }
 }

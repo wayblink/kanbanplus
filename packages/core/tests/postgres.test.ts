@@ -100,6 +100,45 @@ describe.skipIf(connectionString === undefined)("PgEventLog", () => {
     });
   });
 
+  it("refuses an append whose expected card revision is stale", async () => {
+    await withLog(async (log) => {
+      await log.append([created("a")]); // revision 1
+      await log.append([moved(1)]); // revision 2
+      await expect(
+        log.append(
+          [
+            {
+              actor,
+              source: "cli",
+              type: "card.deleted",
+              cardId: 1,
+              payload: {},
+            },
+          ],
+          { expectedCardRevision: { cardId: 1, revision: 1 } },
+        ),
+      ).rejects.toMatchObject({ code: "revision_conflict" });
+      expect((await log.byCard(1)).map((event) => event.type)).toEqual([
+        "card.created",
+        "card.moved",
+      ]);
+
+      const [stored] = await log.append(
+        [
+          {
+            actor,
+            source: "cli",
+            type: "card.deleted",
+            cardId: 1,
+            payload: {},
+          },
+        ],
+        { expectedCardRevision: { cardId: 1, revision: 2 } },
+      );
+      expect(stored?.type).toBe("card.deleted");
+    });
+  });
+
   it("serialises concurrent card-id allocation", async () => {
     await withLog(async (log) => {
       await Promise.all(
