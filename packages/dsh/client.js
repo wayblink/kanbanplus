@@ -3651,10 +3651,10 @@ window.__ModuleLoader__.load({
   stroke-width: 1.8;
 }
 .kp-cockpit .kp-scatter-tooltip {
-  position: absolute;
-  z-index: 10;
+  position: fixed;
+  z-index: 1000;
   width: 300px;
-  max-width: calc(100% - 16px);
+  max-width: calc(100vw - 16px);
   padding: 11px 13px;
   border-radius: 12px;
   border: 1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary, #34d399) 45%, transparent);
@@ -4667,40 +4667,99 @@ window.__ModuleLoader__.load({
           });
         }
 
-        /** Position the glass card next to a dot, flipping near the right edge. */
+        /**
+         * Position the glass card beside a dot in viewport coordinates. Fixed
+         * positioning keeps the card out of `kp-board-scroll`'s overflow clip:
+         * dots near the top edge flip it below, dots near the bottom keep it
+         * above, and it clamps horizontally to the visible scroll area.
+         */
         const showTip = (event, entry) => {
           const TIP_WIDTH = 300;
-          const TIP_HEIGHT = 110;
-          let wrapWidth = 1000;
-          let wrapHeight = (wrapWidth * H) / W;
-          let dotX = (entry.cx / W) * wrapWidth;
-          let dotY = (entry.cy / W) * wrapWidth;
+          const TIP_HEIGHT = 120;
+          const TIP_GAP = 10;
+          const TIP_EDGE = 8;
+          const target = event?.currentTarget;
+          let bounds = null;
+          let dotRect = null;
           try {
-            const target = event?.currentTarget;
-            const svg = target?.ownerSVGElement;
-            const wrapRect = svg?.getBoundingClientRect?.();
-            const dotRect = target?.getBoundingClientRect?.();
-            if (wrapRect && dotRect) {
-              wrapWidth = wrapRect.width || wrapWidth;
-              wrapHeight = wrapRect.height || (wrapWidth * H) / W;
-              dotX = dotRect.left - wrapRect.left + (dotRect.width || 0) / 2;
-              dotY = dotRect.top - wrapRect.top + (dotRect.height || 0) / 2;
+            dotRect = target?.getBoundingClientRect?.() ?? null;
+            const scroller =
+              target?.closest?.(".kp-board-scroll") ??
+              target?.ownerSVGElement?.closest?.(".kp-board-scroll") ??
+              null;
+            const visible = scroller?.getBoundingClientRect?.() ?? null;
+            if (visible && visible.width > 0 && visible.height > 0) {
+              bounds = {
+                left: visible.left,
+                top: visible.top,
+                right: visible.left + visible.width,
+                bottom: visible.top + visible.height,
+              };
+            } else if (
+              typeof window !== "undefined" &&
+              window.innerWidth > 0 &&
+              window.innerHeight > 0
+            ) {
+              bounds = {
+                left: 0,
+                top: 0,
+                right: window.innerWidth,
+                bottom: window.innerHeight,
+              };
             }
           } catch {
             // Keep the fallback geometry when the host has no layout to measure.
           }
-          let left = dotX + 16;
-          if (left + TIP_WIDTH > wrapWidth - 8) {
-            left = Math.max(8, dotX - TIP_WIDTH - 16);
+          if (bounds === null) {
+            bounds = { left: 0, top: 0, right: 1000, bottom: (1000 * H) / W };
           }
-          const top = Math.max(
-            6,
-            Math.min(wrapHeight - TIP_HEIGHT - 6, dotY - TIP_HEIGHT / 2),
+          let dotX;
+          let dotTop;
+          let dotBottom;
+          if (
+            dotRect &&
+            Number.isFinite(dotRect.left) &&
+            Number.isFinite(dotRect.top)
+          ) {
+            dotX = dotRect.left + (dotRect.width || 0) / 2;
+            dotTop = dotRect.top;
+            dotBottom = Number.isFinite(dotRect.bottom)
+              ? dotRect.bottom
+              : dotRect.top + (dotRect.height || 0);
+          } else {
+            dotX = (entry.cx / W) * 1000;
+            dotTop = (entry.cy / W) * 1000;
+            dotBottom = dotTop;
+          }
+          const width = Math.max(
+            80,
+            Math.min(TIP_WIDTH, bounds.right - bounds.left - TIP_EDGE * 2),
+          );
+          const left = Math.max(
+            bounds.left + TIP_EDGE,
+            Math.min(bounds.right - TIP_EDGE - width, dotX - width / 2),
+          );
+          const above = dotTop - TIP_GAP - TIP_HEIGHT;
+          const below = dotBottom + TIP_GAP;
+          const fitsAbove = above >= bounds.top + TIP_EDGE;
+          const fitsBelow = below + TIP_HEIGHT <= bounds.bottom - TIP_EDGE;
+          let top;
+          if (fitsAbove) top = above;
+          else if (fitsBelow) top = below;
+          else {
+            // Neither side fits: take the roomier side, then keep it in view.
+            top =
+              dotTop - bounds.top >= bounds.bottom - dotBottom ? above : below;
+          }
+          top = Math.max(
+            bounds.top + TIP_EDGE,
+            Math.min(bounds.bottom - TIP_EDGE - TIP_HEIGHT, top),
           );
           setTip({
             item: entry.item,
             left: Math.round(left),
             top: Math.round(top),
+            width: Math.round(width),
           });
         };
 
@@ -4892,7 +4951,13 @@ window.__ModuleLoader__.load({
             {
               className: "kp-scatter-tooltip",
               role: "tooltip",
-              style: { left: tip.left, top: tip.top },
+              style: {
+                position: "fixed",
+                zIndex: 1000,
+                left: tip.left,
+                top: tip.top,
+                width: tip.width ?? 300,
+              },
             },
             h(
               "div",
@@ -5487,19 +5552,6 @@ window.__ModuleLoader__.load({
               }),
             ),
           ),
-        ),
-        h(
-          "div",
-          {
-            className: "kp-board-scroll",
-            style: {
-              flex: "1 1 auto",
-              minHeight: 0,
-              overflow: "auto",
-              padding: "10px 12px 16px",
-              scrollbarWidth: "thin",
-            },
-          },
           fullBoard.status === "error"
             ? footerNote(
                 `Could not start the full board: ${fullBoard.error}`,
@@ -5527,6 +5579,20 @@ window.__ModuleLoader__.load({
                 P.text2,
               )
             : null,
+        ),
+        h(
+          "div",
+          {
+            className: "kp-board-scroll",
+            style: {
+              flex: "1 1 auto",
+              minHeight: 0,
+              overflow: "auto",
+              padding: "10px 12px 16px",
+              scrollbarWidth: "thin",
+            },
+            onScroll: () => setTip(null),
+          },
           showCockpit
             ? renderCockpit({
                 live,

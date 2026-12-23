@@ -3750,3 +3750,200 @@ test("unclosed emphasis keeps long inputs linear and verbatim", () => {
     );
   }
 });
+
+/** A DOMRect-shaped box in viewport coordinates for scatter hover tests. */
+function layoutBox(left, top, width, height) {
+  return {
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+  };
+}
+
+/** A board whose 24h pulse carries two transition dots to hover. */
+function scatterBoard() {
+  const state = liveBoard();
+  state.last24h = pulse24h([
+    transition(1, 1, "claim", "todo", "doing"),
+    transition(2, 2, "review", "doing", "review"),
+  ]);
+  return state;
+}
+
+const SCATTER_SCROLLER = layoutBox(892, 120, 376, 720);
+
+/**
+ * Hover the first scatter dot with fake layout boxes. The fixed tooltip is
+ * positioned in viewport coordinates: Chromium keeps `container-type:
+ * inline-size` from establishing a containing block for fixed descendants.
+ */
+function hoverScatterTooltip(panel, { dot, scroller }) {
+  const tree = panel.render();
+  const dotNode = elementNodes(tree).find(
+    (node) => node.props?.["data-dot"] === true,
+  );
+  assert.ok(dotNode, "a scatter dot is rendered");
+  const scrollerBox = { getBoundingClientRect: () => scroller };
+  const svg = {
+    getBoundingClientRect: () => scroller,
+    closest: (selector) =>
+      selector === ".kp-board-scroll" ? scrollerBox : null,
+  };
+  const target = {
+    getBoundingClientRect: () => dot,
+    ownerSVGElement: svg,
+    closest: (selector) =>
+      selector === ".kp-board-scroll" ? scrollerBox : null,
+  };
+  dotNode.props.onMouseEnter({ currentTarget: target });
+  return panel.render();
+}
+
+/** The scatter tooltip card, if the current render shows one. */
+function tooltipOf(tree) {
+  return nodeWithClass(tree, "kp-scatter-tooltip");
+}
+
+test("the scatter tooltip is a fixed layer that flips below a dot at the top edge", () => {
+  const panel = interactivePanel({ state: scatterBoard() });
+  const dot = layoutBox(1050, 126, 10, 10);
+  const tree = hoverScatterTooltip(panel, {
+    dot,
+    scroller: SCATTER_SCROLLER,
+  });
+  const tip = tooltipOf(tree);
+  assert.ok(tip, "hovering a dot shows its tooltip");
+  assert.equal(
+    tip.props.style.position,
+    "fixed",
+    "the card leaves the scroll flow",
+  );
+  const left = tip.props.style.left;
+  const top = tip.props.style.top;
+  assert.ok(
+    top >= dot.bottom,
+    "with no room above, the card flips below the dot",
+  );
+  assert.ok(
+    top + 110 <= SCATTER_SCROLLER.bottom,
+    "the flipped card stays inside the visible scroll area",
+  );
+  assert.ok(left >= SCATTER_SCROLLER.left + 8, "the card clears the left edge");
+  assert.ok(
+    left + tip.props.style.width <= SCATTER_SCROLLER.right - 8,
+    "the card clears the right edge",
+  );
+});
+
+test("the scatter tooltip stays above a dot at the bottom edge", () => {
+  const panel = interactivePanel({ state: scatterBoard() });
+  const dot = layoutBox(1100, 800, 10, 10);
+  const tree = hoverScatterTooltip(panel, {
+    dot,
+    scroller: SCATTER_SCROLLER,
+  });
+  const tip = tooltipOf(tree);
+  assert.ok(tip, "hovering a dot shows its tooltip");
+  assert.equal(tip.props.style.position, "fixed");
+  const top = tip.props.style.top;
+  assert.ok(top < dot.top, "with no room below, the card flips above the dot");
+  assert.ok(top + 110 <= dot.top, "the card clears the dot above it");
+  assert.ok(
+    top >= SCATTER_SCROLLER.top + 8,
+    "the card stays inside the visible scroll area",
+  );
+});
+
+test("the scatter tooltip clamps horizontally to the visible scroll area", () => {
+  for (const dotLeft of [894, 1256]) {
+    const panel = interactivePanel({ state: scatterBoard() });
+    const dot = layoutBox(dotLeft, 400, 10, 10);
+    const tree = hoverScatterTooltip(panel, {
+      dot,
+      scroller: SCATTER_SCROLLER,
+    });
+    const tip = tooltipOf(tree);
+    assert.ok(tip, "hovering a dot shows its tooltip");
+    assert.equal(tip.props.style.position, "fixed");
+    const left = tip.props.style.left;
+    assert.equal(tip.props.style.width, 300);
+    assert.ok(
+      left >= SCATTER_SCROLLER.left + 8,
+      `a dot at x=${dotLeft} must not push the card off the left edge`,
+    );
+    assert.ok(
+      left + tip.props.style.width <= SCATTER_SCROLLER.right - 8,
+      `a dot at x=${dotLeft} must not push the card off the right edge`,
+    );
+  }
+});
+
+test("scrolling the board hides the scatter tooltip", () => {
+  const panel = interactivePanel({ state: scatterBoard() });
+  const tree = hoverScatterTooltip(panel, {
+    dot: layoutBox(1050, 126, 10, 10),
+    scroller: SCATTER_SCROLLER,
+  });
+  assert.ok(tooltipOf(tree), "hovering a dot shows its tooltip");
+  const scroller = nodeWithClass(tree, "kp-board-scroll");
+  assert.equal(
+    typeof scroller.props.onScroll,
+    "function",
+    "the scroll region reports scrolling so hover can be cleared",
+  );
+  scroller.props.onScroll();
+  assert.equal(
+    tooltipOf(panel.render()),
+    undefined,
+    "the stale tooltip is gone after scrolling",
+  );
+});
+
+test("Full board launch feedback renders in the fixed console outside the scroll region", () => {
+  const state = liveBoard();
+  const errorTree = renderPanel({
+    state,
+    fullBoard: { status: "error", error: "popup blocked" },
+  });
+  const errorConsole = nodeWithClass(errorTree, "kp-console");
+  const errorScroll = nodeWithClass(errorTree, "kp-board-scroll");
+  assert.ok(
+    textOf(errorConsole).includes(
+      "Could not start the full board: popup blocked",
+    ),
+    "the launch error sits with the Full board button",
+  );
+  assert.ok(
+    !textOf(errorScroll).includes("Could not start the full board"),
+    "the launch error is not left inside the scrolling area",
+  );
+
+  const url = "http://127.0.0.1:7321/?token=abc";
+  const readyTree = renderPanel({
+    state,
+    fullBoard: { status: "ready", url, mode: "local" },
+  });
+  const readyConsole = nodeWithClass(readyTree, "kp-console");
+  const readyScroll = nodeWithClass(readyTree, "kp-board-scroll");
+  assert.ok(
+    elementNodes(readyConsole).some(
+      (node) => node.type === "a" && node.props?.href === url,
+    ),
+    "the blocked-tab fallback link sits in the fixed console",
+  );
+  assert.ok(
+    !elementNodes(readyScroll).some(
+      (node) => node.type === "a" && node.props?.href === url,
+    ),
+    "the fallback link is not left inside the scrolling area",
+  );
+  assert.ok(
+    elementNodes(readyConsole).some(
+      (node) => node.type === "button" && textOf(node) === "Full board ↗",
+    ),
+    "the trigger and its feedback share the same fixed region",
+  );
+});
