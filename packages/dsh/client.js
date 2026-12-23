@@ -1,7 +1,7 @@
 /**
  * Browser half of the using-kanban bundle.
  *
- *  - a right-Sidebar `Kanban` panel with filters (search, project, scope, density);
+ *  - a right-Sidebar `Kanban` panel with search and project filters;
  *  - a composer chip with doing/todo/review counts that opens that panel;
  *  - a Tool view for `ukb` calls: board JSON becomes the same columns, other
  *    verbs a compact command card.
@@ -55,7 +55,6 @@ window.__ModuleLoader__.load({
 
     const TAB_KIND = "ukb-board";
     const TAB_ID = "@wayblink/kanbanplus-dsh/board";
-    const DENSITY_KEY = "ukb.panel.density";
     const COCKPIT_COLLAPSED_KEY = "ukb.panel.cockpit.collapsed";
 
     // Flow order: work first, history third-from-last, the shelf last — the same
@@ -143,46 +142,6 @@ window.__ModuleLoader__.load({
           },
         },
         label,
-      );
-    }
-
-    function segmented(options, value, onChange) {
-      return h(
-        "div",
-        {
-          style: {
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 2,
-            padding: 2,
-            borderRadius: 9,
-            background: T.layer1,
-            border: `1px solid ${T.border1}`,
-          },
-        },
-        ...options.map((option) =>
-          h(
-            "button",
-            {
-              key: option.value,
-              type: "button",
-              onClick: () => onChange(option.value),
-              title: option.title ?? option.label,
-              style: {
-                height: 22,
-                padding: "0 9px",
-                borderRadius: 7,
-                border: `1px solid ${value === option.value ? T.border2 : "transparent"}`,
-                background: value === option.value ? T.card : "transparent",
-                color: value === option.value ? T.text : T.text2,
-                font: `${value === option.value ? 600 : 500} 11px/1 inherit`,
-                cursor: "pointer",
-                whiteSpace: "nowrap",
-              },
-            },
-            option.label,
-          ),
-        ),
       );
     }
 
@@ -1936,13 +1895,6 @@ window.__ModuleLoader__.load({
 
     /* --------------------------------- filters -------------------------------- */
 
-    const SCOPES = [
-      { value: "all", label: "All" },
-      { value: "mine", label: "Mine", title: "Cards assigned to you" },
-      { value: "agent", label: "Agent", title: "Cards assigned to the agent" },
-      { value: "review", label: "Review", title: "Waiting for your review" },
-    ];
-
     function projectsOf(board) {
       const names = new Set();
       for (const state of STATES) {
@@ -1954,31 +1906,9 @@ window.__ModuleLoader__.load({
       return [...names].sort((a, b) => a.localeCompare(b));
     }
 
-    function matches(card, filters, identity) {
+    function matches(card, filters) {
       if (filters.project !== null && card.project !== filters.project)
         return false;
-      const owner = identity?.owner ?? null;
-      const agent = identity?.agent ?? null;
-      if (
-        filters.scope === "mine" &&
-        (owner === null || card.assignee !== owner)
-      )
-        return false;
-      if (
-        filters.scope === "agent" &&
-        (agent === null || card.assignee !== agent)
-      )
-        return false;
-      if (filters.scope === "review") {
-        if (card.state !== "review") return false;
-        if (
-          owner !== null &&
-          card.reviewer !== null &&
-          card.reviewer !== undefined &&
-          card.reviewer !== owner
-        )
-          return false;
-      }
       const query = filters.query.trim().toLowerCase();
       if (query !== "") {
         const haystack =
@@ -1988,36 +1918,15 @@ window.__ModuleLoader__.load({
       return true;
     }
 
-    function applyFilters(board, filters, identity) {
+    function applyFilters(board, filters) {
       const out = {};
       for (const state of STATES)
-        out[state] = board[state].filter((card) =>
-          matches(card, filters, identity),
-        );
+        out[state] = board[state].filter((card) => matches(card, filters));
       return out;
     }
 
     function countOf(board) {
       return STATES.reduce((sum, state) => sum + board[state].length, 0);
-    }
-
-    function readDensity() {
-      try {
-        return globalThis.localStorage?.getItem(DENSITY_KEY) === "compact";
-      } catch {
-        return false;
-      }
-    }
-
-    function writeDensity(compact) {
-      try {
-        globalThis.localStorage?.setItem(
-          DENSITY_KEY,
-          compact ? "compact" : "comfortable",
-        );
-      } catch {
-        // Storage may be unavailable; density simply does not persist.
-      }
     }
 
     function readCockpitCollapsed() {
@@ -2040,55 +1949,6 @@ window.__ModuleLoader__.load({
     }
 
     /* ------------------------------- full board ------------------------------- */
-
-    /** A blank tab opened inside the click handler, or null when blocked. */
-    function openBlankTab() {
-      try {
-        return typeof window === "undefined" ||
-          typeof window.open !== "function"
-          ? null
-          : window.open("about:blank", "_blank");
-      } catch {
-        return null;
-      }
-    }
-
-    /** Send the blank tab to `url`, or fall back to a programmatic link click. */
-    function openInTab(tab, url) {
-      if (tab !== null && tab !== undefined) {
-        try {
-          tab.opener = null;
-          tab.location.replace(url);
-          return true;
-        } catch {
-          // A tab the host closed in the meantime: fall through.
-        }
-      }
-      try {
-        if (
-          typeof document === "undefined" ||
-          typeof document.createElement !== "function"
-        ) {
-          return false;
-        }
-        const anchor = document.createElement("a");
-        anchor.href = url;
-        anchor.target = "_blank";
-        anchor.rel = "noopener noreferrer";
-        anchor.click();
-        return true;
-      } catch {
-        return false;
-      }
-    }
-
-    function closeTab(tab) {
-      try {
-        tab?.close?.();
-      } catch {
-        // The tab is the host's; it may already be gone.
-      }
-    }
 
     /* --------------------------------- cockpit -------------------------------- */
 
@@ -3423,14 +3283,12 @@ window.__ModuleLoader__.load({
     /* ---------------------------------- panel --------------------------------- */
 
     function BoardPanel(props = {}) {
-      const { status, board, identity, error, at, refresh } = useBoard();
+      const { status, board, error, at } = useBoard();
       const cwd = useSessionCwd(props);
       const [query, setQuery] = useState("");
       // `undefined` follows this Session's workspace; `null` is the explicit All
       // projects choice, so a manual pick survives the 20s refresh.
       const [projectChoice, setProjectChoice] = useState(undefined);
-      const [scope, setScope] = useState("all");
-      const [compact, setCompact] = useState(readDensity);
       const [expandedId, setExpandedId] = useState(null);
       const [details, setDetails] = useState({});
       const [collapsedStates, setCollapsedStates] = useState(() => new Set());
@@ -3438,8 +3296,6 @@ window.__ModuleLoader__.load({
       // the 20s refresh re-renders the same page instead of resetting it.
       const [pages, setPages] = useState({});
       const [expandedStates, setExpandedStates] = useState(() => new Set());
-
-      const [fullBoard, setFullBoard] = useState({ status: "idle" });
 
       const toggleCard = useCallback(
         (id) => {
@@ -3485,36 +3341,6 @@ window.__ModuleLoader__.load({
         setPages((current) => ({ ...current, [state]: 0 }));
       }, []);
 
-      /**
-       * The full board (`ukb web`) in a new tab.
-       *
-       * The blank tab is opened inside the click handler on purpose: a tab
-       * opened after the Host answers would be treated as a popup and blocked.
-       * The Host starts the CLI on first use and answers the URL it printed.
-       */
-      const openFullBoard = useCallback(() => {
-        if (fullBoard.status === "opening") return;
-        const tab = openBlankTab();
-        setFullBoard({ status: "opening" });
-        void startFullBoard().then((result) => {
-          if (!result.ok) {
-            closeTab(tab);
-            setFullBoard({ status: "error", error: result.error });
-            return;
-          }
-          if (openInTab(tab, result.url)) {
-            setFullBoard({ status: "idle" });
-            return;
-          }
-          // The tab was blocked: leave the URL on screen as a real link.
-          setFullBoard({
-            status: "ready",
-            url: result.url,
-            mode: result.mode,
-          });
-        });
-      }, [fullBoard.status]);
-
       const projects = useMemo(
         () => (board === null ? [] : projectsOf(board)),
         [board],
@@ -3542,27 +3368,15 @@ window.__ModuleLoader__.load({
         });
       }, []);
       useCockpitStyle();
-      const filters = useMemo(
-        () => ({ query, project, scope }),
-        [query, project, scope],
-      );
+      const filters = useMemo(() => ({ query, project }), [query, project]);
       const filtered = useMemo(
-        () => (board === null ? null : applyFilters(board, filters, identity)),
-        [board, filters, identity],
+        () => (board === null ? null : applyFilters(board, filters)),
+        [board, filters],
       );
       const total = filtered === null ? 0 : countOf(filtered);
       const grandTotal = board === null ? 0 : countOf(board);
       /** The visible board is narrowed — by a choice or by the workspace default. */
-      const scoped = query !== "" || project !== null || scope !== "all";
-      /** The reader has overridden a default, so Clear has something to restore. */
-      const adjusted =
-        query !== "" || projectChoice !== undefined || scope !== "all";
-
-      const clearFilters = useCallback(() => {
-        setQuery("");
-        setProjectChoice(undefined);
-        setScope("all");
-      }, []);
+      const scoped = query !== "" || project !== null;
 
       /** A scatter dot opens its card; a collapsed column is revealed first. */
       const openCardFromCockpit = useCallback(
@@ -3642,20 +3456,6 @@ window.__ModuleLoader__.load({
               )
             : null,
           h("span", { style: { flex: "1 1 auto" } }),
-          iconButton(
-            compact ? "Comfortable" : "Compact",
-            () => {
-              const next = !compact;
-              setCompact(next);
-              writeDensity(next);
-            },
-            compact,
-          ),
-          iconButton("Refresh", refresh),
-          iconButton(
-            fullBoard.status === "opening" ? "Starting…" : "Full board ↗",
-            openFullBoard,
-          ),
         ),
         h(
           "div",
@@ -3676,36 +3476,7 @@ window.__ModuleLoader__.load({
             setProjectChoice,
             projectChoice === undefined && workspaceProject !== null,
           ),
-          segmented(SCOPES, scope, setScope),
-          adjusted ? iconButton("Clear", clearFilters) : null,
         ),
-        fullBoard.status === "error"
-          ? footerNote(
-              `Could not start the full board: ${fullBoard.error}`,
-              T.warn,
-            )
-          : null,
-        fullBoard.status === "ready"
-          ? footerNote(
-              h(
-                "a",
-                {
-                  href: fullBoard.url,
-                  target: "_blank",
-                  rel: "noopener noreferrer",
-                  style: {
-                    color: T.accent,
-                    fontWeight: 500,
-                    wordBreak: "break-all",
-                  },
-                },
-                fullBoard.mode === "remote"
-                  ? "Open the remote board ↗"
-                  : "Open the full board ↗",
-              ),
-              T.text2,
-            )
-          : null,
         telemetry
           ? renderCockpit({
               data: telemetry,
@@ -3782,10 +3553,10 @@ window.__ModuleLoader__.load({
                       ? iconButton("Show all projects", () =>
                           setProjectChoice(null),
                         )
-                      : iconButton("Clear filters", clearFilters),
+                      : null,
                   )
                 : boardView(filtered, {
-                    compact,
+                    compact: false,
                     expandedId,
                     detail:
                       expandedId === null ? undefined : details[expandedId],
@@ -3808,21 +3579,6 @@ window.__ModuleLoader__.load({
       if (seconds < 60) return `${seconds}s ago`;
       const minutes = Math.round(seconds / 60);
       return `${minutes}m ago`;
-    }
-
-    /** A one-line notice under the filter bar (a launch error, a blocked tab). */
-    function footerNote(content, color) {
-      return h(
-        "div",
-        {
-          style: {
-            padding: "8px 14px 0",
-            font: "400 11.5px/1.45 inherit",
-            color,
-          },
-        },
-        content,
-      );
     }
 
     /* ---------------------------------- chip ---------------------------------- */

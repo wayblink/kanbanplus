@@ -501,21 +501,18 @@ function loadClient(hookValues, state, options = {}) {
  * of bug fails here.
  *
  * The state slots come in call order: the board state, its refresh nonce, the
- * query, the project choice, the scope, density, the expanded card id, the card
- * details, the collapsed sections, the column pages, the columns shown in full
- * the full-board launch state, the cockpit telemetry, the hidden scatter
- * actions and the hover tooltip.
+ * query, the project choice, the expanded card id, the card details, the
+ * collapsed sections, the column pages, the columns shown in full, the cockpit
+ * telemetry, the hidden scatter actions, the hover tooltip and collapse state.
  */
 function panelStateSlots({
   state = board(),
   query = "",
   projectChoice = undefined,
-  scope = "all",
   expandedId = null,
   details = {},
   pages = {},
   expandedStates = new Set(),
-  fullBoard = { status: "idle" },
   cockpit = { status: "ready", data: state, error: null },
   hiddenActions = new Set(),
   tip = null,
@@ -532,14 +529,11 @@ function panelStateSlots({
     0,
     query,
     projectChoice,
-    scope,
-    false,
     expandedId,
     details,
     new Set(),
     pages,
     expandedStates,
-    fullBoard,
     cockpit,
     hiddenActions,
     tip,
@@ -766,7 +760,6 @@ test("the board panel renders a ready board", () => {
   const text = JSON.stringify(tree);
   for (const expected of [
     "KanbanPlus",
-    "Refresh",
     "Filter cards",
     "Todo",
     "Doing",
@@ -778,6 +771,33 @@ test("the board panel renders a ready board", () => {
   ]) {
     assert.ok(text.includes(expected), `missing ${expected}`);
   }
+});
+
+test("the panel keeps only search and project controls in its header", () => {
+  const tree = renderPanel();
+  const labels = elementNodes(tree)
+    .filter((node) => node.type === "button")
+    .map((node) => textOf(node));
+  for (const removed of [
+    "Compact",
+    "Comfortable",
+    "Refresh",
+    "Full board ↗",
+    "All",
+    "Mine",
+    "Agent",
+    "Review",
+    "Clear",
+  ]) {
+    assert.ok(
+      !labels.includes(removed),
+      `removed control still renders: ${removed}`,
+    );
+  }
+  assert.ok(
+    elementNodes(tree).some((node) => node.type === "select"),
+    "the project selector remains",
+  );
 });
 
 test("the panel opens on the Session workspace's project", () => {
@@ -830,37 +850,6 @@ test("a workspace outside every project keeps the whole board", () => {
   assert.ok(text.includes("Ukanban card"));
   assert.ok(text.includes("Iceberg card"));
   assert.ok(text.includes("2 cards"));
-});
-
-test("the panel header offers the full board", () => {
-  const text = JSON.stringify(renderPanel());
-  assert.ok(
-    text.includes("Full board ↗"),
-    "the header carries the button that starts `ukb web`",
-  );
-});
-
-test("a failed full-board launch is reported, not swallowed", () => {
-  const text = JSON.stringify(
-    renderPanel({
-      fullBoard: { status: "error", error: "ukb CLI not found" },
-    }),
-  );
-  assert.ok(text.includes("Could not start the full board: ukb CLI not found"));
-});
-
-test("a blocked tab leaves the URL behind as a real link", () => {
-  const text = JSON.stringify(
-    renderPanel({
-      fullBoard: {
-        status: "ready",
-        url: "http://127.0.0.1:7000/?token=t",
-        mode: "local",
-      },
-    }),
-  );
-  assert.ok(text.includes("Open the full board ↗"));
-  assert.ok(text.includes("http://127.0.0.1:7000/?token=t"));
 });
 
 test("a host without the session hook still renders", () => {
