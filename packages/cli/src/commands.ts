@@ -646,40 +646,53 @@ export async function runCommand(
                 >["runtimeSeries"];
               }
             | undefined;
-          if (
-            flagBoolean(parsed.flags, "pulse") &&
-            kanban.events !== undefined
-          ) {
-            // The DSH sidebar and anything else reading `board --pulse` must
-            // get the same sampled running-agent series as GET /api/insights.
-            let runtimeSamples;
-            try {
-              const { readRuntimeHistory } =
-                await import("@wayblink/kanbanplus-server");
-              runtimeSamples = readRuntimeHistory(dir);
-            } catch {
-              // An older bundled server has no history module; keep the pulse
-              // usable and simply omit the optional series.
-              runtimeSamples = undefined;
+          if (flagBoolean(parsed.flags, "pulse")) {
+            if (kanban.events !== undefined) {
+              // The DSH sidebar and anything else reading `board --pulse` must
+              // get the same sampled running-agent series as GET /api/insights.
+              let runtimeSamples;
+              try {
+                const { readRuntimeHistory } =
+                  await import("@wayblink/kanbanplus-server");
+                runtimeSamples = readRuntimeHistory(dir);
+              } catch {
+                // An older bundled server has no history module; keep the pulse
+                // usable and simply omit the optional series.
+                runtimeSamples = undefined;
+              }
+              const runtime = runtimeForPulse(dir);
+              const summary = buildInsights({
+                events: await kanban.events(),
+                cards: await kanban.cards(),
+                days: 1,
+                timeZone: flagString(parsed.flags, "tz") ?? "UTC",
+                project: flagString(parsed.flags, "project"),
+                liveAgents: runtime.liveAgents,
+                runtimeMeta: runtime.runtimeMeta,
+                pulseFrom: flagString(parsed.flags, "pulse-from"),
+                pulseTo: flagString(parsed.flags, "pulse-to"),
+                runtimeSamples,
+              });
+              telemetry = {
+                live: summary.live,
+                last24h: summary.last24h,
+                runtimeSeries: summary.runtimeSeries,
+              };
+            } else if (transport.server !== null) {
+              // A remote board has no local event log or history file. Ask
+              // the server that owns them for the same `/api/insights` payload
+              // the Web cockpit uses, instead of silently omitting telemetry.
+              telemetry = await fetchRemotePulseTelemetry(
+                transport.server,
+                transport.token,
+                {
+                  timeZone: flagString(parsed.flags, "tz") ?? "UTC",
+                  project: flagString(parsed.flags, "project"),
+                  pulseFrom: flagString(parsed.flags, "pulse-from"),
+                  pulseTo: flagString(parsed.flags, "pulse-to"),
+                },
+              );
             }
-            const runtime = runtimeForPulse(dir);
-            const summary = buildInsights({
-              events: await kanban.events(),
-              cards: await kanban.cards(),
-              days: 1,
-              timeZone: flagString(parsed.flags, "tz") ?? "UTC",
-              project: flagString(parsed.flags, "project"),
-              liveAgents: runtime.liveAgents,
-              runtimeMeta: runtime.runtimeMeta,
-              pulseFrom: flagString(parsed.flags, "pulse-from"),
-              pulseTo: flagString(parsed.flags, "pulse-to"),
-              runtimeSamples,
-            });
-            telemetry = {
-              live: summary.live,
-              last24h: summary.last24h,
-              runtimeSeries: summary.runtimeSeries,
-            };
           }
           io.stdout(
             JSON.stringify({
@@ -960,6 +973,64 @@ function runtimeForPulse(dir: string) {
       updatedAt: runtime.updatedAt,
       ttlMs: runtime.ttlMs,
     },
+  };
+}
+
+interface PulseTelemetry {
+  readonly live: ReturnType<typeof buildInsights>["live"];
+  readonly last24h: ReturnType<typeof buildInsights>["last24h"];
+  readonly runtimeSeries: ReturnType<typeof buildInsights>["runtimeSeries"];
+}
+
+/**
+ * Read the historical pulse from a remote board's own aggregate endpoint.
+ * The server applies its clock, event log, runtime snapshot and history; the
+ * CLI only forwards the selected scope and returns the three telemetry fields
+ * DSH expects from `board --json --pulse`.
+ */
+async function fetchRemotePulseTelemetry(
+  server: string,
+  token: string | null,
+  query: {
+    readonly timeZone: string;
+    readonly project?: string | undefined;
+    readonly pulseFrom?: string | undefined;
+    readonly pulseTo?: string | undefined;
+  },
+): Promise<PulseTelemetry> {
+  const url = new URL(`${server.replace(/\/+$/u, "")}/api/insights`);
+  url.searchParams.set("days", "1");
+  url.searchParams.set("tz", query.timeZone);
+  if (query.project !== undefined) {
+    url.searchParams.set("project", query.project);
+  }
+  if (query.pulseFrom !== undefined) {
+    url.searchParams.set("pulseFrom", query.pulseFrom);
+  }
+  if (query.pulseTo !== undefined) {
+    url.searchParams.set("pulseTo", query.pulseTo);
+  }
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (token !== null) headers.authorization = `Bearer ${token}`;
+  let response: Response;
+  try {
+    response = await fetch(url, { headers });
+  } catch (error) {
+    throw new Error(
+      `cannot reach the board server at ${server}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(
+      `board server answered HTTP ${response.status}: ${text.trim() || "(empty body)"}`,
+    );
+  }
+  const body = (await response.json()) as Partial<PulseTelemetry>;
+  return {
+    live: body.live as PulseTelemetry["live"],
+    last24h: body.last24h as PulseTelemetry["last24h"],
+    runtimeSeries: body.runtimeSeries as PulseTelemetry["runtimeSeries"],
   };
 }
 

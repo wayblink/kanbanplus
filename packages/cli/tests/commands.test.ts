@@ -12,6 +12,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import type { Card } from "@wayblink/kanbanplus-core";
+import { startServer } from "@wayblink/kanbanplus-server";
 import { runCommand, type Io } from "../src/commands.js";
 import { resolveActor } from "../src/identity.js";
 import { UsageError } from "../src/argv.js";
@@ -705,6 +706,72 @@ describe("board commands", () => {
       from,
       to,
     });
+  });
+
+  it("reuses the remote insights endpoint for board --json --pulse", async () => {
+    const dir = tempDir();
+    await run(["add", "remote pulse", "--project", "demo"], dir);
+    const base = Date.now() - 90 * 60_000;
+    mkdirSync(join(dir, ".ukb"), { recursive: true });
+    writeFileSync(
+      join(dir, ".ukb", "runtime-history.jsonl"),
+      [
+        {
+          schemaVersion: 1,
+          ts: new Date(base).toISOString(),
+          running: { demo: 2 },
+        },
+        {
+          schemaVersion: 1,
+          ts: new Date(base + 30_000).toISOString(),
+          running: { demo: 3 },
+        },
+      ]
+        .map((line) => JSON.stringify(line))
+        .join("\n") + "\n",
+    );
+    const server = await startServer({
+      dir,
+      token: "remote-pulse-token",
+      runtimeHistoryIntervalMs: 3_600_000,
+    });
+    try {
+      const pulse = await run(
+        [
+          "board",
+          "--json",
+          "--brief",
+          "--pulse",
+          "--project",
+          "demo",
+          "--tz",
+          "UTC",
+          "--pulse-from",
+          new Date(base).toISOString(),
+          "--pulse-to",
+          new Date(base + 30_000).toISOString(),
+          "--server",
+          `http://127.0.0.1:${server.port}`,
+          "--token",
+          "remote-pulse-token",
+        ],
+        dir,
+      );
+      const payload = JSON.parse(pulse.out.join("\n"));
+      expect(payload.runtimeSeries.intervalMs).toBe(30_000);
+      expect(
+        payload.runtimeSeries.segments
+          .flat()
+          .map((point: { running: number }) => point.running),
+      ).toEqual([2, 3]);
+      expect(payload.live).toMatchObject({ doing: 0 });
+      expect(payload.last24h).toMatchObject({
+        from: new Date(base).toISOString(),
+        to: new Date(base + 30_000).toISOString(),
+      });
+    } finally {
+      await server.close();
+    }
   });
 
   it("clears one writer with a valid empty snapshot", async () => {

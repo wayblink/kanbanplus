@@ -30,13 +30,30 @@ export async function startServer(
   const { server, handler } = createKanbanServer(options);
   const { host, port } = handler.options;
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, host, () => {
-      server.removeListener("error", reject);
-      resolve();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, host, () => {
+        server.removeListener("error", reject);
+        resolve();
+      });
     });
-  });
+  } catch (error) {
+    // createKanbanHandler already started the background runtime sampler and
+    // opened the store. A failed listen (EADDRINUSE, bad bind address, …) must
+    // stop both instead of leaving a timer writing history forever.
+    try {
+      handler.close();
+    } catch {
+      // Keep the original listen error; cleanup is best-effort.
+    }
+    try {
+      server.close();
+    } catch {
+      // The server never started listening, so there is nothing to close.
+    }
+    throw error;
+  }
 
   const address = server.address();
   const actualPort =

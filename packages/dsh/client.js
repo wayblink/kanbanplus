@@ -4819,6 +4819,8 @@ window.__ModuleLoader__.load({
       let scatterBody = scatterEmpty;
       const startMs = Date.parse(pulse.from);
       const endMs = Date.parse(pulse.to);
+      const endShowsNow =
+        Number.isFinite(endMs) && endMs >= Date.now() - 60_000;
       if (
         (transitions.length > 0 || hasRuntime) &&
         Number.isFinite(startMs) &&
@@ -5045,7 +5047,9 @@ window.__ModuleLoader__.load({
                 className: "kp-scatter-tick",
               },
               index === 4
-                ? "Now"
+                ? endShowsNow
+                  ? "Now"
+                  : cockpitClock(timeZone, new Date(endMs), false)
                 : cockpitClock(
                     timeZone,
                     new Date(startMs + fraction * (endMs - startMs)),
@@ -5093,15 +5097,16 @@ window.__ModuleLoader__.load({
         if (hasRuntime) {
           const runtimeColor = scatterColors.runtime;
           const runtimePoints = runtimeSegs.flat();
-          const peakRuntime = Math.max(
-            1,
-            ...runtimePoints.map((point) => point.running),
-          );
+          const peakRuntime =
+            runtimePoints.length === 0
+              ? 0
+              : Math.max(...runtimePoints.map((point) => point.running));
+          const runtimeScaleMax = Math.max(1, peakRuntime);
           const runtimeTop = T + 10;
           const runtimeBottom = H - B - 10;
           const runtimeY = (value) =>
             runtimeBottom -
-            (value / peakRuntime) * (runtimeBottom - runtimeTop);
+            (value / runtimeScaleMax) * (runtimeBottom - runtimeTop);
           const runtimeChildren = [
             h(
               "title",
@@ -5146,7 +5151,7 @@ window.__ModuleLoader__.load({
             );
           });
           for (const [value, y] of [
-            [peakRuntime, runtimeTop],
+            [runtimeScaleMax, runtimeTop],
             [0, runtimeBottom],
           ]) {
             runtimeChildren.push(
@@ -5388,6 +5393,15 @@ window.__ModuleLoader__.load({
             "Click legend pills to toggle · Hover any dot for card & transition details",
           ),
         ),
+        ...(hasRuntime
+          ? []
+          : [
+              h(
+                "p",
+                { className: "kp-scatter-runtime-empty" },
+                "No runtime telemetry in this range",
+              ),
+            ]),
         scatterBody,
       );
 

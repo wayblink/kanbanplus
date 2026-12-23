@@ -181,6 +181,11 @@ export const RUNTIME_SERIES_MAX_POINTS = 720;
 export interface RuntimeAgentCountSample {
   readonly ts: string;
   readonly running: Readonly<Record<string, number>>;
+  /**
+   * An explicit gap marker written when the sampler had no valid snapshot.
+   * It is not a zero sample: the series must break at this timestamp.
+   */
+  readonly missing?: boolean | undefined;
 }
 
 export interface RuntimeAgentSeriesPoint {
@@ -613,46 +618,73 @@ function runtimeSeriesOf(
 ): RuntimeAgentSeries {
   // Same timestamp twice: the later record wins. This is the only dedupe the
   // store promises; old samples outside the pulse window never reach the chart.
-  const byTime = new Map<number, number>();
+  const byTime = new Map<number, { missing: boolean; running: number }>();
   for (const sample of samples) {
     const time = Date.parse(sample.ts);
     if (!Number.isFinite(time) || time < startMs || time > endMs) continue;
+    if (sample.missing === true) {
+      byTime.set(time, { missing: true, running: 0 });
+      continue;
+    }
     let running = 0;
     if (projectFilter === null) {
       for (const count of Object.values(sample.running)) {
         if (Number.isFinite(count) && count > 0) running += count;
       }
     } else {
-      const count = sample.running[projectFilter];
+      // Own properties only: a project called `constructor` must not resolve
+      // to Object.prototype's constructor.
+      const count = Object.prototype.hasOwnProperty.call(
+        sample.running,
+        projectFilter,
+      )
+        ? sample.running[projectFilter]
+        : undefined;
       if (typeof count === "number" && Number.isFinite(count) && count > 0) {
         running = count;
       }
     }
-    byTime.set(time, Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(running)));
+    byTime.set(time, {
+      missing: false,
+      running: Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(running)),
+    });
   }
   const ordered = [...byTime.entries()]
     .sort(([left], [right]) => left - right)
-    .map(([time, running]) => ({
+    .map(([time, value]) => ({
       ts: new Date(time).toISOString(),
-      running,
+      missing: value.missing,
+      running: value.running,
     }));
   if (ordered.length === 0) {
     return { segments: [], intervalMs: RUNTIME_AGENT_SAMPLE_INTERVAL_MS };
   }
-  const gapMs = RUNTIME_AGENT_SAMPLE_INTERVAL_MS * 3;
+  // One missed tick is 60s, already beyond this tolerance, so a short gap
+  // cannot be bridged by a line. Only ordinary cadence jitter stays joined.
+  const gapMs = RUNTIME_AGENT_SAMPLE_INTERVAL_MS * 1.5;
   const runs: RuntimeAgentSeriesPoint[][] = [];
+  let current: RuntimeAgentSeriesPoint[] | undefined;
+  let previousAt: number | null = null;
   for (const point of ordered) {
-    const current = runs[runs.length - 1];
-    const previous = current?.[current.length - 1];
+    const at = Date.parse(point.ts);
+    if (point.missing) {
+      // An explicit gap always ends the current run, even if the next real
+      // sample lands inside the jitter tolerance.
+      current = undefined;
+      previousAt = null;
+      continue;
+    }
     if (
       current !== undefined &&
-      previous !== undefined &&
-      Date.parse(point.ts) - Date.parse(previous.ts) <= gapMs
+      previousAt !== null &&
+      at - previousAt <= gapMs
     ) {
-      current.push(point);
+      current.push({ ts: point.ts, running: point.running });
     } else {
-      runs.push([point]);
+      current = [{ ts: point.ts, running: point.running }];
+      runs.push(current);
     }
+    previousAt = at;
   }
   return {
     segments: downsampleRuntimeRuns(runs, RUNTIME_SERIES_MAX_POINTS),
@@ -855,13 +887,26 @@ function projectFromPath(
     const seg = segments[i]?.trim().toLowerCase();
     if (!seg) continue;
     if (knownProjects.has(seg)) return seg;
-    if (seg.endsWith("-wt")) {
-      const base = seg.slice(0, -3);
-      if (knownProjects.has(base)) return base;
+    const base = seg.endsWith("-wt") ? seg.slice(0, -3) : seg;
+    if (base !== seg && knownProjects.has(base)) return base;
+    const alias = PROJECT_ALIASES.get(base);
+    // An exact project always wins; the old checkout name only maps when the
+    // board has moved to the new one and no longer has the old slug.
+    if (
+      alias !== undefined &&
+      knownProjects.has(alias) &&
+      !knownProjects.has(base)
+    ) {
+      return alias;
     }
   }
   return null;
 }
+
+/** Old checkout names that belong to a project after it was renamed. */
+const PROJECT_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["using-kanban", "kanbanplus"],
+]);
 
 function knownProjectsOf(cards: readonly Pick<Card, "project">[]): Set<string> {
   const knownProjects = new Set<string>();
@@ -875,10 +920,19 @@ function runtimeAgentProject(
   agent: LiveAgentSample,
   knownProjects: ReadonlySet<string>,
 ): string | null {
-  return (
-    agent.project?.trim().toLowerCase() ||
-    projectFromPath(agent.cwd, knownProjects)
-  );
+  const explicit = agent.project?.trim().toLowerCase();
+  if (explicit) {
+    const alias = PROJECT_ALIASES.get(explicit);
+    if (
+      alias !== undefined &&
+      knownProjects.has(alias) &&
+      !knownProjects.has(explicit)
+    ) {
+      return alias;
+    }
+    return explicit;
+  }
+  return projectFromPath(agent.cwd, knownProjects);
 }
 
 /**
@@ -898,13 +952,15 @@ export function summarizeRunningAgentsByProject(
     const key = JSON.stringify([agent.source ?? "", agent.id]);
     if (!unique.has(key)) unique.set(key, agent);
   }
-  const counts: Record<string, number> = {};
+  // A Map avoids prototype-key hazards (a project named `constructor`); the
+  // final Object.fromEntries only creates own properties.
+  const counts = new Map<string, number>();
   for (const agent of unique.values()) {
     if (agent.status === "idle") continue;
     const project = runtimeAgentProject(agent, knownProjects) ?? "__none__";
-    counts[project] = (counts[project] ?? 0) + 1;
+    counts.set(project, (counts.get(project) ?? 0) + 1);
   }
-  return counts;
+  return Object.fromEntries(counts);
 }
 
 function buildLiveStatus(

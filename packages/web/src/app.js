@@ -44,6 +44,39 @@ export function runtimeSeriesSegments(series) {
     .filter((segment) => segment.length > 0);
 }
 
+/**
+ * Geometry inputs for the runtime overlay. `peak` is the real observed
+ * maximum (0 is a true zero, null means no samples at all) while `scaleMax`
+ * is only the divisor used to draw the line; never label `scaleMax` as peak.
+ */
+export function runtimeSeriesChart(series) {
+  const segments = runtimeSeriesSegments(series);
+  const points = segments.flat();
+  const peak =
+    points.length === 0
+      ? null
+      : Math.max(...points.map((point) => point.running));
+  return {
+    segments,
+    hasTelemetry: points.length > 0,
+    peak,
+    scaleMax: Math.max(1, peak ?? 0),
+  };
+}
+
+/** The i18n key for the "no samples" notice, or null when samples exist. */
+export function runtimeSeriesNotice(series) {
+  return runtimeSeriesChart(series).hasTelemetry
+    ? null
+    : "insights.pulseRuntimeEmpty";
+}
+
+/** The right axis edge is "now" only when the range actually ends now. */
+export function pulseAxisEndShowsNow(to, now = Date.now()) {
+  const end = Date.parse(to);
+  return Number.isFinite(end) && end >= now - 60_000;
+}
+
 export function previewCards(cards, columnId, expanded = false) {
   const all = [...cards];
   if (
@@ -1724,6 +1757,7 @@ export const I18N = {
     "insights.pulseRuntimeHint":
       "Sampled from runtime snapshots every 30s; a gap means no telemetry, not zero",
     "insights.pulseRuntimePeak": "{n} peak",
+    "insights.pulseRuntimeEmpty": "No runtime telemetry in this range",
     "insights.actionClaim": "Claim",
     "insights.actionReview": "Review",
     "insights.actionDone": "Done",
@@ -2040,6 +2074,7 @@ export const I18N = {
     "insights.pulseRuntimeHint":
       "每 30 秒从运行时快照采样；断开表示没有遥测，不代表数量为 0",
     "insights.pulseRuntimePeak": "峰值 {n}",
+    "insights.pulseRuntimeEmpty": "所选范围无运行时遥测",
     "insights.actionClaim": "认领",
     "insights.actionReview": "提审",
     "insights.actionDone": "完成",
@@ -6505,8 +6540,10 @@ function startApp() {
     const transitions = Array.isArray(pulse.transitionsList)
       ? pulse.transitionsList
       : [];
-    const runtimeSegs = runtimeSeriesSegments(runtimeSeries);
-    const hasRuntime = runtimeSegs.length > 0;
+    const runtimeChart = runtimeSeriesChart(runtimeSeries);
+    const runtimeSegs = runtimeChart.segments;
+    const hasRuntime = runtimeChart.hasTelemetry;
+    const runtimeNotice = runtimeSeriesNotice(runtimeSeries);
     const runtimeKey = "runtime";
     const counts = { claim: 0, review: 0, done: 0, move: 0 };
     for (const item of transitions) {
@@ -6602,6 +6639,11 @@ function startApp() {
       insightEl("span", "scatter-hint", t("insights.pulseScatterHint")),
     );
     box.append(top);
+    if (runtimeNotice !== null) {
+      // No samples is a distinct state from a real sampled zero: say so rather
+      // than silently dropping the running-agents key from the legend.
+      box.append(insightEl("p", "scatter-runtime-empty", t(runtimeNotice)));
+    }
 
     if (transitions.length === 0 && !hasRuntime) {
       box.append(
@@ -6622,6 +6664,7 @@ function startApp() {
     const maxY = H - B - 12;
     const startMs = Date.parse(pulse.from);
     const endMs = Math.max(startMs + 1, Date.parse(pulse.to));
+    const endShowsNow = pulseAxisEndShowsNow(pulse.to);
     const xOf = (ts) => {
       const ratio = Math.max(
         0,
@@ -6720,7 +6763,9 @@ function startApp() {
       label.setAttribute("class", "scatter-tick");
       label.textContent =
         idx === 4
-          ? t("insights.pulseNow")
+          ? endShowsNow
+            ? t("insights.pulseNow")
+            : fmtTime.format(new Date(endMs))
           : fmtTime.format(new Date(startMs + f * (endMs - startMs)));
       svg.append(label);
     });
@@ -6757,15 +6802,13 @@ function startApp() {
     svg.append(wave);
 
     if (hasRuntime) {
-      const runtimePoints = runtimeSegs.flat();
-      const peakRuntime = Math.max(
-        1,
-        ...runtimePoints.map((point) => point.running),
-      );
+      const peakRuntime = runtimeChart.peak ?? 0;
+      const runtimeScaleMax = runtimeChart.scaleMax;
       const runtimeTop = T + 10;
       const runtimeBottom = H - B - 10;
       const runtimeY = (value) =>
-        runtimeBottom - (value / peakRuntime) * (runtimeBottom - runtimeTop);
+        runtimeBottom -
+        (value / runtimeScaleMax) * (runtimeBottom - runtimeTop);
       const runtimeGroup = document.createElementNS(ns, "g");
       runtimeGroup.setAttribute("class", "scatter-runtime");
       const runtimeTitle = document.createElementNS(ns, "title");
@@ -6800,7 +6843,7 @@ function startApp() {
         runtimeGroup.append(path);
       }
       for (const [value, y] of [
-        [peakRuntime, runtimeTop],
+        [runtimeScaleMax, runtimeTop],
         [0, runtimeBottom],
       ]) {
         const tick = document.createElementNS(ns, "text");

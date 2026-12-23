@@ -40,7 +40,8 @@
 - **24 小时口径**：`[now-24h, now]` 的滚动窗口，对比 `[now-48h, now-24h)`；小时桶从窗口起点按整小时切分，标签用调用方时区。同一张卡重复完成只计一次，并归入最后一次完成的小时；reopen 后仍保留历史完成数，但不进「刚交付」清单。删除卡片保留历史动作，不进交付清单。
 - **实时 Agent 口径**：`buildInsights()` 接收 `readRuntimeAgentsSnapshot()` 合并后的 `liveAgents`；有效快照中，主数字与模型分布统计「自身 running」以及「自身 idle 但有 running 后代的主会话（统筹中）」，小字另列主会话/子 Agent、统筹中与 idle 总数。项目归属先用快照里的 `project`，否则用 `cwd` 的路径片段匹配看板上已有的 project slug（含 `-wt` 工作树后缀回退）。模型分布按 Harness 上报的 `model` 字符串与 Agent ID 一起归类（Gemini / DeepSeek / Step / GPT / Claude / Other），不是进程探测。DSH Host 还会在写操作（`claim`/`review`/`done` 等）中自动透传调用方 Agent 的真实模型为 `--model <provider>/<model>`，让 transition 与后续 Doing 卡片的模型归属可见；这与 runtime 遥测是两条独立的数据路径。
 - **无快照时**：`readRuntimeAgentsSnapshot()` 返回 `missing`，服务端与 CLI 的 pulse 传 `undefined` 给 `buildInsights()`，实时区回退到「Doing 卡片的负责人去重」：负责人缺失时用最近事件里的 actor，仍没有事件时按卡片 ID（`card-<id>`）估算；估算按「模型族 + 身份」去重，模型归类同时参考模型字符串与身份（负责人 / actor / Agent ID）。界面标注「Doing owners (estimated) / 执行中卡片负责人（估算）」。这是看板推断，不是实时进程监控。
-- **运行中 Agent 曲线口径**：即时快照会被覆盖、60s 后过期，留不下历史。服务端启动一个独立于浏览器的采样器，每 30s 读一次合并后的运行时快照，把 `status === "running"` 的 Agent 按 project 分桶追加到 `<board>/.ukb/runtime-history.jsonl`（不归属已知 project 的进入 `__none__`，idle 的统筹主会话不计入，与 `live.runningAgents` 同口径）。没有有效快照时不写样本，因此曲线上是**断档**而不是 0；合并后有效但 0 个 Agent（`empty`）的快照会记下真实的 0。样本保留 30 天，查看长区间时服务端用 LTTB 降采样到最多 720 点，并保留原始断档。`GET /api/insights` 在 `runtimeSeries: { segments: [{ ts, running }...], intervalMs }` 返回已按 time range/project 过滤的结果；`kb board --json --brief --pulse`（DSH 侧栏的 `/api/ukb/cockpit` 数据源）同样携带该字段。它**不**使用「Doing 卡片推断」的看板回退值。
+- **运行中 Agent 曲线口径**：即时快照会被覆盖、60s 后过期，留不下历史。服务端启动一个独立于浏览器的采样器，每 30s 读一次合并后的运行时快照，把 `status === "running"` 的 Agent 按 project 分桶追加到 `<board>/.ukb/runtime-history.jsonl`（不归属已知 project 的进入 `__none__`，idle 的统筹主会话不计入，与 `live.runningAgents` 同口径）。合并后有效但 0 个 Agent（`empty`）的快照会记下真实的 0；没有有效快照（`missing`）时**显式追加一条 `{ schemaVersion: 1, ts, missing: true }` 缺样标记**，所以曲线上是**断档**而不是 0。服务端按 1.5 个采样周期（45s）作为抖动容差，遇到缺样标记必然断段——漏采一次（中间 60s 没有样本）就不会被连成实线。样本保留 30 天：裁剪器每分钟执行一次，独立于当前是否有遥测；读取时也按同一窗口过滤。查看长区间时服务端用 LTTB 降采样到最多 720 点，并保留原始断档。`GET /api/insights` 在 `runtimeSeries: { segments: [{ ts, running }...], intervalMs }` 返回已按 time range/project 过滤的结果；`kb board --json --brief --pulse`（DSH 侧栏的 `/api/ukb/cockpit` 数据源）同样携带该字段，远程看板则直接向服务端 `/api/insights` 取同一份 `{ live, last24h, runtimeSeries }`。它**不**使用「Doing 卡片推断」的看板回退值。
+- **采样器在哪运行**：历史采样器长在看板服务端（`kb web` / `startServer` 创建的 HTTP 服务），不是 DSH 插件进程。只安装并运行 DSH 插件、没有起看板服务时，实时快照仍会上报，但不会落盘历史曲线。
 - 被删除的卡片仍然参与历史回放（删除前的事件算数），但不进当前状态。
 
 ## 4. 四 Harness 运行时遥测
@@ -71,4 +72,4 @@ Runtime 遥测是**可选增强**：看板、CLI、MCP 与 24 小时 Insights �
 - **一次全量回放**而不是增量缓存：这个规模的板（千级事件）单次请求是毫秒级，缓存带来的失效问题不值得。事件数到十万级时再考虑按日物化。
 - **零依赖图表**：内联 SVG 手写，和整个 Web UI 的零构建一致，不引 chart 库。
 - **不在 v1**：按 actor 拆分、90 天热力图、可拼装的 widget。需要时再加，数据层已经够用。
-- **运行中 Agent 曲线先攒历史**：采样器只在服务端运行期间存样本，首次启动前的时间没有数据（留白）；它也不能从旧事件日志反推历史。采样频率 30s 意味着短于 30s 的尖峰可能被漏掉；调度延迟超过 3 个周期（90s）按断档处理。
+- **运行中 Agent 曲线先攒历史**：采样器只在服务端运行期间存样本，首次启动前的时间没有数据（留白）；它也不能从旧事件日志反推历史。采样频率 30s 意味着短于 30s 的尖峰可能被漏掉；超过 1.5 个采样周期（45s）的间隔或显式缺样标记都按断档处理。

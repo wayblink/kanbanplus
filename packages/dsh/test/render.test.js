@@ -5003,3 +5003,83 @@ test("runtime samples keep the chart alive when there are no transitions", () =>
   );
   assert.equal(controls(tree, "runtime").length, 1);
 });
+
+test("a zero runtime series reports a real peak of 0 and is not a missing-telemetry state", () => {
+  const state = board();
+  const now = Date.now();
+  state.last24h = pulse24h([]);
+  state.runtimeSeries = {
+    intervalMs: 30_000,
+    segments: [
+      [
+        { ts: new Date(now - 120_000).toISOString(), running: 0 },
+        { ts: new Date(now - 90_000).toISOString(), running: 0 },
+      ],
+    ],
+  };
+  const tree = renderPanel({ state });
+  const text = JSON.stringify(tree);
+  assert.ok(!text.includes("No runtime telemetry in this range"));
+  const runtime = elementNodes(tree).find(
+    (node) => node.props?.className === "kp-scatter-runtime",
+  );
+  assert.ok(runtime, "a real zero still draws the runtime series");
+  const title = elementNodes(runtime).find((node) => node.type === "title");
+  assert.equal(textOf(title), "Running agents · peak 0");
+  assert.ok(!textOf(runtime).includes("peak 1"));
+  const ticks = elementNodes(runtime)
+    .filter((node) => node.props?.className === "kp-scatter-runtime-tick")
+    .map(textOf);
+  // 1 is the drawing divisor only; the reported peak above stays 0.
+  assert.deepEqual(ticks, ["1", "0"]);
+});
+
+test("the scatter says when the selected range has no runtime telemetry", () => {
+  const state = board();
+  state.last24h = pulse24h([transition(1, 1, "done", "review", "done")]);
+  const tree = renderPanel({ state });
+  const text = JSON.stringify(tree);
+  assert.ok(text.includes("No runtime telemetry in this range"));
+  assert.equal(
+    elementNodes(tree).filter(
+      (node) => node.props?.className === "kp-scatter-runtime",
+    ).length,
+    0,
+    "no fabricated zero line replaces the missing telemetry",
+  );
+  assert.equal(controls(tree, "runtime").length, 0);
+});
+
+test("a historical range ends its axis with the real end time, not Now", () => {
+  const state = board();
+  const end = new Date("2026-06-01T12:34:00.000Z");
+  const start = new Date(end.getTime() - 2 * 3_600_000);
+  state.last24h = pulse24h([], {
+    from: start.toISOString(),
+    to: end.toISOString(),
+  });
+  state.runtimeSeries = {
+    intervalMs: 30_000,
+    segments: [
+      [{ ts: new Date(end.getTime() - 60_000).toISOString(), running: 1 }],
+    ],
+  };
+  const tree = renderPanel({ state });
+  const ticks = elementNodes(tree)
+    .filter((node) => node.props?.className === "kp-scatter-tick")
+    .map(textOf);
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hourCycle: "h23",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(end);
+  const pick = (type) => parts.find((part) => part.type === type)?.value;
+  const expectedEnd = `${pick("hour")}:${pick("minute")}`;
+  assert.equal(ticks[ticks.length - 1], expectedEnd);
+  assert.notEqual(ticks[ticks.length - 1], "Now");
+});

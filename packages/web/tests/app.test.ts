@@ -42,7 +42,10 @@ import {
   parseActor,
   polylinePath,
   previewCards,
+  pulseAxisEndShowsNow,
   resolveDocRef,
+  runtimeSeriesChart,
+  runtimeSeriesNotice,
   runtimeSeriesSegments,
   runtimeSourceChipProps,
   rewriteDocRefs,
@@ -1874,5 +1877,55 @@ describe("runtime series payloads", () => {
       ],
       [{ ts: "2026-06-01T10:02:00.000Z", running: 0 }],
     ]);
+  });
+
+  it("separates no telemetry from a real zero peak", () => {
+    expect(runtimeSeriesChart(undefined)).toEqual({
+      segments: [],
+      hasTelemetry: false,
+      peak: null,
+      scaleMax: 1,
+    });
+    expect(runtimeSeriesNotice(undefined)).toBe("insights.pulseRuntimeEmpty");
+    const zero = runtimeSeriesChart({
+      segments: [
+        [
+          { ts: "2026-06-01T10:00:00.000Z", running: 0 },
+          { ts: "2026-06-01T10:00:30.000Z", running: 0 },
+        ],
+      ],
+    });
+    expect(zero.hasTelemetry).toBe(true);
+    expect(runtimeSeriesNotice({ segments: [[]] })).toBe(
+      "insights.pulseRuntimeEmpty",
+    );
+    expect(
+      runtimeSeriesNotice({
+        segments: [[{ ts: "2026-06-01T10:00:00.000Z", running: 0 }]],
+      }),
+    ).toBeNull();
+    expect(zero.peak).toBe(0);
+    // 1 is only the drawing divisor, never the reported peak.
+    expect(zero.scaleMax).toBe(1);
+    expect(
+      runtimeSeriesChart({
+        segments: [[{ ts: "2026-06-01T10:00:00.000Z", running: 3 }]],
+      }),
+    ).toMatchObject({ peak: 3, scaleMax: 3 });
+  });
+
+  it("labels the right axis edge Now only when the range ends now", () => {
+    const now = Date.parse("2026-06-01T12:00:00.000Z");
+    expect(pulseAxisEndShowsNow("2026-06-01T12:00:00.000Z", now)).toBe(true);
+    expect(pulseAxisEndShowsNow("2026-06-01T11:59:30.000Z", now)).toBe(true);
+    expect(pulseAxisEndShowsNow("2026-06-01T11:58:00.000Z", now)).toBe(false);
+    expect(pulseAxisEndShowsNow("not-a-date", now)).toBe(false);
+  });
+
+  it("names the missing runtime telemetry state in both languages", () => {
+    expect(I18N.en["insights.pulseRuntimeEmpty"]).toBe(
+      "No runtime telemetry in this range",
+    );
+    expect(I18N.zh["insights.pulseRuntimeEmpty"]).toBe("所选范围无运行时遥测");
   });
 });

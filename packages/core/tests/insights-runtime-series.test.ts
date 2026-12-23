@@ -75,11 +75,12 @@ describe("runtime agent series", () => {
       sample(0, { web: 1 }),
       sample(30_000, { web: 2 }),
       sample(60_000, { web: 3 }),
-      // 3x the cadence still belongs to the run (timer jitter).
-      sample(150_000, { web: 4 }),
-      sample(180_000, { web: 5 }),
-      sample(300_000, { web: 6 }),
-      sample(330_000, { web: 7 }),
+      // Up to half a cadence of jitter (45s) still belongs to the run.
+      sample(105_000, { web: 4 }),
+      sample(135_000, { web: 5 }),
+      // One missed 30s tick is a 60s hole: never a straight line across it.
+      sample(195_000, { web: 6 }),
+      sample(225_000, { web: 7 }),
     ];
     expect(shape(series(samples))).toEqual([
       [1, 2, 3, 4, 5],
@@ -89,6 +90,17 @@ describe("runtime agent series", () => {
       const times = segment.map((p) => Date.parse(p.ts));
       expect(times).toEqual([...times].sort((a, b) => a - b));
     }
+  });
+
+  it("breaks on an explicit gap marker even when timestamps are close", () => {
+    const samples: RuntimeAgentCountSample[] = [
+      sample(0, { web: 1 }),
+      { ts: iso(30_000), running: {}, missing: true },
+      sample(45_000, { web: 2 }),
+    ];
+    // Without the marker 45s is within the jitter tolerance; the marker is
+    // authoritative and must split the run.
+    expect(shape(series(samples))).toEqual([[1], [2]]);
   });
 
   it("lets the same timestamp appear once, with the later sample winning", () => {
@@ -132,7 +144,7 @@ describe("runtime agent series", () => {
   it("still stays under the point budget with hundreds of tiny runs", () => {
     const count = 800;
     const startMs = NOW.getTime() - count * 100_000;
-    // 100s apart is beyond the 90s gap tolerance, so every sample is its own
+    // 100s apart is beyond the 45s gap tolerance, so every sample is its own
     // run. The chart must thin whole runs, never join them with a line.
     const samples = Array.from({ length: count }, (_, index) => ({
       ts: new Date(startMs + index * 100_000).toISOString(),
@@ -243,5 +255,83 @@ describe("runtime agent series", () => {
         0,
       ),
     ).toBe(live.runningAgents);
+  });
+
+  it("buckets projects with prototype-like names without dropping samples", () => {
+    const cards: Array<Pick<Card, "project">> = [{ project: "constructor" }];
+    const agents: LiveAgentSample[] = [
+      {
+        id: "a",
+        source: "dsh",
+        model: null,
+        cwd: "/work/constructor",
+        project: null,
+        kind: "main",
+        status: "running",
+      },
+      {
+        id: "b",
+        source: "dsh",
+        model: null,
+        cwd: "/work/misc",
+        project: "constructor",
+        kind: "main",
+        status: "running",
+      },
+    ];
+    const running = summarizeRunningAgentsByProject(agents, cards);
+    expect(Object.prototype.hasOwnProperty.call(running, "constructor")).toBe(
+      true,
+    );
+    expect(running).toEqual({ constructor: 2 });
+    const result = series(
+      [sample(0, { constructor: 2 }), sample(30_000, { constructor: 1 })],
+      "constructor",
+    );
+    expect(shape(result)).toEqual([[2, 1]]);
+  });
+
+  it("maps the using-kanban checkout alias to kanbanplus", () => {
+    const cards: Array<Pick<Card, "project">> = [{ project: "kanbanplus" }];
+    const agents: LiveAgentSample[] = [
+      {
+        id: "a",
+        source: "dsh",
+        model: null,
+        cwd: "/work/using-kanban",
+        project: null,
+        kind: "main",
+        status: "running",
+      },
+      {
+        id: "b",
+        source: "dsh",
+        model: null,
+        cwd: "/work/using-kanban-wt/3937",
+        project: null,
+        kind: "main",
+        status: "running",
+      },
+      {
+        id: "c",
+        source: "dsh",
+        model: null,
+        cwd: "/work/misc",
+        project: "using-kanban",
+        kind: "main",
+        status: "running",
+      },
+    ];
+    expect(summarizeRunningAgentsByProject(agents, cards)).toEqual({
+      kanbanplus: 3,
+    });
+    // When the old slug still exists it wins exactly; the alias does not
+    // steal worktrees from a project that kept its old name.
+    expect(
+      summarizeRunningAgentsByProject(agents, [
+        { project: "using-kanban" },
+        { project: "kanbanplus" },
+      ]),
+    ).toEqual({ "using-kanban": 3 });
   });
 });
