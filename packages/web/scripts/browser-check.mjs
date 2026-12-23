@@ -487,6 +487,33 @@ async function main() {
       `"${cardPage.heading}" · hash=${cardPage.hash} · ${cardPage.width}px of ${cardPage.viewport} (${Math.round(pageWide * 100)}%) · columns=${cardPage.columns} · ${cardPage.historyItems} history entries · back=${cardPage.hasBack} copy=${cardPage.hasCopy}`,
     ]);
 
+    const deleteAction = await cdp.evaluate(`(() => {
+        const foot = document.querySelector('#card-page .dialog-foot');
+        const buttons = [...foot.querySelectorAll('button')];
+        const del = buttons.find((b) => /delete|删除/i.test(b.textContent));
+        const claim = buttons.find((b) => /claim|认领/i.test(b.textContent));
+        const group = foot.querySelector('.actions');
+        if (!del || !claim || !group) return { found: false };
+        return {
+          found: true,
+          label: del.textContent.trim(),
+          grouped: del.parentElement === group && claim.parentElement === group,
+          rightOfClaim:
+            del.getBoundingClientRect().left >=
+            claim.getBoundingClientRect().left,
+          groups: foot.querySelectorAll('.actions').length,
+        };
+      })()`);
+    report.push([
+      "delete is one word in the right-hand action group",
+      deleteAction.found &&
+        (deleteAction.label === "Delete" || deleteAction.label === "删除") &&
+        deleteAction.grouped &&
+        deleteAction.rightOfClaim &&
+        deleteAction.groups === 1,
+      JSON.stringify(deleteAction),
+    ]);
+
     // escape leaves the page and returns to the board
     await cdp.send("Input.dispatchKeyEvent", {
       type: "keyDown",
@@ -682,6 +709,120 @@ async function main() {
       directionOnly.cards.length === 1 &&
         directionOnly.cards[0] === "project: web card",
       `cards=${directionOnly.cards.join("/")}`,
+    ]);
+
+    const scopedHash = await cdp.evaluate("window.location.hash");
+    report.push([
+      "active board filters are carried in the hash",
+      scopedHash === "#/board?project=web&subproject=checkout",
+      `hash=${scopedHash}`,
+    ]);
+
+    // Clicking the empty space around a card is a way back, and the board it
+    // came from is still filtered.
+    await cdp.clickCenter(".card");
+    let scopedCardReady = false;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      scopedCardReady = await cdp.evaluate(
+        `document.querySelector('#card-page .dialog-head h2') !== null`,
+      );
+      if (scopedCardReady) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    // A click inside the page must not close it.
+    await cdp.clickCenter("#card-page .dialog-head h2");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const clickInsideStayed = await cdp.evaluate(
+      `getComputedStyle(document.querySelector('#card-page')).display !== 'none' && window.location.hash.startsWith('#/card/')`,
+    );
+    const cardGutter = await cdp.evaluate(`(() => {
+      const r = document.querySelector('#card-page').getBoundingClientRect();
+      return { left: Math.round(r.left), right: Math.round(innerWidth - r.right) };
+    })()`);
+    // Use the wider gutter so local runs with narrower windows still land on
+    // the background rather than on the card.
+    const outsideX =
+      cardGutter.left >= cardGutter.right
+        ? Math.max(1, Math.floor(cardGutter.left / 2))
+        : width - Math.max(1, Math.floor(cardGutter.right / 2));
+    await cdp.clickPoint(outsideX, Math.round(height / 2));
+    let outsideClosed = false;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      outsideClosed = await cdp.evaluate(
+        `getComputedStyle(document.querySelector('#card-page')).display === 'none' && document.querySelector('#board').hidden === false`,
+      );
+      if (outsideClosed) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    let restoredAfterOutside = {
+      project: "",
+      subproject: "",
+      cards: [],
+      hash: "",
+    };
+    if (outsideClosed) {
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        restoredAfterOutside = JSON.parse(
+          await cdp.evaluate(`JSON.stringify({
+            project: document.getElementById("filter-project").value,
+            subproject: document.getElementById("filter-subproject").value,
+            cards: [...document.querySelectorAll(".card-title")].map((e) => e.textContent),
+            hash: window.location.hash,
+          })`),
+        );
+        if (restoredAfterOutside.project === "web") break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    report.push([
+      "clicking outside the card closes it and keeps the filters",
+      scopedCardReady &&
+        clickInsideStayed &&
+        outsideClosed &&
+        restoredAfterOutside.project === "web" &&
+        restoredAfterOutside.subproject === "checkout" &&
+        restoredAfterOutside.cards.length === 1 &&
+        restoredAfterOutside.hash === "#/board?project=web&subproject=checkout",
+      `insideStayed=${clickInsideStayed} · closed=${outsideClosed} · project=${restoredAfterOutside.project} · subproject=${restoredAfterOutside.subproject} · cards=${restoredAfterOutside.cards.join("/")} · hash=${restoredAfterOutside.hash}`,
+    ]);
+
+    // The browser's own Back button must restore the same filtered board.
+    await cdp.clickCenter(".card");
+    let backCardReady = false;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      backCardReady = await cdp.evaluate(
+        `document.querySelector('#card-page .dialog-head h2') !== null`,
+      );
+      if (backCardReady) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    await cdp.evaluate("history.back()");
+    let afterBack = {
+      onBoard: false,
+      project: "",
+      subproject: "",
+      hash: "",
+    };
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      afterBack = JSON.parse(
+        await cdp.evaluate(`JSON.stringify({
+          onBoard: getComputedStyle(document.querySelector('#card-page')).display === 'none' && document.querySelector('#board').hidden === false,
+          project: document.getElementById("filter-project").value,
+          subproject: document.getElementById("filter-subproject").value,
+          hash: window.location.hash,
+        })`),
+      );
+      if (afterBack.onBoard && afterBack.project === "web") break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    report.push([
+      "browser Back restores the filtered board",
+      backCardReady &&
+        afterBack.onBoard &&
+        afterBack.project === "web" &&
+        afterBack.subproject === "checkout" &&
+        afterBack.hash === "#/board?project=web&subproject=checkout",
+      `onBoard=${afterBack.onBoard} · project=${afterBack.project} · subproject=${afterBack.subproject} · hash=${afterBack.hash}`,
     ]);
 
     // clear it again so the rest of the check sees the whole board; changing

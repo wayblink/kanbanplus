@@ -14,6 +14,7 @@ import {
   actionForColumn,
   actorOptions,
   axisTicks,
+  boardFilterHash,
   cardIdFromHash,
   cardPath,
   blockedCardIds,
@@ -883,6 +884,11 @@ describe("internationalisation", () => {
     expect(zh).toEqual(en);
   });
 
+  it("keeps the card delete action to one word", () => {
+    expect(I18N.en["drawer.delete"]).toBe("Delete");
+    expect(I18N.zh["drawer.delete"]).toBe("删除");
+  });
+
   it("has no empty or untranslated strings", () => {
     for (const [code, table] of Object.entries(I18N)) {
       for (const [key, value] of Object.entries(table)) {
@@ -1437,5 +1443,28 @@ describe("card links", () => {
 
   it("builds the shareable path", () => {
     expect(cardPath(42)).toBe("#/card/42");
+  });
+
+  it("carries every active board filter on a board link", () => {
+    expect(boardFilterHash({})).toBe("#/board");
+    expect(boardFilterHash({ project: "web" })).toBe("#/board?project=web");
+    expect(
+      boardFilterHash({
+        q: "auth flow",
+        project: "web",
+        subproject: "checkout",
+        assignee: "anne",
+        reviewer: "bob",
+      }),
+    ).toBe(
+      "#/board?q=auth+flow&project=web&subproject=checkout&assignee=anne&reviewer=bob",
+    );
+  });
+
+  it("leaves empty filters out of the board link", () => {
+    expect(boardFilterHash({ project: "", reviewer: "" })).toBe("#/board");
+    expect(boardFilterHash({ project: "", subproject: "checkout" })).toBe(
+      "#/board?subproject=checkout",
+    );
   });
 });

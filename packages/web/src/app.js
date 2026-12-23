@@ -115,6 +115,23 @@ export function cardPath(id) {
   return `#/card/${id}`;
 }
 
+/**
+ * The board hash that carries every active filter.
+ *
+ * The hash is what makes a filtered board shareable, reloadable, and — more
+ * importantly for everyday use — restorable after opening a card. Empty
+ * filters are left out so a clean board stays a plain `#/board`.
+ */
+export function boardFilterHash(filter = {}) {
+  const params = new URLSearchParams();
+  for (const key of ["q", "project", "subproject", "assignee", "reviewer"]) {
+    const value = String(filter[key] ?? "");
+    if (value !== "") params.set(key, value);
+  }
+  const query = params.toString();
+  return query ? `#/board?${query}` : "#/board";
+}
+
 /** Everything a text search looks at — the id, notes included, links and all. */
 function cardHaystack(card) {
   const notes = (card.notes ?? [])
@@ -1355,7 +1372,7 @@ export const I18N = {
     "drawer.done": "Done",
     "drawer.reopen": "Reopen",
     "drawer.someday": "Park in someday",
-    "drawer.delete": "Delete card",
+    "drawer.delete": "Delete",
     "drawer.noteText": "Remark",
     "drawer.noteUrl": "Link — https://… or a local path",
     "drawer.addNote": "Add note",
@@ -1657,7 +1674,7 @@ export const I18N = {
     "drawer.done": "完成",
     "drawer.reopen": "重新打开",
     "drawer.someday": "搁置到 someday",
-    "drawer.delete": "删除卡片",
+    "drawer.delete": "删除",
     "drawer.noteText": "备注内容",
     "drawer.noteUrl": "链接 — https://… 或本机路径",
     "drawer.addNote": "添加备注",
@@ -2646,11 +2663,12 @@ function startApp() {
   }
 
   /**
-   * Adopt `?project=` from the board's hash.
+   * Adopt the board's filters from its hash.
    *
-   * This is how a project bar on Insights drills through: the hash carries the
-   * filter, so the view is linkable and the back button works. A bare
-   * `#/board` means the whole board, which is also the way back out.
+   * This is how a project bar on Insights drills through, and how opening a
+   * card and coming back keeps the slice the reader was on: the hash carries
+   * every filter, so the view is linkable and the back button works. A bare
+   * `#/board` means the whole board.
    */
   function syncBoardDeepLink() {
     const params = hashParams();
@@ -2659,6 +2677,24 @@ function startApp() {
     const subproject = params.get("subproject");
     // A direction without a repository is not a scope.
     state.filter.subproject = project ? (subproject ?? "") : "";
+    state.filter.q = params.get("q") ?? "";
+    state.filter.assignee = params.get("assignee") ?? "";
+    state.filter.reviewer = params.get("reviewer") ?? "";
+    els.filterQ.value = state.filter.q;
+  }
+
+  /**
+   * Write the filters back to the board hash without adding a history entry.
+   *
+   * Opening a card pushes its own hash, so the card's ← Board and the browser's
+   * Back both land on the filtered board the reader left. `replaceState` keeps
+   * typing in the search box from filling the Back stack.
+   */
+  function syncBoardHash() {
+    if (state.route !== "board") return;
+    const next = boardFilterHash(state.filter);
+    if (window.location.hash === next) return;
+    window.history.replaceState(null, "", next);
   }
 
   /** The section targeted by `#/docs/<id>`, if any. */
@@ -2701,7 +2737,7 @@ function startApp() {
       const id = currentCardId();
       if (id === null) {
         // `#/card/` with no number is not a card; the board is the way out.
-        window.location.hash = "#/board";
+        window.location.hash = boardFilterHash(state.filter);
         return;
       }
       state.openCardId = id;
@@ -3902,7 +3938,7 @@ function startApp() {
 
   /** Leave the card page for where the reader came from (or the board). */
   function closeCardPage() {
-    const back = state.cardReturnHash || "#/board";
+    const back = state.cardReturnHash || boardFilterHash(state.filter);
     state.cardReturnHash = "";
     window.location.hash = back;
   }
@@ -4207,9 +4243,7 @@ function startApp() {
     historyField.append(historyList);
     side.append(historyField);
 
-    // delete
-    const danger = document.createElement("div");
-    danger.className = "actions";
+    // delete — one word, beside the transitions it shares the footer with
     const del = document.createElement("button");
     del.type = "button";
     del.className = "danger";
@@ -4220,16 +4254,16 @@ function startApp() {
         await api(`/api/cards/${id}`, { method: "DELETE" });
         toast(`deleted #${id}`);
         state.cardReturnHash = "";
-        window.location.hash = "#/board";
+        window.location.hash = boardFilterHash(state.filter);
       } catch (error) {
         toast(error.message, "error");
       }
     });
-    danger.append(del);
+    actions.append(del);
 
     const foot = document.createElement("div");
     foot.className = "dialog-foot";
-    foot.append(danger, actions);
+    foot.append(actions);
 
     els.cardPage.append(header, body, foot);
     appendHistory(historyList, payload.history ?? []);
@@ -6881,10 +6915,12 @@ function startApp() {
   window.addEventListener("resize", scheduleEventFit);
   els.filterQ.addEventListener("input", () => {
     state.filter.q = els.filterQ.value;
+    syncBoardHash();
     renderBoard();
   });
   els.filterAssignee.addEventListener("change", () => {
     state.filter.assignee = els.filterAssignee.value;
+    syncBoardHash();
     renderBoard();
   });
   els.filterProject.addEventListener("change", () => {
@@ -6893,19 +6929,64 @@ function startApp() {
     // change would leave a filter that can never match.
     state.filter.subproject = "";
     renderFilterOptions();
+    syncBoardHash();
     renderBoard();
     // The project filter narrows the read on the server, not just the DOM.
     scheduleRefresh();
   });
   els.filterSubproject.addEventListener("change", () => {
     state.filter.subproject = els.filterSubproject.value;
+    syncBoardHash();
     renderBoard();
     scheduleRefresh();
   });
   els.filterReviewer.addEventListener("change", () => {
     state.filter.reviewer = els.filterReviewer.value;
+    syncBoardHash();
     renderBoard();
   });
+
+  // Board links keep the reader's filters. A bare `#/board` would silently
+  // reset the slice they are looking at when they jump back from a card.
+  for (const link of document.querySelectorAll(
+    '.brand, .nav-link[data-route="board"]',
+  )) {
+    link.addEventListener("click", (event) => {
+      const target = boardFilterHash(state.filter);
+      if (target === "#/board") return;
+      event.preventDefault();
+      if (window.location.hash !== target) window.location.hash = target;
+    });
+  }
+
+  // A card reads as a window laid over the board, so clicking the empty area
+  // around it is a way out. The press has to start outside, so selecting text
+  // inside the card and releasing over the margin does not dismiss it; links,
+  // buttons and other overlays keep their own click behaviour.
+  let outerPress = false;
+  document.addEventListener("pointerdown", (event) => {
+    const target = event.target;
+    outerPress =
+      state.route === "card" &&
+      els.docViewer.hidden &&
+      target instanceof Element &&
+      !els.cardPage.contains(target) &&
+      !target.closest(
+        "a, button, input, select, textarea, label, [role='button'], #toasts, #modal, #doc-viewer",
+      ) &&
+      // A press on the viewport's scrollbar is not a click on the page.
+      !(
+        window.innerWidth > document.documentElement.clientWidth &&
+        event.clientX >= document.documentElement.clientWidth
+      );
+  });
+  document.addEventListener("click", () => {
+    if (!outerPress) return;
+    outerPress = false;
+    if (state.route !== "card" || !els.docViewer.hidden) return;
+    closeCardPage();
+  });
+
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     // The document viewer sits on top of the card page, so Escape peels one
