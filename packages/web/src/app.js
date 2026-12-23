@@ -1291,6 +1291,8 @@ export const I18N = {
     "column.showLess": "show less",
     "column.empty": "nothing here",
     "bulk.region": "Bulk actions",
+    "bulk.enter": "Select",
+    "bulk.exit": "Exit selection",
     "bulk.selected": "{n} selected",
     "bulk.selectCard": "Select card #{id}",
     "bulk.selectColumn": "Select all shown cards in {column}",
@@ -1595,6 +1597,8 @@ export const I18N = {
     "column.showLess": "收起",
     "column.empty": "暂无卡片",
     "bulk.region": "批量操作",
+    "bulk.enter": "选择",
+    "bulk.exit": "退出选择",
     "bulk.selected": "已选 {n} 张",
     "bulk.selectCard": "选择卡片 #{id}",
     "bulk.selectColumn": "全选 {column} 列当前显示的卡片",
@@ -2492,6 +2496,7 @@ function startApp() {
     events: document.getElementById("events"),
     boardControls: document.getElementById("board-controls"),
     boardBulk: document.getElementById("board-bulk"),
+    selectCards: document.getElementById("select-cards"),
     filterQ: document.getElementById("filter-q"),
     filters: document.getElementById("filters"),
     filterProject: document.getElementById("filter-project"),
@@ -2524,6 +2529,8 @@ function startApp() {
     },
     /** Columns the user has expanded past their collapsed preview. */
     expanded: new Set(),
+    /** Checkboxes, select-all and the bar exist only after "Select" is pressed. */
+    selectionMode: false,
     /** Card ids the user has ticked on the board. Only rendered cards qualify. */
     selection: new Set(),
     /** Target column picked in the bulk bar, kept across selection changes. */
@@ -2609,6 +2616,7 @@ function startApp() {
     // static markup that is not re-rendered per route
     els.filterQ.placeholder = t("controls.filterPlaceholder");
     els.newCard.textContent = t("controls.newCard");
+    syncSelectionModeUI();
     for (const link of document.querySelectorAll(".nav-link")) {
       link.textContent = t(`nav.${link.dataset.route}`);
     }
@@ -2712,10 +2720,12 @@ function startApp() {
     // Selection belongs to the board. Leaving it must not leave a bar behind
     // or let a later action touch cards the reader is no longer looking at.
     if (state.route !== "board") {
+      state.selectionMode = false;
       state.selection.clear();
       state.bulkTarget = "";
       state.bulkNotice = null;
       els.boardBulk.hidden = true;
+      syncSelectionModeUI();
     }
 
     els.board.hidden = state.route !== "board";
@@ -3646,9 +3656,34 @@ function startApp() {
 
   /* --------------------------- board selection ----------------------- */
 
+  /** Keep the toggle, the board's selecting class and its label in step. */
+  function syncSelectionModeUI() {
+    els.board.classList.toggle("selecting", state.selectionMode);
+    els.selectCards.textContent = t(
+      state.selectionMode ? "bulk.exit" : "bulk.enter",
+    );
+    els.selectCards.setAttribute(
+      "aria-pressed",
+      state.selectionMode ? "true" : "false",
+    );
+    els.selectCards.disabled = state.bulkBusy;
+  }
+
+  /** The Select button opens the mode; leaving it throws the tick marks away. */
+  function setSelectionMode(open) {
+    if (state.bulkBusy) return;
+    state.selectionMode = Boolean(open);
+    if (!state.selectionMode) {
+      state.selection.clear();
+      state.bulkTarget = "";
+      state.bulkNotice = null;
+    }
+    syncSelectionUI();
+  }
+
   /** Tick or untick one card and redraw only the selection-dependent UI. */
   function setCardSelected(id, selected) {
-    if (state.bulkBusy) return;
+    if (state.bulkBusy || !state.selectionMode) return;
     if (selected) state.selection.add(id);
     else state.selection.delete(id);
     state.bulkNotice = null;
@@ -3657,7 +3692,7 @@ function startApp() {
 
   /** A column's select-all covers exactly the cards that column renders. */
   function setColumnSelection(column, selected) {
-    if (state.bulkBusy) return;
+    if (state.bulkBusy || !state.selectionMode) return;
     const section = els.board.querySelector(`.column[data-column="${column}"]`);
     if (!section) return;
     for (const element of section.querySelectorAll(".card")) {
@@ -3686,6 +3721,7 @@ function startApp() {
 
   /** Mirror the selection on checkboxes, tri-state column boxes and the bar. */
   function syncSelectionUI() {
+    syncSelectionModeUI();
     for (const element of els.board.querySelectorAll(".card")) {
       const id = Number(element.dataset.cardId);
       const selected = state.selection.has(id);
@@ -3714,7 +3750,7 @@ function startApp() {
   function renderBulkBar() {
     const bar = els.boardBulk;
     const count = state.selection.size;
-    bar.hidden = state.route !== "board" || count === 0;
+    bar.hidden = state.route !== "board" || !state.selectionMode;
     bar.textContent = "";
     if (bar.hidden) return;
     bar.setAttribute("aria-label", t("bulk.region"));
@@ -3728,7 +3764,7 @@ function startApp() {
     const select = document.createElement("select");
     select.className = "bulk-target";
     select.setAttribute("aria-label", t("bulk.moveTo"));
-    select.disabled = state.bulkBusy;
+    select.disabled = state.bulkBusy || count === 0;
     const placeholder = document.createElement("option");
     placeholder.value = "";
     placeholder.textContent = t("bulk.moveTo");
@@ -3747,13 +3783,13 @@ function startApp() {
     move.type = "button";
     move.className = "secondary bulk-move";
     move.textContent = t("bulk.move");
-    move.disabled = state.bulkBusy || select.value === "";
+    move.disabled = state.bulkBusy || count === 0 || select.value === "";
     select.addEventListener("change", () => {
       state.bulkTarget = select.value;
-      move.disabled = state.bulkBusy || select.value === "";
+      move.disabled = state.bulkBusy || count === 0 || select.value === "";
     });
     move.addEventListener("click", () => {
-      if (!select.value || state.bulkBusy) return;
+      if (!select.value || state.bulkBusy || state.selection.size === 0) return;
       void bulkMove([...state.selection], select.value);
     });
 
@@ -3761,14 +3797,14 @@ function startApp() {
     del.type = "button";
     del.className = "secondary bulk-delete";
     del.textContent = t("bulk.delete");
-    del.disabled = state.bulkBusy;
+    del.disabled = state.bulkBusy || count === 0;
     del.addEventListener("click", () => void bulkDelete([...state.selection]));
 
     const clear = document.createElement("button");
     clear.type = "button";
     clear.className = "bulk-clear";
     clear.textContent = t("bulk.clear");
-    clear.disabled = state.bulkBusy;
+    clear.disabled = state.bulkBusy || count === 0;
     clear.addEventListener("click", () => {
       state.selection.clear();
       state.bulkTarget = "";
@@ -6905,6 +6941,9 @@ function startApp() {
 
   /* ------------------------------- wiring ---------------------------- */
 
+  els.selectCards.addEventListener("click", () =>
+    setSelectionMode(!state.selectionMode),
+  );
   els.newCard.addEventListener("click", () => void openModal());
   for (const button of document.querySelectorAll(".lang-option")) {
     button.addEventListener("click", () => setLanguage(button.dataset.lang));
@@ -6997,6 +7036,16 @@ function startApp() {
     }
     if (state.route === "card") {
       closeCardPage();
+      return;
+    }
+    // A modal is a topmost layer; Escape closes it before backing out of the
+    // selection mode behind it.
+    if (!els.modal.hidden) {
+      closeModal();
+      return;
+    }
+    if (state.route === "board" && state.selectionMode) {
+      setSelectionMode(false);
       return;
     }
     closeModal();

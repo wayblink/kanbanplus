@@ -448,6 +448,19 @@ button.icon-only:hover:not(:disabled) {
   outline-offset: 2px;
 }
 
+/* Browse mode is the default: its cards, headings and spacing are exactly
+   what they were before selection existed. Only Select turns the boxes on. */
+.board:not(.selecting) .column-select,
+.board:not(.selecting) .card-select {
+  display: none;
+}
+
+#select-cards[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .card-head .card-select {
   align-self: flex-start;
   margin-top: 1px;

@@ -87,12 +87,41 @@ try {
   });
   await page.locator(cardSelector(keep.id)).waitFor();
 
+  const selectButton = page.locator("#select-cards");
   check(
-    "every card and column exposes a checkbox",
-    (await page.locator(`${cardSelector(keep.id)} .card-select`).count()) ===
-      1 && (await page.locator(".column-select").count()) === 5,
+    "board opens in browse mode with no visible checkboxes, select-all or bulk bar",
+    (await page.locator(`${cardSelector(keep.id)} .card-select`).isHidden()) &&
+      (await page.locator(".column-select").first().isHidden()) &&
+      (await page.locator(bulk).isHidden()) &&
+      (await selectButton.textContent()) === "Select" &&
+      (await selectButton.getAttribute("aria-pressed")) === "false",
   );
-  check("bulk bar starts hidden", await page.locator(bulk).isHidden());
+  await selectButton.click();
+  check(
+    "Select enters selection mode with checkboxes, select-all and an empty bar",
+    (await page.locator(`${cardSelector(keep.id)} .card-select`).isVisible()) &&
+      (await page.locator(".column-select").first().isVisible()) &&
+      (await page.locator(bulk).isVisible()) &&
+      (await selectionText()).includes("0 selected") &&
+      (await selectButton.textContent()) === "Exit selection" &&
+      (await selectButton.getAttribute("aria-pressed")) === "true" &&
+      (await page.locator(`${bulk} .bulk-delete`).isDisabled()),
+  );
+  await page.keyboard.press("Escape");
+  check(
+    "Escape leaves selection mode and restores browse",
+    (await page.locator(bulk).isHidden()) &&
+      (await page
+        .locator(`${cardSelector(keep.id)} .card-select`)
+        .isHidden()) &&
+      (await selectButton.textContent()) === "Select",
+  );
+  await selectButton.click();
+  check(
+    "clicking Select again re-enters selection mode with nothing selected",
+    (await page.locator(bulk).isVisible()) &&
+      (await selectionText()).includes("0 selected"),
+  );
 
   // Selecting is local state; an SSE-driven board refresh must not drop it.
   await page.locator(checkbox(todoA.id)).click();
@@ -156,8 +185,11 @@ try {
   );
   await todoSelectAll.click();
   check(
-    "clicking checked select-all clears just that column",
-    await page.locator(bulk).isHidden(),
+    "clicking checked select-all clears that column but stays in selection mode",
+    (await page.locator(bulk).isVisible()) &&
+      (await selectionText()).includes("0 selected") &&
+      (await todoSelectAll.isVisible()),
+    await selectionText(),
   );
 
   // Move three selected cards: A, B, C -> Review.
@@ -170,8 +202,10 @@ try {
   );
   await page.locator(`${bulk} .bulk-target`).selectOption("review");
   await page.locator(`${bulk} .bulk-move`).click();
-  await page.waitForFunction(
-    () => document.querySelector("#board-bulk").hidden,
+  await page.waitForFunction(() =>
+    document
+      .querySelector("#board-bulk .bulk-count")
+      ?.textContent.includes("0 selected"),
   );
   for (const card of [todoA, todoB, todoC]) {
     await page
@@ -201,8 +235,10 @@ try {
   await page
     .locator(`.column[data-column="someday"] ${cardSelector(dragB.id)}`)
     .waitFor();
-  await page.waitForFunction(
-    () => document.querySelector("#board-bulk").hidden,
+  await page.waitForFunction(() =>
+    document
+      .querySelector("#board-bulk .bulk-count")
+      ?.textContent.includes("0 selected"),
   );
   for (const card of [dragA, dragB]) {
     const current = await api(`/api/cards/${card.id}`);
@@ -261,8 +297,13 @@ try {
   await page.locator('.lang-option[data-lang="en"]').click();
   await page.locator(`${bulk} .bulk-clear`).click();
   check(
-    "clear selection dismisses the bar and notice",
-    await page.locator(bulk).isHidden(),
+    "Clear selection empties the count and notice but keeps selection mode open",
+    (await page.locator(bulk).isVisible()) &&
+      (await selectionText()).includes("0 selected") &&
+      (await page.locator(`${bulk} .bulk-notice`).count()) === 0 &&
+      (await page.locator(checkbox(blocked.id)).isVisible()) &&
+      !(await page.locator(checkbox(blocked.id)).isChecked()),
+    await selectionText(),
   );
 
   // Delete asks first: dismissing keeps the cards and the selection.
@@ -281,8 +322,10 @@ try {
   );
   page.once("dialog", (dialog) => dialog.accept());
   await page.locator(`${bulk} .bulk-delete`).click();
-  await page.waitForFunction(
-    () => document.querySelector("#board-bulk").hidden,
+  await page.waitForFunction(() =>
+    document
+      .querySelector("#board-bulk .bulk-count")
+      ?.textContent.includes("0 selected"),
   );
   const delAGone = await api(`/api/cards/${delA.id}`, { expected: 404 });
   const delBGone = await api(`/api/cards/${delB.id}`, { expected: 404 });
@@ -345,7 +388,8 @@ try {
       (await page
         .locator(`${bulk} .bulk-target option`)
         .first()
-        .textContent()) === "移动到…",
+        .textContent()) === "移动到…" &&
+      (await page.locator("#select-cards").textContent()) === "退出选择",
     await selectionText(),
   );
   await page.screenshot({ path: "/tmp/ukb-bulk-check.png" });
@@ -357,6 +401,34 @@ try {
     "bulk bar wraps without horizontal overflow on a narrow viewport",
     narrowOverflow <= 1,
     `${narrowOverflow}px`,
+  );
+
+  await page.locator("#select-cards").click();
+  check(
+    "Exit selection clears every tick and returns to browse mode",
+    (await page.locator(bulk).isHidden()) &&
+      (await page.locator(".column-select").first().isHidden()) &&
+      (await page
+        .locator(`${cardSelector(doneCards.at(-1).id)} .card-select`)
+        .isHidden()) &&
+      (await page.locator("#select-cards").textContent()) === "选择" &&
+      (await page.locator("#select-cards").getAttribute("aria-pressed")) ===
+        "false",
+  );
+
+  // The mode is board-local; leaving the page must not leave it armed.
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.locator("#select-cards").click();
+  await page.locator('.nav-link[data-route="insights"]').click();
+  await page.locator('.nav-link[data-route="board"]').click();
+  await page.locator(cardSelector(doneCards.at(-1).id)).waitFor();
+  check(
+    "leaving the board resets selection mode",
+    (await page.locator(bulk).isHidden()) &&
+      (await page.locator("#select-cards").textContent()) === "选择" &&
+      (await page
+        .locator(`${cardSelector(doneCards.at(-1).id)} .card-select`)
+        .isHidden()),
   );
 
   check(
