@@ -29,6 +29,15 @@ export async function getInsights(ctx: RequestContext): Promise<void> {
       ? null
       : rawProject.trim().toLowerCase();
   const runtime = readRuntimeAgentsSnapshot(ctx.options.dir);
+  const runtimeMeta =
+    runtime.state === "missing"
+      ? undefined
+      : {
+          state: runtime.state,
+          sources: runtime.sources,
+          updatedAt: runtime.updatedAt,
+          ttlMs: runtime.ttlMs,
+        };
   const { pulseFrom, pulseTo } = parsePulseQuery(ctx);
   try {
     const insights = buildInsights({
@@ -39,6 +48,7 @@ export async function getInsights(ctx: RequestContext): Promise<void> {
       project,
       liveAgents: runtime.state === "missing" ? undefined : runtime.agents,
       runtimeSamples: readRuntimeHistory(ctx.options.dir),
+      runtimeMeta,
       pulseFrom,
       pulseTo,
     });

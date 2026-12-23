@@ -818,6 +818,86 @@ describe("buildInsights", () => {
     });
   });
 
+  it("derives sorted unique runtime sources from liveAgents when metadata is absent", () => {
+    const insights = buildInsights({
+      events: [],
+      cards: [],
+      liveAgents: [
+        {
+          id: "pi-main",
+          source: "pi",
+          model: "openai/gpt-5",
+          kind: "main",
+          status: "running",
+        },
+        {
+          id: "codex-main",
+          source: "codex",
+          model: "openai/gpt-5",
+          kind: "main",
+          status: "running",
+        },
+        {
+          id: "pi-sub",
+          source: " pi ",
+          model: "openai/gpt-5",
+          kind: "subagent",
+          status: "idle",
+        },
+      ],
+      now: NOW,
+    });
+    expect(insights.live).toMatchObject({
+      source: "runtime",
+      runtimeState: "ok",
+      sources: ["codex", "pi"],
+    });
+    expect(insights.live.updatedAt).toBeUndefined();
+    expect(insights.live.ttlMs).toBeUndefined();
+  });
+
+  it("passes runtime freshness metadata through even for a valid empty snapshot", () => {
+    const insights = buildInsights({
+      events: [],
+      cards: [card({ id: 1, state: "doing", assignee: "board-agent" })],
+      liveAgents: [],
+      runtimeMeta: {
+        state: "empty",
+        sources: ["pi", "codex", "pi"],
+        updatedAt: NOW.toISOString(),
+        ttlMs: 30_000,
+      },
+      now: NOW,
+    });
+    expect(insights.live).toMatchObject({
+      source: "runtime",
+      activeAgents: 0,
+      idleAgents: 0,
+      runtimeState: "empty",
+      sources: ["codex", "pi"],
+      updatedAt: NOW.toISOString(),
+      ttlMs: 30_000,
+    });
+  });
+
+  it("preserves an explicit null snapshot time from runtime metadata", () => {
+    const insights = buildInsights({
+      events: [],
+      cards: [],
+      liveAgents: [],
+      runtimeMeta: {
+        state: "empty",
+        sources: [],
+        updatedAt: null,
+        ttlMs: 60_000,
+      },
+      now: NOW,
+    });
+    expect(insights.live.updatedAt).toBeNull();
+    expect(insights.live.ttlMs).toBe(60_000);
+    expect(insights.live.sources).toEqual([]);
+  });
+
   it("carries the end-of-day shape across silent days", () => {
     const insights = buildInsights({
       events: [

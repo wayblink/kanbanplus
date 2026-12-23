@@ -132,6 +132,22 @@ export interface InsightsLive {
   readonly idleAgents: number;
   readonly source: "runtime" | "board";
   readonly models: readonly LiveModelCount[];
+  /** Harness ids that reported the snapshot (runtime rows only). */
+  readonly sources?: readonly string[] | undefined;
+  /** The newest writer snapshot time (ISO); missing when no snapshot exists. */
+  readonly updatedAt?: string | null | undefined;
+  /** The age limit the snapshot reader used, in milliseconds. */
+  readonly ttlMs?: number | undefined;
+  /** A fresh writer explicitly reported zero agents ("empty"), or agents exist. */
+  readonly runtimeState?: "ok" | "empty" | undefined;
+}
+
+/** Metadata from the runtime snapshot reader, kept separate from the agents. */
+export interface InsightsRuntimeMeta {
+  readonly state?: "ok" | "empty" | undefined;
+  readonly sources?: readonly string[] | undefined;
+  readonly updatedAt?: string | null | undefined;
+  readonly ttlMs?: number | undefined;
 }
 
 export type TransitionAction = "claim" | "review" | "done" | "move";
@@ -267,6 +283,11 @@ export interface BuildInsightsOptions {
   readonly project?: string | null | undefined;
   /** Optional live runtime agent snapshot (main conversations + subagents). */
   readonly liveAgents?: readonly LiveAgentSample[] | undefined;
+  /**
+   * Optional freshness metadata from the snapshot reader. Older callers omit
+   * it; `sources` is then derived from `liveAgents`.
+   */
+  readonly runtimeMeta?: InsightsRuntimeMeta | undefined;
   /** Optional ISO bounds for the historical pulse; defaults to the last 24h. */
   readonly pulseFrom?: string | undefined;
   readonly pulseTo?: string | undefined;
@@ -275,6 +296,9 @@ export interface BuildInsightsOptions {
   /** Runtime running-agent history; omitted callers get an empty series. */
   readonly runtimeSamples?: readonly RuntimeAgentCountSample[] | undefined;
 }
+
+/** Name kept for callers that describe the options as an input object. */
+export type BuildInsightsInput = BuildInsightsOptions;
 
 const DAY_MS = 86_400_000;
 
@@ -562,6 +586,7 @@ export function buildInsights(options: BuildInsightsOptions): Insights {
       options.cards,
       projectFilter,
       options.liveAgents,
+      options.runtimeMeta,
     ),
     last24h: rolling24h(
       options.events,
@@ -887,6 +912,7 @@ function buildLiveStatus(
   cards: readonly Card[],
   projectFilter: string | null,
   liveAgents?: readonly LiveAgentSample[],
+  runtimeMeta?: InsightsRuntimeMeta,
 ): InsightsLive {
   const scoped = cards.filter((card) =>
     matchesProject(card.project, projectFilter),
@@ -971,6 +997,32 @@ function buildLiveStatus(
           b.agents - a.agents ||
           MODEL_ORDER.indexOf(a.family) - MODEL_ORDER.indexOf(b.family),
       );
+    const runtimeSources =
+      runtimeMeta?.sources !== undefined
+        ? [
+            ...new Set(
+              runtimeMeta.sources
+                .map((source) => source.trim())
+                .filter(
+                  (source) =>
+                    source !== "" && source !== "runtime" && source !== "board",
+                ),
+            ),
+          ].sort()
+        : [
+            ...new Set(
+              liveAgents
+                .map((agent) =>
+                  typeof agent.source === "string" ? agent.source.trim() : "",
+                )
+                .filter(
+                  (source) =>
+                    source !== "" && source !== "runtime" && source !== "board",
+                ),
+            ),
+          ].sort();
+    const runtimeState =
+      runtimeMeta?.state ?? (liveAgents.length === 0 ? "empty" : "ok");
     return {
       doing,
       review,
@@ -983,6 +1035,12 @@ function buildLiveStatus(
       idleAgents,
       source: "runtime",
       models,
+      sources: runtimeSources,
+      runtimeState,
+      ...(runtimeMeta?.updatedAt !== undefined
+        ? { updatedAt: runtimeMeta.updatedAt }
+        : {}),
+      ...(runtimeMeta?.ttlMs !== undefined ? { ttlMs: runtimeMeta.ttlMs } : {}),
     };
   }
 

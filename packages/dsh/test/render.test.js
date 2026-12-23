@@ -288,14 +288,14 @@ test("the cockpit collapses to its header and remembers the choice", () => {
   );
   assert.equal(collapsed.props.title, "Expand Tasks Panel");
   assert.equal(collapsed.props["aria-label"], "Expand Tasks Panel");
-  assert.ok(!JSON.stringify(tree).includes("NO DATA · NOW"));
+  assert.ok(!JSON.stringify(tree).includes("LIVE STATUS · NOW"));
   collapsed.props.onClick();
   tree = panel.render();
   assert.equal(
     controls(tree, "toggle-cockpit")[0].props["aria-expanded"],
     true,
   );
-  assert.ok(JSON.stringify(tree).includes("NO DATA · NOW"));
+  assert.ok(JSON.stringify(tree).includes("LIVE STATUS · NOW"));
 });
 
 test("the cockpit accepts the legacy dsh live source as runtime telemetry", () => {
@@ -330,6 +330,8 @@ test("fresh runtime telemetry names its harness sources and update time", () => 
     idleAgents: 0,
     source: "runtime",
     sources: ["pi", "codex"],
+    updatedAt: new Date().toISOString(),
+    ttlMs: 60_000,
     models: [
       { family: "deepseek", label: "DeepSeek", agents: 2, cards: 0 },
       { family: "gemini", label: "Gemini", agents: 1, cards: 0 },
@@ -362,12 +364,154 @@ test("fresh runtime telemetry names its harness sources and update time", () => 
     "the runtime model chips stay rendered",
   );
   assert.match(text, /Updated \d{2}:\d{2}:\d{2}/);
+  assert.ok(!text.includes("Fetched "));
   assert.ok(!text.includes("Doing owners (estimated)"));
   assert.ok(!text.includes("Board estimated"));
   const root = elementNodes(tree).find(
     (node) => node.props?.["data-live-state"] !== undefined,
   );
   assert.equal(root?.props?.["data-live-state"], "runtime");
+});
+
+test("a legacy runtime frame without a snapshot time labels the fetched time", () => {
+  const live = {
+    doing: 0,
+    review: 0,
+    todo: 0,
+    activeAgents: 1,
+    mainAgents: 1,
+    subagents: 0,
+    orchestratingAgents: 0,
+    idleAgents: 0,
+    source: "runtime",
+    sources: ["pi"],
+    models: [],
+  };
+  const tree = renderPanel({
+    state: board(),
+    cockpit: {
+      status: "ready",
+      data: cockpitFrame(null, live, { done: 0 }),
+      error: null,
+      receivedAt: Date.now(),
+    },
+  });
+  const text = textOf(tree);
+  assert.match(text, /Fetched \d{2}:\d{2}:\d{2}/);
+  assert.ok(!text.includes("Updated "));
+  assert.ok(text.includes("Runtime live"));
+});
+
+test("the cockpit poll swaps a fresh runtime frame for an expired snapshot", async () => {
+  const state = board();
+  state.last24h = pulse24h([]);
+  const baseLive = {
+    doing: 0,
+    review: 0,
+    todo: 0,
+    activeAgents: 1,
+    mainAgents: 1,
+    subagents: 0,
+    orchestratingAgents: 0,
+    idleAgents: 0,
+    source: "runtime",
+    sources: ["pi"],
+    models: [],
+  };
+  let cockpitAttempts = 0;
+  const fetchMock = async (url) => {
+    const target = String(url);
+    if (target.includes("/api/ukb/cockpit")) {
+      cockpitAttempts += 1;
+      const live =
+        cockpitAttempts === 1
+          ? {
+              ...baseLive,
+              updatedAt: new Date().toISOString(),
+              ttlMs: 60_000,
+            }
+          : {
+              ...baseLive,
+              updatedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+              ttlMs: 60_000,
+            };
+      return {
+        ok: true,
+        text: async () => JSON.stringify(cockpitFrame(null, live)),
+      };
+    }
+    return { ok: true, text: async () => JSON.stringify(state) };
+  };
+  const panel = interactivePanel({
+    state,
+    cockpit: { status: "loading", data: null, error: null },
+    fetch: fetchMock,
+  });
+  let dispose = () => {};
+  try {
+    panel.render();
+    dispose = panel.flushEffects();
+    await flushPromises();
+    let tree = panel.render();
+    assert.ok(textOf(tree).includes("Runtime live"));
+    assert.equal(cockpitAttempts, 1);
+
+    // The fake clock does not advance; fire the 20s poll by hand. The board
+    // refresh and the cockpit share that period.
+    const polls = (panel.intervals ?? []).filter(
+      (entry) => !entry.cleared && entry.ms === 20_000,
+    );
+    assert.ok(polls.length >= 2, "both independent polls are scheduled");
+    for (const poll of polls) poll.fn();
+    await flushPromises(10);
+    tree = panel.render();
+    const text = textOf(tree);
+    assert.equal(cockpitAttempts, 2);
+    assert.ok(
+      text.includes("Stale"),
+      "fresh receipt does not revive an old snapshot",
+    );
+    assert.ok(!text.includes("Runtime live"));
+    const root = elementNodes(tree).find(
+      (node) => node.props?.["data-live-state"] !== undefined,
+    );
+    assert.equal(root?.props?.["data-live-state"], "stale");
+  } finally {
+    dispose();
+  }
+});
+
+test("an empty board still shows a fresh runtime cockpit", () => {
+  const live = {
+    doing: 0,
+    review: 0,
+    todo: 0,
+    activeAgents: 0,
+    mainAgents: 0,
+    subagents: 0,
+    orchestratingAgents: 0,
+    idleAgents: 2,
+    source: "runtime",
+    sources: ["pi"],
+    updatedAt: new Date().toISOString(),
+    ttlMs: 60_000,
+    runtimeState: "empty",
+    models: [],
+  };
+  const tree = renderPanel({
+    state: boardOf({}),
+    cockpit: {
+      status: "ready",
+      data: cockpitFrame(null, live),
+      error: null,
+      receivedAt: Date.now(),
+    },
+  });
+  const text = textOf(tree);
+  assert.ok(text.includes("Tasks Panel"));
+  assert.ok(text.includes("Runtime live"));
+  assert.ok(text.includes("0 main · 0 sub-agent · 0 orchestrating · 2 idle"));
+  assert.ok(!text.includes("No data"));
 });
 
 test("board fallback labels owners and models as estimates, never live agents", () => {
@@ -401,7 +545,7 @@ test("board fallback labels owners and models as estimates, never live agents", 
     "Board estimated",
     "Inferred from events / owners",
     "BOARD ESTIMATE · NOW",
-    "Inferred from Doing cards and recent events",
+    "Inferred from Doing cards and the latest recorded card event",
     "Inferred from events / owners",
   ]) {
     assert.ok(
@@ -412,6 +556,7 @@ test("board fallback labels owners and models as estimates, never live agents", 
   assert.ok(!text.includes("Active Agents"));
   assert.ok(!/\bLIVE\b/.test(text), "no unconditional LIVE label");
   assert.ok(!text.includes("LIVE STATUS · NOW"));
+  assert.match(text, /Fetched \d{2}:\d{2}:\d{2}/);
   const root = elementNodes(tree).find(
     (node) => node.props?.["data-live-state"] !== undefined,
   );
@@ -460,7 +605,15 @@ test("empty telemetry renders a clear no-data state", () => {
   }
   assert.ok(!/\bLIVE\b/.test(text));
 
-  const runtimeLive = { ...live, source: "runtime" };
+  const runtimeLive = {
+    ...live,
+    source: "runtime",
+    idleAgents: 3,
+    sources: ["pi"],
+    updatedAt: new Date().toISOString(),
+    ttlMs: 60_000,
+    runtimeState: "empty",
+  };
   const runtimeTree = renderPanel({
     state,
     cockpit: {
@@ -472,9 +625,14 @@ test("empty telemetry renders a clear no-data state", () => {
   });
   const runtimeText = textOf(runtimeTree);
   assert.ok(runtimeText.includes("Active Agents · Runtime"));
-  assert.ok(runtimeText.includes("No data"));
-  assert.ok(runtimeText.includes("Runtime snapshot reports no active agents."));
-  assert.ok(!/\bLIVE\b/.test(runtimeText));
+  assert.ok(runtimeText.includes("Runtime live"));
+  assert.ok(runtimeText.includes("LIVE STATUS · NOW"));
+  assert.ok(
+    runtimeText.includes("0 main · 0 sub-agent · 0 orchestrating · 3 idle"),
+    "an explicitly empty runtime still shows its idle count",
+  );
+  assert.ok(runtimeText.includes("Harness source: pi"));
+  assert.ok(!runtimeText.includes("No data"));
 
   const noLiveFrame = {
     project: null,
@@ -614,12 +772,24 @@ test("stale runtime freshness is shown as Stale, never live", () => {
 
   const { freshness: _freshness, ...liveWithoutMarker } = live;
   const oldFrame = {
-    ...cockpitFrame(null, liveWithoutMarker, { done: 1 }),
-    generatedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+    ...cockpitFrame(
+      null,
+      {
+        ...liveWithoutMarker,
+        updatedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+        ttlMs: 60_000,
+      },
+      { done: 1 },
+    ),
   };
   const oldTree = renderPanel({
     state,
-    cockpit: { status: "ready", data: oldFrame, error: null },
+    cockpit: {
+      status: "ready",
+      data: oldFrame,
+      error: null,
+      receivedAt: Date.now(),
+    },
   });
   const oldRoot = elementNodes(oldTree).find(
     (node) => node.props?.["data-live-state"] !== undefined,
@@ -1150,6 +1320,74 @@ test("a selected project gets its own cockpit telemetry, not the global totals",
   }
 });
 
+test("a failed project switch never borrows the previous project's cockpit answer", async () => {
+  const state = board();
+  const held = deferred();
+  let cockpitCalls = 0;
+  const liveA = {
+    doing: 9,
+    review: 9,
+    todo: 9,
+    activeAgents: 9,
+    mainAgents: 9,
+    subagents: 0,
+    source: "runtime",
+    updatedAt: new Date().toISOString(),
+    ttlMs: 60_000,
+    models: [],
+  };
+  const fetchMock = async (url) => {
+    const target = String(url);
+    if (target.includes("/api/ukb/cockpit")) {
+      cockpitCalls += 1;
+      if (target.includes("project=using-kanban")) return held.promise;
+      return {
+        ok: false,
+        status: 500,
+        text: async () =>
+          JSON.stringify({
+            error: { code: "server_error", message: "backend down" },
+          }),
+      };
+    }
+    return { ok: true, text: async () => JSON.stringify(state) };
+  };
+  const panel = interactivePanel({
+    state,
+    props: workspaceProps("/Users/x/yard/using-kanban"),
+    cockpit: { status: "loading", data: null, error: null },
+    fetch: fetchMock,
+  });
+  let tree = panel.render();
+  let dispose = panel.flushEffects();
+  assert.ok(cockpitCalls >= 1, "the scoped request starts");
+  // A real scope change tears down the old effect before starting the new one.
+  dispose();
+  controls(tree, "project-all")[0].props.onClick();
+  tree = panel.render();
+  dispose = panel.flushEffects();
+  await flushPromises();
+  tree = panel.render();
+  const text = textOf(tree);
+  assert.ok(text.includes("backend down"), "the new scope reports its failure");
+  assert.ok(!text.includes("9 main"), "the old project's agents are not kept");
+  assert.ok(!text.includes("main ·"), "no previous-project runtime note");
+
+  // The old project's slow answer arrives after the user moved on.
+  held.resolve({
+    ok: true,
+    text: async () =>
+      JSON.stringify(cockpitFrame("using-kanban", liveA, { done: 99 })),
+  });
+  await flushPromises(10);
+  tree = panel.render();
+  const after = textOf(tree);
+  assert.ok(after.includes("backend down"));
+  assert.ok(!after.includes("9 main"));
+  assert.ok(!after.includes("Completed 99"));
+  dispose();
+});
+
 test("a scatter legend pill hides its dots and dims itself", () => {
   const state = board();
   state.last24h = pulse24h([
@@ -1196,6 +1434,7 @@ function loadClient(hookValues, state, options = {}) {
   const effects = [];
   const fetched = [];
   const openTabCalls = [];
+  const intervals = [];
   const themeListeners = new Map();
   const storage = options.storage ?? new Map();
   const themeService =
@@ -1313,8 +1552,16 @@ function loadClient(hookValues, state, options = {}) {
       if (typeof options.fetch === "function") return options.fetch(url, init);
       return { ok: true, text: async () => JSON.stringify(state) };
     },
-    setInterval: () => 0,
-    clearInterval: () => {},
+    // Capture intervals instead of firing them: a test that wants the poll to
+    // run calls the returned callback by hand (and can prove cleanup stopped it).
+    setInterval: (fn, ms) => {
+      intervals.push({ fn, ms, cleared: false });
+      return intervals.length;
+    },
+    clearInterval: (id) => {
+      const entry = intervals[id - 1];
+      if (entry) entry.cleared = true;
+    },
     location: { origin: "http://example", href: "http://example/" },
     ...(options.noLocalStorage === true
       ? {}
@@ -1349,6 +1596,7 @@ function loadClient(hookValues, state, options = {}) {
   };
   registered.fetched = fetched;
   registered.openTabCalls = openTabCalls;
+  registered.intervals = intervals;
   registered.emitTheme = (snapshot) => {
     for (const listener of themeListeners.get("theme/change") ?? []) {
       listener(snapshot);
@@ -1493,6 +1741,7 @@ function interactivePanel(options = {}) {
     emitTheme: registered.emitTheme,
     storage: registered.storage,
     fetched: registered.fetched,
+    intervals: registered.intervals,
     props,
   };
 }
@@ -2387,6 +2636,189 @@ test("every tooltip state label meets 4.5:1 on its themed pill surface", () => {
       css.includes(`var(${token}`),
       `the tooltip CSS consumes ${token}`,
     );
+  }
+});
+
+/**
+ * Every small status label #3906 added. Each rule must consume a themed
+ * foreground/background pair from COCKPIT_THEME, not a dark-only literal.
+ */
+const STATUS_CONTRAST_RULES = [
+  {
+    className: "kp-pill-emerald",
+    selector: ".kp-cockpit .kp-pill-emerald",
+    fg: "--kp-status-runtime-text",
+    bg: "--kp-status-runtime-bg",
+  },
+  {
+    className: "kp-pill-board",
+    selector: ".kp-cockpit .kp-pill-board",
+    fg: "--kp-status-board-text",
+    bg: "--kp-status-board-bg",
+  },
+  {
+    className: "kp-pill-stale",
+    selector: ".kp-cockpit .kp-pill-stale",
+    fg: "--kp-status-stale-text",
+    bg: "--kp-status-stale-bg",
+  },
+  {
+    className: "kp-pill-pending",
+    selector: ".kp-cockpit .kp-pill-pending",
+    fg: "--kp-status-pending-text",
+    bg: "--kp-status-pending-bg",
+  },
+  {
+    className: "kp-pill-empty",
+    selector: ".kp-cockpit .kp-pill-empty",
+    fg: "--kp-status-empty-text",
+    bg: "--kp-status-empty-bg",
+  },
+  {
+    className: "kp-source-chip",
+    selector: ".kp-cockpit .kp-source-chip",
+    fg: "--kp-status-source-text",
+    bg: "--kp-status-source-bg",
+  },
+  {
+    className: "kp-updated",
+    selector: ".kp-cockpit .kp-updated",
+    fg: "--kp-status-updated-text",
+    bg: "--kp-status-updated-bg",
+  },
+  {
+    className: "kp-live-note",
+    selector: ".kp-cockpit .kp-live-note",
+    fg: "--kp-status-note-text",
+    bg: "--kp-status-note-bg",
+  },
+  {
+    className: "kp-row-tag",
+    selector: ".kp-cockpit .kp-row-tag",
+    fg: "--kp-status-muted-text",
+    bg: "--kp-status-muted-bg",
+  },
+  {
+    className: "kp-model-source",
+    selector: ".kp-cockpit .kp-model-source",
+    fg: "--kp-status-muted-text",
+    bg: "--kp-status-muted-bg",
+  },
+  {
+    className: "kp-model-source-empty",
+    selector: ".kp-cockpit .kp-model-source-empty",
+    fg: "--kp-status-muted-text",
+    bg: "--kp-status-muted-bg",
+  },
+];
+
+function cssRuleBlock(css, selector) {
+  const start = css.indexOf(`${selector} {`);
+  assert.ok(start >= 0, `missing CSS rule ${selector}`);
+  const open = css.indexOf("{", start);
+  const close = css.indexOf("}", open);
+  assert.ok(open >= 0 && close > open, `unterminated CSS rule ${selector}`);
+  return css.slice(open + 1, close);
+}
+
+test("all new cockpit status text meets 4.5:1 in light and dark themes", () => {
+  const css = loadClient([], board()).internals.cockpitCss;
+  for (const rule of STATUS_CONTRAST_RULES) {
+    const block = cssRuleBlock(css, rule.selector);
+    assert.ok(
+      new RegExp(`color:\\s*var\\(${rule.fg}\\)`).test(block),
+      `${rule.selector} must consume ${rule.fg}`,
+    );
+    assert.ok(
+      new RegExp(`background:\\s*var\\(${rule.bg}\\)`).test(block),
+      `${rule.selector} must consume ${rule.bg}`,
+    );
+  }
+
+  const now = Date.now();
+  const runtimeLive = {
+    doing: 1,
+    review: 0,
+    todo: 0,
+    activeAgents: 1,
+    mainAgents: 1,
+    subagents: 0,
+    orchestratingAgents: 0,
+    idleAgents: 2,
+    source: "runtime",
+    sources: ["pi"],
+    updatedAt: new Date(now).toISOString(),
+    ttlMs: 60_000,
+    models: [],
+  };
+  const boardLive = {
+    doing: 1,
+    review: 0,
+    todo: 0,
+    activeAgents: 1,
+    mainAgents: 0,
+    subagents: 1,
+    orchestratingAgents: 0,
+    idleAgents: 0,
+    source: "board",
+    models: [{ family: "deepseek", label: "DeepSeek", agents: 1, cards: 1 }],
+  };
+  const cases = [
+    { name: "runtime", live: runtimeLive, status: "ready" },
+    { name: "board", live: boardLive, status: "ready" },
+    {
+      name: "stale",
+      live: {
+        ...runtimeLive,
+        updatedAt: new Date(now - 5 * 60_000).toISOString(),
+      },
+      status: "ready",
+    },
+    { name: "pending", live: runtimeLive, status: "loading" },
+    {
+      name: "empty",
+      live: { ...boardLive, activeAgents: 0, models: [] },
+      status: "ready",
+    },
+  ];
+
+  for (const scenario of CONTRAST_SCENARIOS) {
+    const seen = new Set();
+    for (const entry of cases) {
+      const tree = renderPanel({
+        ...scenario.options,
+        state: contrastState(),
+        cockpit: {
+          status: entry.status,
+          data: cockpitFrame(null, entry.live, { done: 1 }),
+          error: null,
+          receivedAt: now,
+        },
+      });
+      const style = tree.props.style;
+      for (const node of elementNodes(tree)) {
+        const classes = String(node.props?.className ?? "").split(/\s+/);
+        for (const rule of STATUS_CONTRAST_RULES) {
+          if (!classes.includes(rule.className)) continue;
+          seen.add(rule.className);
+          const foreground = style[rule.fg];
+          const background = style[rule.bg];
+          assert.match(foreground, /^#[0-9a-fA-F]{6}$/);
+          assert.match(background, /^#[0-9a-fA-F]{6}$/);
+          const ratio = contrastRatio(foreground, background);
+          assert.ok(
+            ratio >= 4.5,
+            `${scenario.name} ${entry.name} ${rule.className} is ${ratio.toFixed(2)}:1 (${foreground} on ${background})`,
+          );
+        }
+      }
+    }
+    for (const rule of STATUS_CONTRAST_RULES) {
+      assert.ok(
+        seen.has(rule.className),
+        `${scenario.name} rendered ${rule.className} in at least one state`,
+      );
+    }
   }
 });
 

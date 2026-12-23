@@ -352,6 +352,14 @@ window.__ModuleLoader__.load({
         reviewText: "#5b21b6",
         doingBg: "#e0f2fe",
         doingText: "#075985",
+        runtimeBg: "#dcfce7",
+        runtimeText: "#065f46",
+        staleBg: "#fef3c7",
+        staleText: "#78350f",
+        updatedBg: "#ffffff",
+        updatedText: "#4b5563",
+        mutedBg: "#eef2f7",
+        mutedText: "#4b5563",
       },
       dark: {
         surface: "#0f172a",
@@ -367,6 +375,14 @@ window.__ModuleLoader__.load({
         reviewText: "#d8ccff",
         doingBg: "#12354a",
         doingText: "#a5e3ff",
+        runtimeBg: "#123a30",
+        runtimeText: "#8ff0c8",
+        staleBg: "#3a2a08",
+        staleText: "#fde68a",
+        updatedBg: "#0f172a",
+        updatedText: "#b7c4d8",
+        mutedBg: "#263244",
+        mutedText: "#b7c4d8",
       },
     };
 
@@ -386,6 +402,26 @@ window.__ModuleLoader__.load({
         "--kp-tip-review-text": palette.reviewText,
         "--kp-tip-doing-bg": palette.doingBg,
         "--kp-tip-doing-text": palette.doingText,
+        // #3906 status text: paired solid backgrounds keep every small badge,
+        // timestamp and stale note at WCAG AA in both explicit modes.
+        "--kp-status-runtime-bg": palette.runtimeBg,
+        "--kp-status-runtime-text": palette.runtimeText,
+        "--kp-status-board-bg": palette.stateBg,
+        "--kp-status-board-text": palette.stateText,
+        "--kp-status-stale-bg": palette.staleBg,
+        "--kp-status-stale-text": palette.staleText,
+        "--kp-status-pending-bg": palette.doingBg,
+        "--kp-status-pending-text": palette.doingText,
+        "--kp-status-empty-bg": palette.stateBg,
+        "--kp-status-empty-text": palette.stateText,
+        "--kp-status-source-bg": palette.projectBg,
+        "--kp-status-source-text": palette.projectText,
+        "--kp-status-updated-bg": palette.updatedBg,
+        "--kp-status-updated-text": palette.updatedText,
+        "--kp-status-note-bg": palette.staleBg,
+        "--kp-status-note-text": palette.staleText,
+        "--kp-status-muted-bg": palette.mutedBg,
+        "--kp-status-muted-text": palette.mutedText,
       };
     }
 
@@ -3232,15 +3268,18 @@ window.__ModuleLoader__.load({
 .kp-cockpit .kp-source-chip {
   padding: 3px 8px;
   border-radius: 999px;
-  border: 1px solid rgba(56, 189, 248, 0.32);
-  background: rgba(56, 189, 248, 0.1);
-  color: #7dd3fc;
+  border: 1px solid color-mix(in srgb, var(--kp-status-source-text) 30%, transparent);
+  background: var(--kp-status-source-bg);
+  color: var(--kp-status-source-text);
   font-size: 10.5px;
   font-weight: 650;
   white-space: nowrap;
 }
 .kp-cockpit .kp-updated {
-  color: #94a3b8;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--kp-status-updated-bg);
+  color: var(--kp-status-updated-text);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -3248,10 +3287,10 @@ window.__ModuleLoader__.load({
 .kp-cockpit .kp-live-note {
   margin: 0 0 12px;
   padding: 8px 11px;
-  border: 1px solid rgba(251, 191, 36, 0.32);
+  border: 1px solid color-mix(in srgb, var(--kp-status-note-text) 34%, transparent);
   border-radius: 9px;
-  background: rgba(251, 191, 36, 0.1);
-  color: #fcd34d;
+  background: var(--kp-status-note-bg);
+  color: var(--kp-status-note-text);
   font: 500 11.5px/1.45 inherit;
 }
 .kp-cockpit .kp-collapse {
@@ -3354,11 +3393,14 @@ window.__ModuleLoader__.load({
   align-items: center;
   gap: 6px;
   margin-bottom: 7px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--kp-status-muted-bg);
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--dsw-alias-label-secondary, #94a3b8);
+  color: var(--kp-status-muted-text);
 }
 .kp-cockpit .kp-row-tag i {
   display: inline-block;
@@ -3429,9 +3471,9 @@ window.__ModuleLoader__.load({
   white-space: nowrap;
 }
 .kp-cockpit .kp-pill-emerald {
-  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #34d399) 16%, transparent);
-  color: var(--kp-success-text, var(--dsw-alias-state-success-primary, #6ee7b7));
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary, #34d399) 28%, transparent);
+  background: var(--kp-status-runtime-bg);
+  color: var(--kp-status-runtime-text);
+  border: 1px solid color-mix(in srgb, var(--kp-status-runtime-text) 30%, transparent);
 }
 .kp-cockpit .kp-pill-sky {
   background: color-mix(in srgb, var(--dsw-alias-brand-primary, #38bdf8) 14%, transparent);
@@ -3444,24 +3486,24 @@ window.__ModuleLoader__.load({
   border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #a78bfa) 28%, transparent);
 }
 .kp-cockpit .kp-pill-board {
-  background: rgba(148, 163, 184, 0.14);
-  color: #cbd5e1;
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: var(--kp-status-board-bg);
+  color: var(--kp-status-board-text);
+  border: 1px solid color-mix(in srgb, var(--kp-status-board-text) 26%, transparent);
 }
 .kp-cockpit .kp-pill-stale {
-  background: rgba(251, 191, 36, 0.14);
-  color: #fcd34d;
-  border: 1px solid rgba(251, 191, 36, 0.32);
+  background: var(--kp-status-stale-bg);
+  color: var(--kp-status-stale-text);
+  border: 1px solid color-mix(in srgb, var(--kp-status-stale-text) 32%, transparent);
 }
 .kp-cockpit .kp-pill-pending {
-  background: rgba(56, 189, 248, 0.14);
-  color: #7dd3fc;
-  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: var(--kp-status-pending-bg);
+  color: var(--kp-status-pending-text);
+  border: 1px solid color-mix(in srgb, var(--kp-status-pending-text) 28%, transparent);
 }
 .kp-cockpit .kp-pill-empty {
-  background: rgba(100, 116, 139, 0.18);
-  color: #cbd5e1;
-  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: var(--kp-status-empty-bg);
+  color: var(--kp-status-empty-text);
+  border: 1px solid color-mix(in srgb, var(--kp-status-empty-text) 24%, transparent);
 }
 .kp-cockpit .kp-agents-layout {
   display: flex;
@@ -3493,14 +3535,22 @@ window.__ModuleLoader__.load({
   flex: 1 1 auto;
 }
 .kp-cockpit .kp-model-source {
-  color: #94a3b8;
+  align-self: flex-start;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--kp-status-muted-bg);
+  color: var(--kp-status-muted-text);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 .kp-cockpit .kp-model-source-empty {
-  color: #94a3b8;
+  align-self: flex-start;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--kp-status-muted-bg);
+  color: var(--kp-status-muted-text);
   font-size: 11px;
 }
 .kp-cockpit .kp-model-pill {
@@ -4149,7 +4199,11 @@ window.__ModuleLoader__.load({
         hasLive && (live.source === "runtime" || live.source === "dsh");
       const models = hasLive ? liveModelsOfCockpit(live) : [];
       const activeAgents = hasLive ? Number(live.activeAgents) || 0 : 0;
-      const empty = !hasLive || (activeAgents === 0 && models.length === 0);
+      // A fresh runtime snapshot with zero active agents is still runtime
+      // telemetry (all idle, or an explicit zero report), never "No data".
+      const empty =
+        !hasLive ||
+        (!runtimeSource && activeAgents === 0 && models.length === 0);
       const marker = String(
         live?.freshness ?? live?.status ?? "",
       ).toLowerCase();
@@ -4159,15 +4213,26 @@ window.__ModuleLoader__.load({
         marker === "outdated" ||
         live?.fresh === false ||
         live?.stale === true;
-      const lastUpdated =
-        cockpitTimestamp(live?.updatedAt) ??
-        cockpitTimestamp(frame?.generatedAt) ??
-        cockpitTimestamp(receivedAt);
-      const ageBase = cockpitTimestamp(receivedAt) ?? lastUpdated;
-      const ageStale =
+      // Age follows the writer's snapshot time. `receivedAt` is only for an
+      // older server that sends no `live.updatedAt`; a fresh arrival must not
+      // turn a five-minute-old snapshot into "Runtime live".
+      const snapshotUpdatedAt = cockpitTimestamp(live?.updatedAt);
+      const receivedTime = cockpitTimestamp(receivedAt);
+      const lastUpdated = runtimeSource
+        ? (snapshotUpdatedAt ?? receivedTime)
+        : (receivedTime ?? cockpitTimestamp(frame?.generatedAt));
+      const ttlMs =
         runtimeSource &&
-        ageBase !== null &&
-        Date.now() - ageBase > LIVE_STALE_AFTER_MS;
+        typeof live?.ttlMs === "number" &&
+        Number.isFinite(live.ttlMs) &&
+        live.ttlMs > 0
+          ? live.ttlMs
+          : LIVE_STALE_AFTER_MS;
+      const ageBase = runtimeSource
+        ? (snapshotUpdatedAt ?? receivedTime)
+        : null;
+      const ageStale =
+        runtimeSource && ageBase !== null && Date.now() - ageBase > ttlMs;
       const staleReason = error
         ? "error"
         : markedStale
@@ -4211,7 +4276,7 @@ window.__ModuleLoader__.load({
           ? "Active Agents · Runtime"
           : "Doing owners (estimated)";
 
-      let note = "Inferred from Doing cards and recent events";
+      let note = "Inferred from Doing cards and the latest recorded card event";
       if (state === "stale") {
         note =
           staleReason === "error"
@@ -4263,10 +4328,16 @@ window.__ModuleLoader__.load({
         note,
         modelsLabel: runtimeSource ? "" : "Inferred from events / owners",
         sourcesLabel,
+        updatedKind:
+          lastUpdated === null
+            ? null
+            : runtimeSource && snapshotUpdatedAt !== null
+              ? "snapshot"
+              : "fetched",
         updatedLabel:
           lastUpdated === null
             ? ""
-            : `Updated ${cockpitClockTime(lastUpdated)}`,
+            : `${runtimeSource && snapshotUpdatedAt !== null ? "Updated" : "Fetched"} ${cockpitClockTime(lastUpdated)}`,
         rowTag,
       };
     }

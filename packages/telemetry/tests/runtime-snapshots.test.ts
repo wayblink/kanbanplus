@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  RUNTIME_AGENTS_TTL_MS,
   RUNTIME_SNAPSHOT_SCHEMA_VERSION,
   readRuntimeAgentsSnapshot,
   runtimeSnapshotPath,
@@ -300,6 +301,9 @@ describe("runtime agent snapshots", () => {
 
     expect(readRuntimeAgentsSnapshot(dir, T0)).toEqual({
       state: "ok",
+      sources: ["dsh"],
+      updatedAt: T0.toISOString(),
+      ttlMs: RUNTIME_AGENTS_TTL_MS,
       agents: [
         {
           id: "legacy-main",
@@ -399,12 +403,81 @@ describe("runtime agent snapshots", () => {
     expect(readRuntimeAgentsSnapshot(dir, T0)).toEqual({
       state: "missing",
       agents: [],
+      sources: [],
+      updatedAt: null,
+      ttlMs: RUNTIME_AGENTS_TTL_MS,
     });
 
     writeRuntimeAgentSnapshot(dir, snapshot("empty-writer", "pi", []));
     expect(readRuntimeAgentsSnapshot(dir, T0)).toEqual({
       state: "empty",
       agents: [],
+      sources: ["pi"],
+      updatedAt: T0.toISOString(),
+      ttlMs: RUNTIME_AGENTS_TTL_MS,
+    });
+  });
+
+  it("reports every fresh harness source, the newest snapshot time and the read TTL", () => {
+    const dir = tempDir();
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot("pi-writer", "pi", [agent("pi-1")], T0),
+    );
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot(
+        "codex-writer",
+        "codex",
+        [agent("codex-1")],
+        new Date(T0.getTime() + 25_000),
+      ),
+    );
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot(
+        "second-pi-writer",
+        "pi",
+        [agent("pi-2")],
+        new Date(T0.getTime() + 5_000),
+      ),
+    );
+
+    const result = readRuntimeAgentsSnapshot(dir, T0, 30_000);
+    expect(result.state).toBe("ok");
+    expect(result.sources).toEqual(["codex", "pi"]);
+    expect(result.updatedAt).toBe(
+      new Date(T0.getTime() + 25_000).toISOString(),
+    );
+    expect(result.ttlMs).toBe(30_000);
+    expect(result.agents.map((entry) => entry.id)).toEqual([
+      "codex-1",
+      "pi-1",
+      "pi-2",
+    ]);
+  });
+
+  it("keeps a valid empty writer's harness and time after other writers expire", () => {
+    const dir = tempDir();
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot("pi-writer", "pi", [agent("pi-1")], T0),
+    );
+    writeRuntimeAgentSnapshot(
+      dir,
+      snapshot("codex-empty", "codex", [], new Date(T0.getTime() + 40_000)),
+    );
+
+    const result = readRuntimeAgentsSnapshot(
+      dir,
+      new Date(T0.getTime() + 61_000),
+    );
+    expect(result).toMatchObject({
+      state: "empty",
+      agents: [],
+      sources: ["codex"],
+      updatedAt: new Date(T0.getTime() + 40_000).toISOString(),
+      ttlMs: RUNTIME_AGENTS_TTL_MS,
     });
   });
 

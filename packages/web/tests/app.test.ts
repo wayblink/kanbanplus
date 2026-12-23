@@ -100,6 +100,9 @@ describe("live cockpit status", () => {
         orchestratingAgents: 0,
         idleAgents: 0,
         sources: ["pi", "codex"],
+        updatedAt: new Date(now).toISOString(),
+        ttlMs: 60_000,
+        runtimeState: "ok",
         models: [
           { family: "deepseek", label: "DeepSeek", agents: 2, cards: 0 },
           { family: "gemini", label: "Gemini", agents: 1, cards: 0 },
@@ -114,6 +117,7 @@ describe("live cockpit status", () => {
     expect(view.modelsLabelKey).toBeNull();
     expect(view.sources).toEqual(["pi", "codex"]);
     expect(view.updatedAt).toBe(now);
+    expect(view.updatedAtKind).toBe("snapshot");
     const en = liveCockpitCopy(view, "en");
     const zh = liveCockpitCopy(view, "zh");
     expect(en.title).toBe("Active Agents · Runtime");
@@ -124,6 +128,67 @@ describe("live cockpit status", () => {
     expect(zh.sources).toBe("来源 Harness：pi, codex");
     expect(en.updated).toMatch(/^Updated \d{2}:\d{2}:\d{2}$/);
     expect(zh.updated).toMatch(/^更新于 \d{2}:\d{2}:\d{2}$/);
+  });
+
+  it("falls back to the fetch time only when the server sends no snapshot time", () => {
+    const view = liveCockpitStatus({
+      live: { source: "runtime", activeAgents: 1, models: [] },
+      receivedAt: now,
+      now,
+    });
+    expect(view.state).toBe("runtime");
+    expect(view.updatedAtKind).toBe("fetched");
+    expect(liveCockpitCopy(view, "en").updated).toMatch(
+      /^Fetched \d{2}:\d{2}:\d{2}$/,
+    );
+    expect(liveCockpitCopy(view, "zh").updated).toMatch(
+      /^获取于 \d{2}:\d{2}:\d{2}$/,
+    );
+
+    const board = liveCockpitStatus({
+      live: { source: "board", activeAgents: 2, models: [] },
+      receivedAt: now,
+      now,
+    });
+    expect(board.updatedAtKind).toBe("fetched");
+    expect(liveCockpitCopy(board, "en").updated).toMatch(/^Fetched /);
+  });
+
+  it("ages a runtime snapshot by live.updatedAt, not by when it arrived", () => {
+    // Five minutes old but just received: still stale, never Runtime live.
+    const oldSnapshotButFreshReceipt = liveCockpitStatus({
+      live: {
+        source: "runtime",
+        activeAgents: 2,
+        models: [],
+        updatedAt: new Date(now - 5 * 60_000).toISOString(),
+        ttlMs: 60_000,
+      },
+      receivedAt: now,
+      now,
+    });
+    expect(oldSnapshotButFreshReceipt.state).toBe("stale");
+    expect(oldSnapshotButFreshReceipt.staleReason).toBe("age");
+    expect(oldSnapshotButFreshReceipt.badgeKey).toBe(
+      "insights.liveStatusStale",
+    );
+    expect(liveCockpitCopy(oldSnapshotButFreshReceipt, "en").badge).toBe(
+      "Stale",
+    );
+
+    // The reader's TTL wins over the 60s default.
+    const shortTtl = liveCockpitStatus({
+      live: {
+        source: "runtime",
+        activeAgents: 2,
+        models: [],
+        updatedAt: new Date(now - 3_000).toISOString(),
+        ttlMs: 1_000,
+      },
+      receivedAt: now,
+      now,
+    });
+    expect(shortTtl.state).toBe("stale");
   });
 
   it("names a legacy dsh source without pretending every harness is DSH", () => {
@@ -176,6 +241,10 @@ describe("live cockpit status", () => {
     expect(en.modelsLabel).toBe("Inferred from events / owners");
     expect(zh.modelsLabel).toBe("事件/负责人推断");
     expect(en.rowTag).toBe("Board estimate · NOW");
+    expect(en.note).toBe(
+      "Inferred from Doing cards and each card's latest recorded event",
+    );
+    expect(zh.note).toBe("由 Doing 卡片与卡片最近一次记录的事件推断");
   });
 
   it("renders a clear no-data state when no owners or agents exist", () => {
@@ -196,17 +265,36 @@ describe("live cockpit status", () => {
     expect(en.rowTag).toBe("No data · NOW");
 
     const runtimeEmpty = liveCockpitStatus({
-      live: { source: "runtime", activeAgents: 0, models: [] },
+      live: {
+        source: "runtime",
+        activeAgents: 0,
+        idleAgents: 4,
+        mainAgents: 0,
+        subagents: 0,
+        orchestratingAgents: 0,
+        models: [],
+        sources: ["pi"],
+        updatedAt: new Date(now).toISOString(),
+        ttlMs: 60_000,
+        runtimeState: "empty",
+      },
       receivedAt: now,
       now,
     });
-    expect(runtimeEmpty.state).toBe("empty");
+    expect(runtimeEmpty.state).toBe("runtime");
+    expect(runtimeEmpty.stale).toBe(false);
+    expect(runtimeEmpty.badgeKey).toBe("insights.liveSourceRuntime");
     expect(liveCockpitCopy(runtimeEmpty, "en").title).toBe(
       "Active Agents · Runtime",
     );
     expect(liveCockpitCopy(runtimeEmpty, "en").note).toBe(
-      "Runtime snapshot reports no active agents.",
+      "0 main · 0 sub-agents · 0 orchestrating · 4 idle",
     );
+    expect(liveCockpitCopy(runtimeEmpty, "en").badge).toBe("Runtime live");
+    expect(liveCockpitCopy(runtimeEmpty, "en").sources).toBe(
+      "Harness sources: pi",
+    );
+    expect(runtimeEmpty.updatedAtKind).toBe("snapshot");
 
     const missing = liveCockpitStatus({ live: null, now });
     expect(missing.state).toBe("empty");

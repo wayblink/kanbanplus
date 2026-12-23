@@ -75,6 +75,9 @@ it("reads JSON snapshots when directory entries cannot report d_type", () => {
 
   expect(readRuntimeAgentsSnapshot(dir, now)).toEqual({
     state: "ok",
+    sources: ["codex"],
+    updatedAt: now.toISOString(),
+    ttlMs: 60_000,
     agents: [
       expect.objectContaining({
         id: "main",

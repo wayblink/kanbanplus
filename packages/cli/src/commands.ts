@@ -662,13 +662,15 @@ export async function runCommand(
               // usable and simply omit the optional series.
               runtimeSamples = undefined;
             }
+            const runtime = runtimeForPulse(dir);
             const summary = buildInsights({
               events: await kanban.events(),
               cards: await kanban.cards(),
               days: 1,
               timeZone: flagString(parsed.flags, "tz") ?? "UTC",
               project: flagString(parsed.flags, "project"),
-              liveAgents: liveAgentsForPulse(dir),
+              liveAgents: runtime.liveAgents,
+              runtimeMeta: runtime.runtimeMeta,
               pulseFrom: flagString(parsed.flags, "pulse-from"),
               pulseTo: flagString(parsed.flags, "pulse-to"),
               runtimeSamples,
@@ -945,9 +947,20 @@ export async function runCommand(
   }
 }
 
-function liveAgentsForPulse(dir: string) {
+function runtimeForPulse(dir: string) {
   const runtime = readRuntimeAgentsSnapshot(dir);
-  return runtime.state === "missing" ? undefined : runtime.agents;
+  if (runtime.state === "missing") {
+    return { liveAgents: undefined, runtimeMeta: undefined };
+  }
+  return {
+    liveAgents: runtime.agents,
+    runtimeMeta: {
+      state: runtime.state,
+      sources: runtime.sources,
+      updatedAt: runtime.updatedAt,
+      ttlMs: runtime.ttlMs,
+    },
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

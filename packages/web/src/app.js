@@ -498,7 +498,11 @@ export function liveCockpitStatus({
   const runtime = hasLive && isRuntimeLiveSource(live.source);
   const models = hasLive ? liveModelsOf(live) : [];
   const activeAgents = hasLive ? Number(live.activeAgents) || 0 : 0;
-  const empty = !hasLive || (activeAgents === 0 && models.length === 0);
+  // A fresh runtime snapshot that reports zero agents is still runtime data
+  // (for example every agent is idle, or a writer explicitly reported none).
+  // Only the board estimate needs a non-zero signal to mean anything.
+  const empty =
+    !hasLive || (!runtime && activeAgents === 0 && models.length === 0);
   const marker = String(
     live?.freshness ?? live?.status ?? freshness ?? "",
   ).toLowerCase();
@@ -508,16 +512,28 @@ export function liveCockpitStatus({
     marker === "outdated" ||
     live?.fresh === false ||
     live?.stale === true;
-  const lastUpdated =
-    timestampOf(live?.updatedAt) ??
-    timestampOf(updatedAt) ??
-    timestampOf(receivedAt);
-  const ageBase = timestampOf(receivedAt) ?? lastUpdated;
+  // Snapshot age is the writer's `updatedAt`, never the moment the browser
+  // received the answer: a five-minute-old snapshot is stale the instant it
+  // arrives. `receivedAt` is only a compatibility fallback for an older
+  // server that does not send `live.updatedAt`.
+  const snapshotUpdatedAt = timestampOf(live?.updatedAt);
+  const receivedTime = timestampOf(receivedAt);
+  const lastUpdated = runtime
+    ? (snapshotUpdatedAt ?? receivedTime ?? timestampOf(updatedAt))
+    : (receivedTime ?? timestampOf(updatedAt));
+  const ageBase = runtime ? (snapshotUpdatedAt ?? receivedTime) : null;
+  const ttlMs =
+    runtime &&
+    typeof live?.ttlMs === "number" &&
+    Number.isFinite(live.ttlMs) &&
+    live.ttlMs > 0
+      ? live.ttlMs
+      : LIVE_STALE_AFTER_MS;
   const ageStale =
     runtime &&
     ageBase !== null &&
     Number.isFinite(now) &&
-    now - ageBase > LIVE_STALE_AFTER_MS;
+    now - ageBase > ttlMs;
   const staleReason = error
     ? "error"
     : markedStale
@@ -635,6 +651,12 @@ export function liveCockpitStatus({
     rowTagKey,
     sources: runtime ? liveHarnessSources(live) : [],
     updatedAt: lastUpdated,
+    updatedAtKind:
+      lastUpdated === null
+        ? null
+        : runtime && snapshotUpdatedAt !== null
+          ? "snapshot"
+          : "fetched",
   };
 }
 
@@ -663,9 +685,14 @@ export function liveCockpitCopy(view, lang = "en") {
         : "",
     updated:
       view.updatedAt !== null && view.updatedAt !== undefined
-        ? translate("insights.liveUpdated", {
-            time: formatClockTime(view.updatedAt),
-          })
+        ? translate(
+            view.updatedAtKind === "fetched"
+              ? "insights.liveFetched"
+              : "insights.liveUpdated",
+            {
+              time: formatClockTime(view.updatedAt),
+            },
+          )
         : "",
   };
 }
@@ -1506,6 +1533,7 @@ export const I18N = {
     "insights.liveStatusReconnecting": "Reconnecting…",
     "insights.liveStatusEmpty": "No data",
     "insights.liveUpdated": "Updated {time}",
+    "insights.liveFetched": "Fetched {time}",
     "insights.liveSources": "Harness sources: {sources}",
     "insights.liveStaleNote":
       "Last successful update; refresh failed: {error}. Data may be out of date.",
@@ -1520,7 +1548,8 @@ export const I18N = {
       "No runtime snapshot and no Doing cards to estimate.",
     "insights.liveEmptyNoData": "No live telemetry or Doing cards yet.",
     "insights.liveEmptyError": "Could not load live status: {error}",
-    "insights.liveBoardOwners": "Inferred from Doing cards and recent events",
+    "insights.liveBoardOwners":
+      "Inferred from Doing cards and each card's latest recorded event",
     "insights.liveBoardModels": "Inferred from events / owners",
     "insights.liveBoardModelsEmpty": "No model families inferred yet",
     "insights.liveDoing": "In Progress",
@@ -1824,6 +1853,7 @@ export const I18N = {
     "insights.liveStatusReconnecting": "重连中…",
     "insights.liveStatusEmpty": "无数据",
     "insights.liveUpdated": "更新于 {time}",
+    "insights.liveFetched": "获取于 {time}",
     "insights.liveSources": "来源 Harness：{sources}",
     "insights.liveStaleNote":
       "显示上次成功的数据；刷新失败：{error}。数据可能已过时。",
@@ -1835,7 +1865,7 @@ export const I18N = {
     "insights.liveEmptyBoard": "无运行时快照，也没有可推断的 Doing 卡片。",
     "insights.liveEmptyNoData": "暂无实时遥测，也没有 Doing 卡片。",
     "insights.liveEmptyError": "无法加载实时状态：{error}",
-    "insights.liveBoardOwners": "由 Doing 卡片与最近事件推断",
+    "insights.liveBoardOwners": "由 Doing 卡片与卡片最近一次记录的事件推断",
     "insights.liveBoardModels": "事件/负责人推断",
     "insights.liveBoardModelsEmpty": "暂无可推断的模型分布",
     "insights.liveDoing": "在执行卡片",
@@ -2188,7 +2218,7 @@ const DOCS_EN = [
       },
       {
         t: "p",
-        text: "The Live Command Center separates runtime telemetry from board estimates. When any harness reports a fresh snapshot, the current row is labelled Runtime live, names the reporting harness sources, and shows when it was updated. Without a snapshot, the row falls back to Doing owners (estimated): the owners come from Doing cards and recent events, and the model mix is labelled Inferred from events / owners rather than sampled from running processes. The badge also distinguishes Refreshing, Reconnecting, Stale and No data, so retained or expired data is never presented as live. Runtime snapshots are harness-neutral (for example DSH, Pi, Claude Code or Codex); no particular harness is required to read the board or its Insights.",
+        text: "The Live Command Center separates runtime telemetry from board estimates. When any harness reports a fresh snapshot, the current row is labelled Runtime live, names the reporting harness sources, and shows when it was updated. Without a snapshot, the row falls back to Doing owners (estimated): the owners come from Doing cards and each card's latest recorded event (different model families may count independently), and the model mix is labelled Inferred from events / owners rather than sampled from running processes. The badge also distinguishes Refreshing, Reconnecting, Stale and No data, so retained or expired data is never presented as live. Runtime snapshots are harness-neutral (for example DSH, Pi, Claude Code or Codex); no particular harness is required to read the board or its Insights.",
       },
     ],
   },
@@ -2553,7 +2583,7 @@ const DOCS_ZH = [
       },
       {
         t: "p",
-        text: "实时指挥台把运行时遥测与看板推断分开表达。任一 Harness 上报了新鲜快照时，当前状态行会标为“实时（Runtime live）”，列出上报的来源 Harness，并显示更新时间。没有快照时会退回到“执行中卡片负责人（估算）”：负责人来自 Doing 卡片与最近事件，模型分布标为“事件/负责人推断（Inferred from events / owners）”，而不是从运行中的进程采样。状态徽标还会区分“刷新中”“重连中”“陈旧”和“无数据”，保留的旧数据或过期数据绝不会冒充实时。运行时快照与 Harness 无关（例如 DSH、Pi、Claude Code、Codex）；无需安装任何特定 Harness 也能查看看板与洞察。",
+        text: "实时指挥台把运行时遥测与看板推断分开表达。任一 Harness 上报了新鲜快照时，当前状态行会标为“实时（Runtime live）”，列出上报的来源 Harness，并显示更新时间。没有快照时会退回到“执行中卡片负责人（估算）”：负责人来自 Doing 卡片与每张卡片最近一次记录的事件（不同模型族可能独立计数），模型分布标为“事件/负责人推断（Inferred from events / owners）”，而不是从运行中的进程采样。状态徽标还会区分“刷新中”“重连中”“陈旧”和“无数据”，保留的旧数据或过期数据绝不会冒充实时。运行时快照与 Harness 无关（例如 DSH、Pi、Claude Code、Codex）；无需安装任何特定 Harness 也能查看看板与洞察。",
       },
     ],
   },
@@ -2897,6 +2927,14 @@ function startApp() {
     /** The Insights page: the aggregate over the selected window. */
     insights: {
       data: null,
+      /** The scope (`project + days + pulse range`) `data` was fetched for. */
+      dataScope: null,
+      /** Monotonic request sequence, so a late answer can never overwrite. */
+      requestSeq: 0,
+      /** The scope of the newest request (and its in-flight answer). */
+      scopeKey: null,
+      /** SSE reconnected; wait for a fresh successful frame before LIVE. */
+      syncing: false,
       loading: false,
       error: null,
       days: 30,
@@ -2909,6 +2947,8 @@ function startApp() {
       pulseRangeError: null,
       /** Client time of the last successful Insights answer, in epoch ms. */
       receivedAt: null,
+      /** Unsaved custom-range input, so background redraws keep the draft. */
+      rangeDraft: null,
       /** A failed background refresh; the page keeps its last good data. */
       refreshError: null,
       /** Hidden action categories in the 24h state transition scatter plot. */
@@ -3034,6 +3074,8 @@ function startApp() {
 
   function applyRoute() {
     state.route = currentRoute();
+    // Insights polling and its freshness deadline belong to that page only.
+    if (state.route !== "insights") stopInsightsPolling();
     const onDocs = state.route === "docs";
     const onEvents = state.route === "events";
     const onCard = state.route === "card";
@@ -3093,6 +3135,7 @@ function startApp() {
       // The container keeps its scroll across route changes; arriving at the
       // page is the one time that is wrong.
       els.insights.scrollTop = 0;
+      syncInsightsPolling();
       void loadInsights();
       return;
     }
@@ -3403,9 +3446,23 @@ function startApp() {
   }
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible" || !refreshWhileHidden) return;
-    refreshWhileHidden = false;
-    scheduleRefresh();
+    if (document.visibilityState === "hidden") {
+      // A hidden tab does not need to poll; its deadline timer would only
+      // redraw a page nobody can see.
+      if (state.route === "insights") stopInsightsPolling();
+      return;
+    }
+    if (refreshWhileHidden) {
+      refreshWhileHidden = false;
+      scheduleRefresh();
+    }
+    if (state.route === "insights") {
+      syncInsightsPolling();
+      // Come back with a fresh frame right away, not after the next period.
+      // A page without data uses the normal (non-quiet) load so an error is
+      // still explained instead of silently leaving a blank page.
+      void loadInsights({ quiet: state.insights.data !== null });
+    }
   });
 
   function connectLive() {
@@ -3415,8 +3472,12 @@ function startApp() {
     source.onopen = () => {
       const wasReconnecting = state.liveConnection === "reconnecting";
       state.liveConnection = "online";
-      if (!wasReconnecting || state.route !== "insights") return;
-      renderInsights();
+      if (!wasReconnecting) return;
+      // A reconnected stream has not delivered a fresh answer yet: keep the
+      // cockpit in its reconnecting state until the new in-scope fetch lands.
+      state.insights.syncing = true;
+      if (state.route !== "insights") return;
+      renderInsightsIfIdle();
       void loadInsights({ quiet: true });
     };
     source.onerror = () => {
@@ -5485,12 +5546,112 @@ function startApp() {
    * into a full replay.
    */
   let insightsTimer = null;
+  /** Period of the quiet Insights poll while the page is visible. */
+  const INSIGHTS_POLL_MS = 12_000;
+  let insightsPollTimer = null;
+  let insightsFreshnessTimer = null;
+  let insightsRenderDeferred = false;
+
+  function insightsScopeKey() {
+    return JSON.stringify({
+      project: state.insights.pulseProject || "",
+      days: state.insights.days,
+      pulseFrom: state.insights.pulseFrom,
+      pulseTo: state.insights.pulseTo,
+    });
+  }
+
+  function stopInsightsPolling() {
+    if (insightsPollTimer !== null) {
+      window.clearInterval(insightsPollTimer);
+      insightsPollTimer = null;
+    }
+    if (insightsFreshnessTimer !== null) {
+      window.clearTimeout(insightsFreshnessTimer);
+      insightsFreshnessTimer = null;
+    }
+  }
+
+  /**
+   * Repaint the page without rebuilding the custom-range form under someone's
+   * cursor. The newest numbers are rendered once focus leaves the form.
+   */
+  function renderInsightsIfIdle() {
+    const active = document.activeElement;
+    const range = els.insights.querySelector(".cockpit-range");
+    if (active && range && range.contains(active)) {
+      insightsRenderDeferred = true;
+      return;
+    }
+    insightsRenderDeferred = false;
+    renderInsights();
+  }
+
+  /**
+   * redraw at the moment the runtime snapshot crosses its TTL. The poll below
+   * fetches new snapshots; this deadline only makes the displayed badge honest
+   * between polls without waiting for another SSE event.
+   */
+  function scheduleInsightsFreshness() {
+    if (insightsFreshnessTimer !== null) {
+      window.clearTimeout(insightsFreshnessTimer);
+      insightsFreshnessTimer = null;
+    }
+    if (state.route !== "insights" || document.visibilityState === "hidden") {
+      return;
+    }
+    const live = state.insights.data?.live;
+    if (!live || !isRuntimeLiveSource(live.source)) return;
+    const snapshotAt = Date.parse(live.updatedAt ?? "");
+    if (!Number.isFinite(snapshotAt)) return;
+    const ttl =
+      typeof live.ttlMs === "number" &&
+      Number.isFinite(live.ttlMs) &&
+      live.ttlMs > 0
+        ? live.ttlMs
+        : LIVE_STALE_AFTER_MS;
+    const delay = Math.max(0, snapshotAt + ttl - Date.now() + 50);
+    insightsFreshnessTimer = window.setTimeout(() => {
+      insightsFreshnessTimer = null;
+      if (state.route !== "insights" || document.visibilityState === "hidden") {
+        return;
+      }
+      renderInsightsIfIdle();
+    }, delay);
+  }
+
+  /** Poll only while Insights is on screen; leaving or hiding clears both timers. */
+  function syncInsightsPolling() {
+    const active =
+      state.route === "insights" && document.visibilityState !== "hidden";
+    if (!active) {
+      stopInsightsPolling();
+      return;
+    }
+    if (insightsPollTimer === null) {
+      insightsPollTimer = window.setInterval(() => {
+        if (
+          state.route !== "insights" ||
+          document.visibilityState === "hidden" ||
+          state.insights.loading
+        ) {
+          return;
+        }
+        void loadInsights({ quiet: true });
+      }, INSIGHTS_POLL_MS);
+    }
+    if (state.insights.data) scheduleInsightsFreshness();
+  }
 
   function scheduleInsightsRefresh() {
     if (!state.insights.data || state.insights.loading) return;
     if (insightsTimer) return;
     insightsTimer = window.setTimeout(() => {
       insightsTimer = null;
+      // The timer was armed while an older scope's frame was on screen. If a
+      // user switch (or another load) is in flight now, that request owns the
+      // answer; a quiet refresh must not supersede it or clear its data.
+      if (!state.insights.data || state.insights.loading) return;
       void loadInsights({ quiet: true });
     }, 1200);
   }
@@ -5513,6 +5674,18 @@ function startApp() {
   }
 
   async function loadInsights({ quiet = false } = {}) {
+    const scope = insightsScopeKey();
+    state.insights.requestSeq += 1;
+    const seq = state.insights.requestSeq;
+    state.insights.scopeKey = scope;
+    // Never paint one scope's numbers under another's filter. Only a frame
+    // fetched for this exact scope may be retained and shown as stale later.
+    const sameScope = state.insights.dataScope === scope;
+    if (!sameScope) {
+      state.insights.data = null;
+      state.insights.receivedAt = null;
+      state.insights.refreshError = null;
+    }
     if (!quiet) {
       state.insights.loading = true;
       state.insights.error = null;
@@ -5520,19 +5693,33 @@ function startApp() {
       renderInsights();
     }
     try {
-      state.insights.data = await api(insightsUrl());
+      const data = await api(insightsUrl());
+      // A slow answer for an older scope or an older request must not win.
+      if (seq !== state.insights.requestSeq) return;
+      state.insights.data = data;
+      state.insights.dataScope = scope;
       state.insights.error = null;
       state.insights.refreshError = null;
       state.insights.receivedAt = Date.now();
+      state.insights.syncing = false;
+      scheduleInsightsFreshness();
     } catch (error) {
+      if (seq !== state.insights.requestSeq) return;
       // Keep the last good numbers rather than replacing a working page with
       // an error because one background request failed — but say they are now
-      // stale instead of leaving a live badge on old data.
+      // stale instead of leaving a live badge on old data. That applies only
+      // to a frame from the same scope; a project switch never borrows it.
       state.insights.refreshError = error.message;
+      if (state.insights.dataScope !== scope) {
+        state.insights.data = null;
+        state.insights.receivedAt = null;
+      }
       if (!quiet) state.insights.error = error.message;
     } finally {
-      state.insights.loading = false;
-      if (state.route === "insights") renderInsights();
+      if (seq === state.insights.requestSeq) {
+        state.insights.loading = false;
+        if (state.route === "insights") renderInsightsIfIdle();
+      }
     }
   }
 
@@ -5551,6 +5738,7 @@ function startApp() {
   }
 
   function renderInsights() {
+    insightsRenderDeferred = false;
     const data = state.insights.data;
     els.insights.textContent = "";
     els.insights.append(insightsHeader());
@@ -5595,6 +5783,15 @@ function startApp() {
       0,
     );
     if (total === 0) {
+      // An empty board is not the same thing as no runtime: a fresh harness
+      // snapshot is still the best answer for the Live Command Center.
+      if (data.live && isRuntimeLiveSource(data.live.source)) {
+        els.insights.dataset.days = String(data.days);
+        const grid = insightEl("div", "insight-grid");
+        grid.append(insightsPulsePanel(data));
+        els.insights.append(grid);
+        return;
+      }
       const panel = panelEl(t("insights.title"), t("insights.empty"));
       els.insights.append(panel);
       return;
@@ -5718,8 +5915,18 @@ function startApp() {
   ];
 
   function insightsPulsePanel(data) {
-    const pulse = data.last24h;
-    if (!pulse) return document.createComment("pulse");
+    const pulse = data.last24h ?? {
+      from: new Date(Date.now() - 86_400_000).toISOString(),
+      to: new Date().toISOString(),
+      done: 0,
+      created: 0,
+      net: 0,
+      activeCards: 0,
+      transitions: 0,
+      transitionsList: [],
+      previous: { done: 0, created: 0 },
+      actors: { humans: 0, agents: 0 },
+    };
     const live = data.live ?? {
       doing: data.states?.doing ?? 0,
       review: data.states?.review ?? 0,
@@ -5737,7 +5944,8 @@ function startApp() {
       receivedAt: state.insights.receivedAt,
       loading: state.insights.loading,
       error: state.insights.error ?? state.insights.refreshError ?? null,
-      reconnecting: state.liveConnection === "reconnecting",
+      reconnecting:
+        state.liveConnection === "reconnecting" || state.insights.syncing,
     });
     const liveCopy = liveCockpitCopy(liveView, state.lang);
     const models = liveModelsOf(live);
@@ -5990,17 +6198,20 @@ function startApp() {
 
   function pulseRangeControls(pulse) {
     const form = insightEl("form", "cockpit-range");
+    const draft = state.insights.rangeDraft;
     const from = insightEl("input");
     from.type = "datetime-local";
     from.step = "60";
     from.required = true;
-    from.value = toLocalInputValue(state.insights.pulseFrom ?? pulse.from);
+    from.value =
+      draft?.from ?? toLocalInputValue(state.insights.pulseFrom ?? pulse.from);
     from.setAttribute("aria-label", t("insights.rangeFrom"));
     const to = insightEl("input");
     to.type = "datetime-local";
     to.step = "60";
     to.required = true;
-    to.value = toLocalInputValue(state.insights.pulseTo ?? pulse.to);
+    to.value =
+      draft?.to ?? toLocalInputValue(state.insights.pulseTo ?? pulse.to);
     to.max = toLocalInputValue(new Date().toISOString());
     to.setAttribute("aria-label", t("insights.rangeTo"));
     const fromLabel = insightEl("label", null, t("insights.rangeFrom"));
@@ -6020,10 +6231,23 @@ function startApp() {
     );
     reset.type = "button";
     reset.addEventListener("click", () => {
+      state.insights.rangeDraft = null;
       state.insights.pulseFrom = null;
       state.insights.pulseTo = null;
       state.insights.pulseRangeError = null;
       void loadInsights();
+    });
+    const rememberDraft = () => {
+      state.insights.rangeDraft = { from: from.value, to: to.value };
+    };
+    from.addEventListener("input", rememberDraft);
+    to.addEventListener("input", rememberDraft);
+    // A background refresh that was held back while typing is safe to paint
+    // once focus leaves the range form.
+    form.addEventListener("focusout", () => {
+      window.setTimeout(() => {
+        if (insightsRenderDeferred) renderInsightsIfIdle();
+      }, 0);
     });
     form.append(fromLabel, toLabel, apply, reset);
     if (state.insights.pulseRangeError) {
@@ -6045,6 +6269,7 @@ function startApp() {
         renderInsights();
         return;
       }
+      state.insights.rangeDraft = null;
       state.insights.pulseFrom = fromIso;
       state.insights.pulseTo = toIso;
       void loadInsights();

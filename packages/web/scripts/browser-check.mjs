@@ -217,8 +217,12 @@ async function main() {
   // If nothing is serving the UI, start a throwaway board so the check is
   // self-contained: `pnpm browser-check` works with zero setup.
   let server = null;
+  let probeDir = null;
+  let probeServer = null;
+  let probeDir2 = null;
   if (!explicitUrl) {
     const dir = mkdtempSync(join(tmpdir(), "ukb-browser-board-"));
+    probeDir = dir;
     // A document a note can link at, so the in-UI document viewer has something
     // real to read rather than a fixture.
     const docRoot = join(dir, "docs");
@@ -1551,6 +1555,416 @@ async function main() {
       Buffer.from(insightShot.data, "base64"),
     );
 
+    /* ------------------------ live cockpit end to end --------------------- */
+
+    // The scenarios below drive the real page and server: a snapshot file is
+    // written into the board directory, the page's own poll must pick it up,
+    // and browser fetch/network conditions reproduce races and staleness.
+    if (!explicitUrl && probeDir !== null) {
+      const origin = new URL(url).origin;
+      const token = new URL(url).searchParams.get("token") ?? "";
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const writeRuntime = (
+        dir,
+        { source = "codex", idle = 1, active = 0 } = {},
+      ) => {
+        const runtimeDir = join(dir, ".ukb", "runtime-agents");
+        mkdirSync(runtimeDir, { recursive: true });
+        const now = new Date().toISOString();
+        const agents = [];
+        for (let index = 0; index < active; index += 1) {
+          agents.push({
+            agentId: `active-${index}`,
+            model: "openai/gpt-5",
+            cwd: "/work/browser",
+            kind: "main",
+            status: "running",
+            updatedAt: now,
+          });
+        }
+        for (let index = 0; index < idle; index += 1) {
+          agents.push({
+            agentId: `idle-${index}`,
+            model: "openai/gpt-5",
+            cwd: "/work/browser",
+            kind: "main",
+            status: "idle",
+            updatedAt: now,
+          });
+        }
+        const target = join(runtimeDir, "browser-check-probe.json");
+        writeFileSync(
+          target,
+          JSON.stringify({
+            schemaVersion: 1,
+            source,
+            writerId: "browser-check-probe",
+            updatedAt: now,
+            agents,
+          }),
+          "utf8",
+        );
+        return target;
+      };
+      const cockpitSnapshot = async () =>
+        JSON.parse(
+          await cdp.evaluate(`JSON.stringify({
+            state: document.querySelector('.cockpit')?.dataset.liveState ?? '',
+            badge: document.querySelector('.hero-agents .pulse-pill')?.textContent ?? '',
+            title: document.querySelector('.hero-agents .pulse-stat-label')?.textContent ?? '',
+            value: document.querySelector('.hero-agents .pulse-stat-value')?.textContent ?? '',
+            note: document.querySelector('.hero-agents .pulse-stat-note')?.textContent ?? '',
+            sources: document.querySelector('.cockpit-harness')?.textContent ?? '',
+            updated: document.querySelector('.cockpit-updated')?.textContent ?? '',
+            sourceChip: document.querySelector('.cockpit-source-chip')?.textContent ?? '',
+            modelLabel: document.querySelector('.model-source')?.textContent ?? '',
+            staleNote: document.querySelector('.cockpit-live-note')?.textContent ?? '',
+            activeDays: document.querySelector('.segmented-option.active')?.dataset.days ?? '',
+            hasCockpit: Boolean(document.querySelector('.cockpit')),
+            hasPulse: document.querySelectorAll('.pulse-stat').length,
+            text: document.querySelector('#insights')?.innerText ?? '',
+          })`),
+        );
+      const reloadInsights = async () => {
+        await cdp.send("Page.navigate", { url: "about:blank" });
+        await wait(150);
+        await cdp.send("Page.navigate", { url: `${url}#/insights` });
+        await wait(1100);
+      };
+
+      // (1) Board fallback: a Doing card is the only source of live activity.
+      const boardNow = await fetch(
+        `${origin}/api/board?summary=1&token=${encodeURIComponent(token)}`,
+      ).then((response) => response.json());
+      const todoCard =
+        (boardNow.todo ?? []).find(
+          (card) => card.title === "Design the REST API",
+        ) ?? (boardNow.todo ?? [])[0];
+      if (!todoCard) throw new Error("browser-check: no todo card to claim");
+      const claimed = await fetch(
+        `${origin}/api/cards/${todoCard.id}/claim?token=${encodeURIComponent(token)}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Actor-Name": "jyxc",
+          },
+          body: "{}",
+        },
+      );
+      await wait(2600);
+      const boardFallback = await cockpitSnapshot();
+      report.push([
+        "board fallback labels Doing owners as estimated, never live",
+        claimed.ok &&
+          boardFallback.state === "board" &&
+          boardFallback.badge === "Board estimated" &&
+          boardFallback.title === "Doing owners (estimated)" &&
+          boardFallback.value === "1" &&
+          boardFallback.sourceChip === "Board estimated" &&
+          boardFallback.note ===
+            "Inferred from Doing cards and each card's latest recorded event" &&
+          boardFallback.modelLabel === "Inferred from events / owners",
+        `claim=${claimed.status} state=${boardFallback.state} title="${boardFallback.title}" value=${boardFallback.value} note="${boardFallback.note}"`,
+      ]);
+
+      // (2) A fresh runtime snapshot with zero active agents must override the
+      // Doing estimate, and only the page's quiet poll brings it in (no SSE).
+      writeRuntime(probeDir, { source: "codex", idle: 1, active: 0 });
+      await wait(13_500);
+      const polledRuntime = await cockpitSnapshot();
+      report.push([
+        "a quiet Insights poll picks up real runtime telemetry without board events",
+        polledRuntime.state === "runtime" &&
+          polledRuntime.badge === "Runtime live" &&
+          polledRuntime.sourceChip === "Runtime live" &&
+          polledRuntime.title === "Active Agents · Runtime" &&
+          polledRuntime.value === "0" &&
+          polledRuntime.note ===
+            "0 main · 0 sub-agents · 0 orchestrating · 1 idle" &&
+          polledRuntime.sources === "Harness sources: codex" &&
+          /^Updated \d{2}:\d{2}:\d{2}$/.test(polledRuntime.updated),
+        `state=${polledRuntime.state} badge=${polledRuntime.badge} value=${polledRuntime.value} note="${polledRuntime.note}" sources="${polledRuntime.sources}" ${polledRuntime.updated}`,
+      ]);
+
+      // (3) Five-minute-old snapshot time + brand-new receipt must be Stale.
+      await cdp.evaluate(`(async () => {
+        const original = window.fetch.bind(window);
+        const at = Date.now();
+        window.fetch = async (input, init) => {
+          const response = await original(input, init);
+          if (String(input).includes('/api/insights')) {
+            const body = await response.json();
+            body.live = {
+              doing: 0,
+              review: 0,
+              todo: 0,
+              activeAgents: 2,
+              runningAgents: 2,
+              orchestratingAgents: 0,
+              mainAgents: 2,
+              subagents: 0,
+              idleAgents: 0,
+              source: 'runtime',
+              sources: ['codex'],
+              updatedAt: new Date(at - 300000).toISOString(),
+              ttlMs: 60000,
+              runtimeState: 'ok',
+              models: [],
+            };
+            return new Response(JSON.stringify(body), {
+              status: response.status,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          return response;
+        };
+        document.querySelector('.segmented-option[data-days="7"]').click();
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        window.fetch = original;
+      })()`);
+      const stale = await cockpitSnapshot();
+      report.push([
+        "a five-minute-old live.updatedAt is Stale even when just received",
+        stale.state === "stale" &&
+          stale.badge === "Stale" &&
+          stale.title === "Active Agents · Runtime" &&
+          stale.value === "2" &&
+          stale.note === "Snapshot no longer fresh; data may be out of date." &&
+          !stale.text.includes("Runtime live"),
+        `state=${stale.state} badge=${stale.badge} value=${stale.value} note="${stale.note}"`,
+      ]);
+
+      // (4) SSE reconnect: an old frame never lights LIVE while the fresh
+      // request for the current scope is still held open.
+      await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `(() => {
+          const Native = window.EventSource;
+          if (!Native) return;
+          window.__kpEventSources = [];
+          window.EventSource = class extends Native {
+            constructor(...args) {
+              super(...args);
+              window.__kpEventSources.push(this);
+            }
+          };
+        })();`,
+      });
+      writeRuntime(probeDir, { source: "codex", idle: 1, active: 0 });
+      await reloadInsights();
+      const beforeReconnect = await cockpitSnapshot();
+      await cdp.evaluate(`(() => {
+        const original = window.fetch.bind(window);
+        window.__kpOriginalFetch = original;
+        window.__kpHeldInsights = [];
+        window.fetch = (input, init) => {
+          if (String(input).includes('/api/insights')) {
+            return new Promise((resolve) => {
+              window.__kpHeldInsights.push({ input, init, resolve });
+            });
+          }
+          return original(input, init);
+        };
+      })()`);
+      // Drive the page's own EventSource handlers deterministically instead of
+      // depending on TCP timeouts: error = stream dropped, open = reconnected.
+      await cdp.evaluate(`(() => {
+        const source = window.__kpEventSources?.at(-1);
+        source?.onerror?.(new Event('error'));
+      })()`);
+      await wait(250);
+      const whileOffline = await cockpitSnapshot();
+      await cdp.evaluate(`(() => {
+        const source = window.__kpEventSources?.at(-1);
+        source?.onopen?.(new Event('open'));
+      })()`);
+      await wait(250);
+      let heldCount = 0;
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        heldCount = await cdp.evaluate(`window.__kpHeldInsights?.length ?? 0`);
+        if (heldCount > 0) break;
+        await wait(100);
+      }
+      const resyncing = await cockpitSnapshot();
+      await cdp.evaluate(`(async () => {
+        const original = window.__kpOriginalFetch;
+        const held = window.__kpHeldInsights.splice(0);
+        for (const entry of held) {
+          entry.resolve(await original(entry.input, entry.init));
+        }
+        window.fetch = original;
+      })()`);
+      await wait(800);
+      const afterReconnect = await cockpitSnapshot();
+      report.push([
+        "SSE reconnect keeps Reconnecting until a fresh in-scope frame lands",
+        beforeReconnect.state === "runtime" &&
+          whileOffline.state === "reconnecting" &&
+          !whileOffline.text.includes("Runtime live") &&
+          heldCount > 0 &&
+          resyncing.state === "reconnecting" &&
+          resyncing.badge === "Reconnecting…" &&
+          resyncing.text.includes(
+            "Live stream reconnecting; showing the last data.",
+          ) &&
+          afterReconnect.state === "runtime" &&
+          afterReconnect.badge === "Runtime live",
+        `before=${beforeReconnect.state} offline=${whileOffline.state}/${whileOffline.badge} held=${heldCount} syncing=${resyncing.state}/${resyncing.badge} after=${afterReconnect.state}/${afterReconnect.badge}`,
+      ]);
+
+      // (5) A project switch whose request fails shows that project's error,
+      // never the previous scope's numbers.
+      await cdp.evaluate(`(() => {
+        const original = window.fetch.bind(window);
+        window.__kpOriginalFetch = original;
+        window.fetch = async (input, init) => {
+          const target = String(input);
+          if (
+            target.includes('/api/insights') &&
+            target.includes('project=web')
+          ) {
+            return new Response(JSON.stringify({
+              error: { code: 'server_error', message: 'project boom' },
+            }), {
+              status: 500,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          return original(input, init);
+        };
+        const select = document.querySelector('.cockpit-select');
+        select.value = 'web';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await wait(800);
+      const failedScope = await cockpitSnapshot();
+      await cdp.evaluate(`(() => {
+        window.fetch = window.__kpOriginalFetch;
+      })()`);
+      report.push([
+        "a failed project switch never borrows the previous project's data",
+        !failedScope.hasCockpit &&
+          failedScope.hasPulse === 0 &&
+          failedScope.text.includes("project boom") &&
+          !failedScope.text.includes("Runtime live") &&
+          !failedScope.text.includes("Active Agents"),
+        `cockpit=${failedScope.hasCockpit} pulses=${failedScope.hasPulse} error="${failedScope.text.replace(/\\s+/g, " ").slice(0, 120)}"`,
+      ]);
+
+      // (6) Two in-flight requests for the same new project: the range-90 answer
+      // lands first, the late range-30 answer must be discarded.
+      await reloadInsights();
+      const order = JSON.parse(
+        await cdp.evaluate(`(async () => {
+          const original = window.fetch.bind(window);
+          const held = [];
+          let holding = true;
+          window.fetch = (input, init) => {
+            const target = String(input);
+            if (holding && target.includes('/api/insights')) {
+              return new Promise((resolve) => {
+                held.push({ url: target, input, init, resolve });
+              });
+            }
+            return original(input, init);
+          };
+          const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const select = document.querySelector('.cockpit-select');
+          select.value = 'web';
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+          await tick(80);
+          document.querySelector('.segmented-option[data-days="90"]').click();
+          await tick(80);
+          const first = held.find((item) => item.url.includes('days=30'));
+          const second = held.find((item) => item.url.includes('days=90'));
+          if (!first || !second) {
+            return JSON.stringify({
+              error: 'missing held requests',
+              urls: held.map((item) => item.url),
+            });
+          }
+          holding = false;
+          const answer = async (entry, doneValue) => {
+            const response = await original(entry.input, entry.init);
+            const body = await response.json();
+            body.last24h = { ...body.last24h, done: doneValue };
+            entry.resolve(new Response(JSON.stringify(body), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            }));
+          };
+          const secondPromise = answer(second, 4242);
+          await Promise.race([secondPromise, tick(1800)]);
+          // Let loadInsights' continuation render before reading the DOM.
+          await tick(200);
+          const afterSecond = document.querySelector('.pulse-stat.done .pulse-stat-value')?.textContent ?? '';
+          const firstPromise = answer(first, 1111);
+          await Promise.race([firstPromise, tick(1800)]);
+          await tick(200);
+          const afterFirst = document.querySelector('.pulse-stat.done .pulse-stat-value')?.textContent ?? '';
+          const result = {
+            afterSecond,
+            afterFirst,
+            activeDays: document.querySelector('.segmented-option.active')?.dataset.days ?? '',
+            project: document.querySelector('.cockpit-select')?.value ?? '',
+            state: document.querySelector('.cockpit')?.dataset.liveState ?? '',
+          };
+          window.fetch = original;
+          return JSON.stringify(result);
+        })()`),
+      );
+      report.push([
+        "a late out-of-order Insights answer is discarded",
+        order.afterSecond === "4242" &&
+          order.afterFirst === "4242" &&
+          order.activeDays === "90" &&
+          order.project === "web",
+        JSON.stringify(order),
+      ]);
+
+      // (7) An empty board (no cards, no events) plus real runtime must still
+      // render the Live Command Center, with zero active and its idle count.
+      probeDir2 = mkdtempSync(join(tmpdir(), "ukb-browser-empty-"));
+      writeRuntime(probeDir2, { source: "codex", idle: 1, active: 0 });
+      probeServer = await startServer({
+        dir: probeDir2,
+        uiDir: new URL("../src", import.meta.url).pathname,
+        port: 0,
+        token: "browser-check",
+        actor: { name: "jyxc", type: "human" },
+      });
+      await cdp.send("Page.navigate", {
+        url: `http://127.0.0.1:${probeServer.port}/?token=browser-check#/insights`,
+      });
+      await wait(900);
+      // Chinese is this browser's default; this origin has no stored choice
+      // yet, so pick English to match the assertions below.
+      await cdp.evaluate(`(() => {
+        localStorage.setItem('using-kanban.lang', 'en');
+        location.reload();
+      })()`);
+      await wait(1200);
+      const emptyBoardRuntime = await cockpitSnapshot();
+      report.push([
+        "an empty board with fresh runtime still renders the cockpit",
+        emptyBoardRuntime.hasCockpit &&
+          emptyBoardRuntime.state === "runtime" &&
+          emptyBoardRuntime.badge === "Runtime live" &&
+          emptyBoardRuntime.title === "Active Agents · Runtime" &&
+          emptyBoardRuntime.value === "0" &&
+          emptyBoardRuntime.note ===
+            "0 main · 0 sub-agents · 0 orchestrating · 1 idle" &&
+          emptyBoardRuntime.text.includes("Live Command Center") &&
+          emptyBoardRuntime.text.includes("Runtime live"),
+        `cockpit=${emptyBoardRuntime.hasCockpit} state=${emptyBoardRuntime.state} badge=${emptyBoardRuntime.badge} value=${emptyBoardRuntime.value} note="${emptyBoardRuntime.note}"`,
+      ]);
+      probeServer.server.closeAllConnections?.();
+      await probeServer.close();
+      probeServer = null;
+      rmSync(probeDir2, { recursive: true, force: true });
+      probeDir2 = null;
+    }
+
     /* ------------------------------ docs page ----------------------------- */
 
     await cdp.send("Page.navigate", { url: `${url}#/docs` });
@@ -1944,6 +2358,8 @@ async function main() {
     process.exitCode = failures === 0 ? 0 : 1;
   } finally {
     if (server) void server.close().catch(() => undefined);
+    if (probeServer) void probeServer.close().catch(() => undefined);
+    if (probeDir2) rmSync(probeDir2, { recursive: true, force: true });
     cleanup();
   }
 }

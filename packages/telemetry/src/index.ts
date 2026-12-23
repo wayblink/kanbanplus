@@ -88,6 +88,12 @@ export interface RuntimeAgentsSnapshotResult {
   /** `missing` = no valid snapshot; `empty` = valid writer(s), zero agents. */
   readonly state: "missing" | "empty" | "ok";
   readonly agents: readonly RuntimeAgentView[];
+  /** Reporting harness ids of every valid, fresh snapshot, sorted and unique. */
+  readonly sources: readonly string[];
+  /** Newest snapshot `updatedAt` (ISO), or null when no snapshot is fresh. */
+  readonly updatedAt: string | null;
+  /** The maximum age this read accepted; callers must age snapshots against it. */
+  readonly ttlMs: number;
 }
 
 interface Candidate {
@@ -382,7 +388,32 @@ export function readRuntimeAgentsSnapshot(
     snapshots.push(legacy);
   }
 
-  if (snapshots.length === 0) return { state: "missing", agents: [] };
+  if (snapshots.length === 0) {
+    return {
+      state: "missing",
+      agents: [],
+      sources: [],
+      updatedAt: null,
+      ttlMs: maxAgeMs,
+    };
+  }
+
+  const sources = [
+    ...new Set(
+      snapshots
+        .map((snapshot) => snapshot.source.trim())
+        .filter((source) => source !== ""),
+    ),
+  ].sort(compareText);
+  let newestSnapshotAt: number | null = null;
+  for (const snapshot of snapshots) {
+    const at = timestamp(snapshot.updatedAt);
+    if (at !== null && (newestSnapshotAt === null || at > newestSnapshotAt)) {
+      newestSnapshotAt = at;
+    }
+  }
+  const updatedAt =
+    newestSnapshotAt === null ? null : new Date(newestSnapshotAt).toISOString();
 
   const bySourceAndId = new Map<string, Candidate>();
   for (const snapshot of snapshots) {
@@ -409,7 +440,13 @@ export function readRuntimeAgentsSnapshot(
         compareText(left.source, right.source) ||
         compareText(left.id, right.id),
     );
-  return { state: agents.length === 0 ? "empty" : "ok", agents };
+  return {
+    state: agents.length === 0 ? "empty" : "ok",
+    agents,
+    sources,
+    updatedAt,
+    ttlMs: maxAgeMs,
+  };
 }
 
 /**

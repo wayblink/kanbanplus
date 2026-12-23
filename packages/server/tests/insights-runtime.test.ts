@@ -51,12 +51,24 @@ describe("GET /api/insights runtime snapshots", () => {
     );
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
-      live: { source: string; activeAgents: number; runningAgents: number };
+      live: {
+        source: string;
+        activeAgents: number;
+        runningAgents: number;
+        sources: string[];
+        updatedAt: string;
+        ttlMs: number;
+        runtimeState: string;
+      };
     };
     expect(body.live).toMatchObject({
       source: "runtime",
       activeAgents: 2,
       runningAgents: 2,
+      sources: ["claude-code", "codex"],
+      updatedAt: now.toISOString(),
+      ttlMs: 60_000,
+      runtimeState: "ok",
     });
   });
 
@@ -119,24 +131,38 @@ describe("GET /api/insights runtime snapshots", () => {
         `http://127.0.0.1:${server.port}/api/insights?token=test-token`,
       );
       return (await response.json()) as {
-        live: { source: string; activeAgents: number; runningAgents: number };
+        live: {
+          source: string;
+          activeAgents: number;
+          runningAgents: number;
+          sources?: string[];
+          updatedAt?: string | null;
+          ttlMs?: number;
+          runtimeState?: string;
+        };
       };
     };
     expect((await insights()).live).toMatchObject({
       source: "board",
       activeAgents: 0,
     });
+    expect((await insights()).live.updatedAt).toBeUndefined();
+    const emptyWrittenAt = new Date().toISOString();
     writeRuntimeAgentSnapshot(dir, {
       schemaVersion: 1,
       source: "pi",
       writerId: "empty-pi",
-      updatedAt: new Date().toISOString(),
+      updatedAt: emptyWrittenAt,
       agents: [],
     });
     expect((await insights()).live).toMatchObject({
       source: "runtime",
       activeAgents: 0,
       runningAgents: 0,
+      sources: ["pi"],
+      updatedAt: emptyWrittenAt,
+      ttlMs: 60_000,
+      runtimeState: "empty",
     });
   });
 });
