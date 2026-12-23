@@ -4304,7 +4304,7 @@ window.__ModuleLoader__.load({
           "div",
           { className: "kp-row-tag" },
           h("i", { style: { background: "#38bdf8" } }),
-          "SELECTED PERIOD",
+          "Task Events",
         ),
         h(
           "div",
@@ -4346,11 +4346,7 @@ window.__ModuleLoader__.load({
       const legend = h(
         "div",
         { className: "kp-scatter-legend" },
-        h(
-          "span",
-          { className: "kp-scatter-title" },
-          "State Transition Starfield",
-        ),
+        h("span", { className: "kp-scatter-title" }, "Agent & Task Trace"),
         ...COCKPIT_ACTIONS.map((spec) => {
           const off = hidden.has(spec.key);
           return h(
@@ -4656,7 +4652,7 @@ window.__ModuleLoader__.load({
             viewBox: `0 0 ${W} ${H}`,
             className: "kp-pulse-svg",
             role: "img",
-            "aria-label": "State Transition Starfield",
+            "aria-label": "Agent & Task Trace",
           },
           ...svgChildren,
         );
@@ -4738,7 +4734,7 @@ window.__ModuleLoader__.load({
               "div",
               { className: "kp-row-tag" },
               h("i", { style: { background: "#38bdf8" } }),
-              "SELECTED PERIOD",
+              "Task Events",
             ),
             h(
               "p",
@@ -4768,8 +4764,8 @@ window.__ModuleLoader__.load({
               className: "kp-collapse",
               "data-action": "toggle-cockpit",
               "aria-expanded": !collapsed,
-              "aria-label": `${collapsed ? "Expand" : "Collapse"} Live Command Center`,
-              title: `${collapsed ? "Expand" : "Collapse"} Live Command Center`,
+              "aria-label": `${collapsed ? "Expand" : "Collapse"} Tasks Panel`,
+              title: `${collapsed ? "Expand" : "Collapse"} Tasks Panel`,
               onClick: () => setCollapsed?.(),
             },
             collapsed ? "▸" : "▾",
@@ -4783,7 +4779,7 @@ window.__ModuleLoader__.load({
               h("span", {
                 className: `kp-live-dot kp-dot-${liveView.tone}`,
               }),
-              h("h2", { className: "kp-heading" }, "Live Command Center"),
+              h("h2", { className: "kp-heading" }, "Tasks Panel"),
             ),
             liveView.sourcesLabel || liveView.updatedLabel
               ? h(

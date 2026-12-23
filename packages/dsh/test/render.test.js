@@ -169,9 +169,9 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
   const tree = renderPanel({ state });
   const text = JSON.stringify(tree);
   for (const expected of [
-    "Live Command Center",
+    "Tasks Panel",
     "LIVE STATUS · NOW",
-    "SELECTED PERIOD",
+    "Task Events",
     "Active Agents",
     "2 main · 1 sub-agent · 1 orchestrating · 23 idle",
     "DeepSeek 2",
@@ -182,7 +182,7 @@ test("the sidebar shows the live + rolling 24h telemetry cockpit", () => {
     "Net Cleared",
     "Momentum",
     "Contributors",
-    "State Transition Starfield",
+    "Agent & Task Trace",
     "Click legend pills to toggle",
   ]) {
     assert.ok(text.includes(expected), `missing cockpit value ${expected}`);
@@ -268,8 +268,8 @@ test("the cockpit collapses to its header and remembers the choice", () => {
   );
   assert.equal(toggle.props["aria-expanded"], true);
   assert.equal(textOf(toggle), "▾", "expanded cockpit uses a down chevron");
-  assert.equal(toggle.props.title, "Collapse Live Command Center");
-  assert.equal(toggle.props["aria-label"], "Collapse Live Command Center");
+  assert.equal(toggle.props.title, "Collapse Tasks Panel");
+  assert.equal(toggle.props["aria-label"], "Collapse Tasks Panel");
   toggle.props.onClick();
   tree = panel.render();
   const collapsed = controls(tree, "toggle-cockpit")[0];
@@ -286,8 +286,8 @@ test("the cockpit collapses to its header and remembers the choice", () => {
     "▸",
     "collapsed cockpit uses a right chevron",
   );
-  assert.equal(collapsed.props.title, "Expand Live Command Center");
-  assert.equal(collapsed.props["aria-label"], "Expand Live Command Center");
+  assert.equal(collapsed.props.title, "Expand Tasks Panel");
+  assert.equal(collapsed.props["aria-label"], "Expand Tasks Panel");
   assert.ok(!JSON.stringify(tree).includes("NO DATA · NOW"));
   collapsed.props.onClick();
   tree = panel.render();
@@ -958,7 +958,7 @@ test("a 400 from the cockpit still renders the project cockpit and a working Res
   await flushPromises();
   tree = panel.render();
   const text = textOf(tree);
-  assert.ok(text.includes("Live Command Center"));
+  assert.ok(text.includes("Tasks Panel"));
   assert.ok(
     text.includes("invalid pulse range"),
     "the server message is readable",
