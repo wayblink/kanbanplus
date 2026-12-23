@@ -224,11 +224,20 @@ test("the cockpit collapses to its header and remembers the choice", () => {
   const toggle = controls(tree, "toggle-cockpit")[0];
   assert.ok(toggle, "collapse control is rendered");
   assert.equal(toggle.props["aria-expanded"], true);
+  assert.equal(textOf(toggle), "▾", "expanded cockpit uses a down chevron");
+  assert.equal(toggle.props.title, "Collapse Live Command Center");
+  assert.equal(toggle.props["aria-label"], "Collapse Live Command Center");
   toggle.props.onClick();
   tree = panel.render();
   const collapsed = controls(tree, "toggle-cockpit")[0];
   assert.equal(collapsed.props["aria-expanded"], false);
-  assert.ok(JSON.stringify(tree).includes("Expand"));
+  assert.equal(
+    textOf(collapsed),
+    "▸",
+    "collapsed cockpit uses a right chevron",
+  );
+  assert.equal(collapsed.props.title, "Expand Live Command Center");
+  assert.equal(collapsed.props["aria-label"], "Expand Live Command Center");
   assert.ok(!JSON.stringify(tree).includes("LIVE STATUS · NOW"));
   collapsed.props.onClick();
   tree = panel.render();

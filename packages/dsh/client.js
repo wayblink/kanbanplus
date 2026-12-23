@@ -2171,16 +2171,25 @@ window.__ModuleLoader__.load({
   gap: 9px;
 }
 .kp-cockpit .kp-collapse {
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  background: rgba(148, 163, 184, 0.1);
-  color: #cbd5e1;
-  font-size: 11px;
-  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
   cursor: pointer;
 }
-.kp-cockpit .kp-collapse:hover { border-color: rgba(226, 232, 240, 0.5); }
+.kp-cockpit .kp-collapse:hover {
+  background: rgba(148, 163, 184, 0.12);
+  color: #e2e8f0;
+}
 .kp-cockpit .kp-live-pill {
   padding: 4px 10px;
   border-radius: 999px;
@@ -3393,9 +3402,11 @@ window.__ModuleLoader__.load({
                   className: "kp-collapse",
                   "data-action": "toggle-cockpit",
                   "aria-expanded": !collapsed,
+                  "aria-label": `${collapsed ? "Expand" : "Collapse"} Live Command Center`,
+                  title: `${collapsed ? "Expand" : "Collapse"} Live Command Center`,
                   onClick: () => setCollapsed?.(),
                 },
-                collapsed ? "Expand" : "Collapse",
+                collapsed ? "▸" : "▾",
               ),
               h(
                 "span",
