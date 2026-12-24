@@ -120,12 +120,27 @@ function parseHistoryLine(line: string): RuntimeAgentCountSample | null {
   if (time === null) return null;
   if (record.missing === true) {
     // An explicit gap: the sampler had no valid live snapshot at this time.
-    return { ts: new Date(time).toISOString(), running: {}, missing: true };
+    return {
+      ts: new Date(time).toISOString(),
+      running: {},
+      missing: true,
+      ...(record.source === "sampled" ? { source: "sampled" as const } : {}),
+      ...(validRunning(record.dshRunning) !== null
+        ? { dshRunning: validRunning(record.dshRunning)! }
+        : {}),
+    };
   }
   if (record.missing !== undefined && record.missing !== false) return null;
   const running = validRunning(record.running);
   if (running === null) return null;
-  return { ts: new Date(time).toISOString(), running };
+  return {
+    ts: new Date(time).toISOString(),
+    running,
+    ...(record.source === "sampled" ? { source: "sampled" as const } : {}),
+    ...(validRunning(record.dshRunning) !== null
+      ? { dshRunning: validRunning(record.dshRunning)! }
+      : {}),
+  };
 }
 
 function parseHistoryText(text: string): RuntimeAgentCountSample[] {
@@ -225,13 +240,17 @@ export function readRuntimeHistory(
 }
 
 function historyLine(sample: RuntimeAgentCountSample): string {
-  return sample.missing === true
-    ? JSON.stringify({ schemaVersion: 1, ts: sample.ts, missing: true })
-    : JSON.stringify({
-        schemaVersion: 1,
-        ts: sample.ts,
-        running: sample.running,
-      });
+  return JSON.stringify({
+    schemaVersion: 1,
+    ts: sample.ts,
+    ...(sample.missing === true
+      ? { missing: true }
+      : { running: sample.running }),
+    ...(sample.source === "sampled" ? { source: "sampled" } : {}),
+    ...(sample.dshRunning === undefined
+      ? {}
+      : { dshRunning: sample.dshRunning }),
+  });
 }
 
 /**
@@ -267,6 +286,10 @@ export function appendRuntimeHistorySample(
       ts: new Date(time).toISOString(),
       running: {},
       missing: true,
+      ...(sample.source === "sampled" ? { source: "sampled" as const } : {}),
+      ...(sample.dshRunning === undefined
+        ? {}
+        : { dshRunning: sample.dshRunning }),
     });
     return;
   }
@@ -279,6 +302,10 @@ export function appendRuntimeHistorySample(
   appendRuntimeHistoryRecord(dir, {
     ts: new Date(time).toISOString(),
     running,
+    ...(sample.source === "sampled" ? { source: "sampled" as const } : {}),
+    ...(sample.dshRunning === undefined
+      ? {}
+      : { dshRunning: sample.dshRunning }),
   });
 }
 
@@ -290,6 +317,7 @@ export function appendRuntimeHistoryGap(dir: string, ts: string): void {
     ts: new Date(time).toISOString(),
     running: {},
     missing: true,
+    source: "sampled",
   });
 }
 
@@ -340,7 +368,17 @@ export function sampleRuntimeHistory(
   }
   const sample: RuntimeAgentCountSample = {
     ts: now.toISOString(),
-    running: summarizeRunningAgentsByProject(snapshot.agents, cards),
+    // DSH history is exact and event-derived. Sampling it here would double
+    // count every DSH turn when the two sources are merged.
+    running: summarizeRunningAgentsByProject(
+      snapshot.agents.filter((agent) => agent.source !== "dsh"),
+      cards,
+    ),
+    source: "sampled",
+    dshRunning: summarizeRunningAgentsByProject(
+      snapshot.agents.filter((agent) => agent.source === "dsh"),
+      cards,
+    ),
   };
   appendRuntimeHistoryRecord(dir, sample);
   return sample;

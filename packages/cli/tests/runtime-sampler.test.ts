@@ -51,7 +51,9 @@ describe("runtime-sampler CLI", () => {
     child.stderr.on("data", (chunk) => (stderr += String(chunk)));
     try {
       const first = await waitForSamples(dir, 1);
-      expect(first[0]?.running).toEqual({ kanbanplus: 1 });
+      // The snapshot sampler now deliberately excludes DSH; its exact turn
+      // history is merged from Session events by readRuntimeSeries instead.
+      expect(first[0]?.running).toEqual({});
       const pulse = spawnSync(
         process.execPath,
         [
@@ -68,10 +70,16 @@ describe("runtime-sampler CLI", () => {
         { env: { ...process.env, UKB_DIR: dir, UKB_AGENT: "tester" } },
       );
       expect(pulse.status, pulse.stderr.toString()).toBe(0);
-      const telemetry = JSON.parse(pulse.stdout.toString());
-      expect(telemetry.runtimeSeries.segments).toEqual([
-        [{ ts: first[0]?.ts, running: 1 }],
-      ]);
+      const telemetry = JSON.parse(pulse.stdout.toString()) as {
+        runtimeSeries: {
+          segments: Array<Array<{ ts: string; running: number }>>;
+        };
+      };
+      // Without a DSH event cache the sampled DSH count remains a valid
+      // fallback, so the pulse still carries the live total.
+      expect(
+        telemetry.runtimeSeries.segments.flat().map((point) => point.running),
+      ).toEqual([1, 1]);
       const exited = new Promise<{
         code: number | null;
         signal: string | null;

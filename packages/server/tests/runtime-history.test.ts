@@ -77,7 +77,7 @@ function snapshot(
 ) {
   writeRuntimeAgentSnapshot(dir, {
     schemaVersion: 1,
-    source: "dsh",
+    source: "pi",
     writerId: "history-test",
     updatedAt: updatedAt.toISOString(),
     agents: agents.map((agent) => ({
@@ -93,6 +93,22 @@ function snapshot(
   });
 }
 
+function dshMeta(dir: string) {
+  const root = join(dir, ".ukb", "runtime-history-dsh");
+  mkdirSync(root, { recursive: true });
+  writeFileSync(
+    join(root, "meta.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      complete: true,
+      active: true,
+      pid: process.pid,
+      completedAt: new Date().toISOString(),
+      retainedFrom: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+    }),
+  );
+}
+
 const cards = [{ project: "using-kanban" }];
 
 describe("runtime history capture", () => {
@@ -101,7 +117,7 @@ describe("runtime history capture", () => {
     const now = new Date();
     expect(sampleRuntimeHistory(dir, now, cards)).toBeNull();
     expect(readRuntimeHistory(dir, now)).toEqual([
-      { ts: now.toISOString(), running: {}, missing: true },
+      { ts: now.toISOString(), running: {}, missing: true, source: "sampled" },
     ]);
     const raw = JSON.parse(
       readFileSync(
@@ -113,6 +129,7 @@ describe("runtime history capture", () => {
       schemaVersion: 1,
       ts: now.toISOString(),
       missing: true,
+      source: "sampled",
     });
   });
 
@@ -151,7 +168,7 @@ describe("runtime history capture", () => {
     );
     expect(sampleRuntimeHistory(dir, now, cards)).toBeNull();
     expect(readRuntimeHistory(dir, now)).toEqual([
-      { ts: now.toISOString(), running: {}, missing: true },
+      { ts: now.toISOString(), running: {}, missing: true, source: "sampled" },
     ]);
   });
 
@@ -162,8 +179,52 @@ describe("runtime history capture", () => {
     expect(sampleRuntimeHistory(dir, now, cards)).toEqual({
       ts: now.toISOString(),
       running: {},
+      source: "sampled",
+      dshRunning: {},
     });
     expect(readRuntimeHistory(dir, now)).toHaveLength(1);
+  });
+
+  it("excludes DSH agents from the sampled source", () => {
+    const dir = freshDir();
+    const now = new Date();
+    writeRuntimeAgentSnapshot(dir, {
+      schemaVersion: 1,
+      source: "dsh",
+      writerId: "dsh-test",
+      updatedAt: now.toISOString(),
+      agents: [
+        {
+          agentId: "dsh-main",
+          model: null,
+          cwd: "/work/web",
+          kind: "main",
+          status: "running",
+          updatedAt: now.toISOString(),
+        },
+      ],
+    });
+    writeRuntimeAgentSnapshot(dir, {
+      schemaVersion: 1,
+      source: "pi",
+      writerId: "pi-test",
+      updatedAt: now.toISOString(),
+      agents: [
+        {
+          agentId: "pi-main",
+          model: null,
+          cwd: "/work/web",
+          kind: "main",
+          status: "running",
+          updatedAt: now.toISOString(),
+        },
+      ],
+    });
+    expect(
+      sampleRuntimeHistory(dir, now, [{ project: "web" }])?.running,
+    ).toEqual({
+      web: 1,
+    });
   });
 });
 
@@ -526,7 +587,12 @@ describe("runtime history sampler", () => {
       }
       expect(existsSync(oldShard)).toBe(false);
       expect(readRuntimeHistory(dir, now)).toEqual([
-        { ts: now.toISOString(), running: {}, missing: true },
+        {
+          ts: now.toISOString(),
+          running: {},
+          missing: true,
+          source: "sampled",
+        },
       ]);
     } finally {
       stop();
@@ -659,6 +725,7 @@ describe("GET /api/insights runtime series", () => {
 
   it("samples periodically while the server runs, without a browser", async () => {
     const dir = freshDir();
+    dshMeta(dir);
     snapshot(dir, new Date(), [
       { agentId: "one", status: "running", project: "web" },
     ]);

@@ -26,6 +26,7 @@ import {
   splitTokens,
 } from "./src/args.js";
 import { readUkbConfig } from "./src/config.js";
+import { createDshRuntimeHistory } from "./src/dsh-runtime-history.js";
 import { renderGuidance, resolveGuidance } from "./src/guidance.js";
 import { createDshRuntimeReporter, modelArgsFor } from "./src/live-agents.js";
 import { resolveUkb } from "./src/resolve.js";
@@ -230,9 +231,10 @@ export function apply(ctx, rowConfig = {}) {
   ctx.effect(() => () => runtimeReporter.dispose());
   runtimeReporter.start();
 
-  // `board --pulse` reads history but a short-lived CLI invocation cannot own a
-  // timer. Keep one shared sampler process for this plugin's lifetime; it uses
-  // the exact same writer as the Web server and exits cleanly on unload.
+  // History is hybrid: DSH sessions are reconstructed from committed session
+  // events, while every other harness keeps the shared 30-second sampler. The
+  // sampler excludes source=dsh; this effect owns DSH's incremental event cache
+  // and one bounded startup backfill, with no polling timer.
   const runtimeHistory = createDshRuntimeHistorySampler({
     cli,
     remote: () => remoteWebUrl(process.env, readUkbConfig()),
@@ -240,6 +242,14 @@ export function apply(ctx, rowConfig = {}) {
   });
   ctx.effect(() => () => runtimeHistory.dispose());
   runtimeHistory.start();
+
+  const dshRuntimeHistory = createDshRuntimeHistory({
+    dir: process.env.UKB_DIR?.trim() || homedir(),
+    ctx,
+    logger: ctx.logger,
+  });
+  ctx.effect(() => () => dshRuntimeHistory.dispose());
+  dshRuntimeHistory.start();
 
   /** @param {readonly string[]} argv @param {AbortSignal | undefined} signal */
   const invoke = async (argv, signal) => {

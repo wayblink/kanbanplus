@@ -189,6 +189,13 @@ export interface RuntimeAgentCountSample {
   readonly ts: string;
   readonly running: Readonly<Record<string, number>>;
   /**
+   * New snapshot samples exclude DSH (whose history is derived from Session
+   * events). Legacy samples have no source and remain all-harness totals.
+   */
+  readonly source?: "sampled" | undefined;
+  /** DSH snapshot counts kept only as a fallback when event history is unavailable. */
+  readonly dshRunning?: Readonly<Record<string, number>> | undefined;
+  /**
    * An explicit gap marker written when the sampler had no valid snapshot.
    * It is not a zero sample: the series must break at this timestamp.
    */

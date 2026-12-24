@@ -5,7 +5,7 @@ import {
   parseStrictIsoTimestamp,
 } from "@wayblink/kanbanplus-core";
 import { readRuntimeAgentsSnapshot } from "@wayblink/kanbanplus-telemetry";
-import { readRuntimeHistory } from "../runtime-history.js";
+import { readRuntimeSeries } from "../runtime-series.js";
 import { HttpError, sendJson } from "../http.js";
 import type { RequestContext } from "../router.js";
 
@@ -48,7 +48,10 @@ export async function getInsights(ctx: RequestContext): Promise<void> {
       timeZone,
       project,
       liveAgents: runtime.state === "missing" ? undefined : runtime.agents,
-      runtimeSamples: readRuntimeHistory(ctx.options.dir),
+      runtimeSamples: readRuntimeSeries(
+        ctx.options.dir,
+        await ctx.kanban.cards(),
+      ),
       runtimeMeta,
       pulseFrom,
       pulseTo,

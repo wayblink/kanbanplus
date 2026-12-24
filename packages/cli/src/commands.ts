@@ -657,9 +657,9 @@ export async function runCommand(
               // get the same sampled running-agent series as GET /api/insights.
               let runtimeSamples;
               try {
-                const { readRuntimeHistory } =
+                const { readRuntimeSeries } =
                   await import("@wayblink/kanbanplus-server");
-                runtimeSamples = readRuntimeHistory(dir);
+                runtimeSamples = readRuntimeSeries(dir, await kanban.cards());
               } catch {
                 // An older bundled server has no history module; keep the pulse
                 // usable and simply omit the optional series.
