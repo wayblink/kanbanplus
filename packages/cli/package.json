@@ -1,6 +1,6 @@
 {
   "name": "kanbanplus",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "KanbanPlus (kb) — All-in-one shared kanban board for humans and coding agents: CLI, Web UI, HTTP/SSE server, and MCP server",
   "author": "wayblink",
   "homepage": "https://github.com/wayblink/kanbanplus#readme",

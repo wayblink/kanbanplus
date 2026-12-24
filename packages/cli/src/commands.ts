@@ -421,7 +421,7 @@ export async function runCommand(
     return 0;
   }
   if (flagBoolean(parsed.flags, "version") || flagBoolean(parsed.flags, "v")) {
-    io.stdout("kb 0.2.0 (KanbanPlus)");
+    io.stdout("kb 0.3.0 (KanbanPlus)");
     return 0;
   }
 

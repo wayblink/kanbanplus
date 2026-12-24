@@ -1,6 +1,6 @@
 {
   "name": "@wayblink/kanbanplus-core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Event-sourced kanban engine: append-only event log, board projection, and transition guards",
   "author": "wayblink",
   "homepage": "https://github.com/wayblink/kanbanplus#readme",

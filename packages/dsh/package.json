@@ -1,6 +1,6 @@
 {
   "name": "@wayblink/kanbanplus-dsh",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "DeepSeek Harness bundle for KanbanPlus — the shared kanban tool, /kb command (alias /ukb), sidebar panel, and board guidance",
   "license": "MIT",
   "type": "module",

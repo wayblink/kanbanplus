@@ -1,6 +1,6 @@
 {
   "name": "@wayblink/kanbanplus-telemetry",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Harness-neutral runtime agent snapshots for KanbanPlus",
   "author": "wayblink",
   "homepage": "https://github.com/wayblink/kanbanplus#readme",

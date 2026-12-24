@@ -1,6 +1,6 @@
 {
   "name": "@wayblink/kanbanplus-web",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Default Web UI for using-kanban — zero-build, zero-dependency, drag & drop, live over SSE",
   "author": "wayblink",
   "homepage": "https://github.com/wayblink/kanbanplus#readme",

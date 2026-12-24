@@ -1,6 +1,6 @@
 {
   "name": "@wayblink/kanbanplus-pi",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Pi extension for using-kanban — puts the board's tools directly in the agent's context",
   "license": "MIT",
   "type": "module",

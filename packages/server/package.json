@@ -1,6 +1,6 @@
 {
   "name": "@wayblink/kanbanplus-server",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "REST + SSE API server for using-kanban — the product surface for custom UIs and embedding",
   "author": "wayblink",
   "homepage": "https://github.com/wayblink/kanbanplus#readme",
