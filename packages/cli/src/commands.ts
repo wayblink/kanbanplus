@@ -211,6 +211,7 @@ const COMMANDS = [
   "user",
   "migrate",
   "heartbeat",
+  "runtime-sampler",
   "login",
   "logout",
   "help",
@@ -463,6 +464,7 @@ export async function runCommand(
     "user",
     "migrate",
     "heartbeat",
+    "runtime-sampler",
   ]);
   if (transport.server !== null && LOCAL_ONLY.has(command)) {
     throw new UsageError(
@@ -471,6 +473,9 @@ export async function runCommand(
   }
   if (command === "heartbeat") {
     return runHeartbeat(parsed.flags, io, dir);
+  }
+  if (command === "runtime-sampler") {
+    return runRuntimeSampler(io, dir, storage, postgresUrl, openAccess);
   }
 
   switch (command) {
@@ -1213,6 +1218,67 @@ function runHeartbeat(
   });
   io.stdout(path);
   return 0;
+}
+
+/**
+ * Long-lived writer used by DSH while its bundle is loaded. The Web server and
+ * this command share exactly the same sampler, project attribution and gap
+ * semantics; only the process lifetime differs. Multiple writers append to the
+ * same UTC-day shards and readers de-duplicate by timestamp.
+ */
+async function runRuntimeSampler(
+  io: Io,
+  dir: string,
+  storage: "sqlite" | "jsonl" | "memory" | "postgres",
+  postgresUrl: string | undefined,
+  openAccess: boolean,
+): Promise<number> {
+  const [{ startRuntimeHistorySampler }, { openBoard }] = await Promise.all([
+    import("@wayblink/kanbanplus-server"),
+    import("@wayblink/kanbanplus-core"),
+  ]);
+  const config = loadConfig(io.env);
+  const kanban = openBoard({
+    dir,
+    create: false,
+    owner: resolveOwner(io.env, config),
+    storage,
+    postgresUrl,
+    openAccess,
+  });
+  let warned = false;
+  try {
+    const stop = startRuntimeHistorySampler({
+      dir,
+      cards: () => kanban.cards(),
+      unref: false,
+      onError: (error) => {
+        if (warned) return;
+        warned = true;
+        io.stderr(
+          `[ukb] runtime history sampling failed: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      },
+    });
+    try {
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          process.off("SIGINT", finish);
+          process.off("SIGTERM", finish);
+          resolve();
+        };
+        process.once("SIGINT", finish);
+        process.once("SIGTERM", finish);
+      });
+    } finally {
+      stop();
+    }
+    return 0;
+  } finally {
+    kanban.close();
+  }
 }
 
 async function runLogin(

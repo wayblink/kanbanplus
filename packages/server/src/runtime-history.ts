@@ -350,6 +350,8 @@ export interface RuntimeHistorySamplerOptions {
   readonly dir: string;
   readonly cards: () => Promise<readonly Pick<Card, "project">[]>;
   readonly intervalMs?: number | undefined;
+  /** Servers unref the timer; the CLI sampler must keep its process alive. */
+  readonly unref?: boolean | undefined;
   readonly now?: (() => Date) | undefined;
   readonly onError?: ((error: unknown) => void) | undefined;
 }
@@ -397,7 +399,7 @@ export function startRuntimeHistorySampler(
   const timer = setInterval(() => {
     void tick();
   }, intervalMs);
-  timer.unref?.();
+  if (options.unref !== false) timer.unref?.();
   return () => {
     stopped = true;
     clearInterval(timer);

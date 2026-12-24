@@ -29,6 +29,7 @@ import { readUkbConfig } from "./src/config.js";
 import { renderGuidance, resolveGuidance } from "./src/guidance.js";
 import { createDshRuntimeReporter, modelArgsFor } from "./src/live-agents.js";
 import { resolveUkb } from "./src/resolve.js";
+import { createDshRuntimeHistorySampler } from "./src/runtime-history.js";
 import {
   WEB_ARGS,
   WEB_VERB,
@@ -228,6 +229,17 @@ export function apply(ctx, rowConfig = {}) {
   // must not orphan the reporter.
   ctx.effect(() => () => runtimeReporter.dispose());
   runtimeReporter.start();
+
+  // `board --pulse` reads history but a short-lived CLI invocation cannot own a
+  // timer. Keep one shared sampler process for this plugin's lifetime; it uses
+  // the exact same writer as the Web server and exits cleanly on unload.
+  const runtimeHistory = createDshRuntimeHistorySampler({
+    cli,
+    remote: () => remoteWebUrl(process.env, readUkbConfig()),
+    logger: ctx.logger,
+  });
+  ctx.effect(() => () => runtimeHistory.dispose());
+  runtimeHistory.start();
 
   /** @param {readonly string[]} argv @param {AbortSignal | undefined} signal */
   const invoke = async (argv, signal) => {

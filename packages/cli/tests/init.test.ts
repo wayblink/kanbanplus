@@ -736,6 +736,8 @@ describe("the pi extension stays in step with the CLI", () => {
       "migrate",
       // heartbeat publishes local runtime telemetry; it is not a board verb.
       "heartbeat",
+      // DSH owns this long-lived local writer, not the agent tool schema.
+      "runtime-sampler",
       "login",
       "logout",
       "help",

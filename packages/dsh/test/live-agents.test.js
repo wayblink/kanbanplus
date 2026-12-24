@@ -739,9 +739,10 @@ test("index.js apply registers cleanup before starting the reporter and keeps th
     // then never leave an orphaned timer/writer.
     assert.equal(firstListEffectCount, 1, events.join(","));
     assert.equal(events[0], "effect");
-    assert.equal(intervals.length, 1);
+    assert.equal(intervals.length, 2);
     assert.equal(intervals[0].ms, LIVE_AGENTS_INTERVAL_MS);
-    assert.equal(unrefs, 1);
+    assert.equal(intervals[1].ms, 30_000);
+    assert.equal(unrefs, 2);
 
     const snapshotDir = join(dir, ".ukb", "runtime-agents");
     const files = readdirSync(snapshotDir);
@@ -767,6 +768,9 @@ test("index.js apply registers cleanup before starting the reporter and keeps th
     disposers[0]();
     assert.deepEqual(cleared, [intervals[0]]);
     assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).agents, []);
+    // The second effect owns the shared history sampler child.
+    disposers[1]();
+    assert.deepEqual(cleared, intervals);
   } finally {
     globalThis.setInterval = realSetInterval;
     globalThis.clearInterval = realClearInterval;
