@@ -1576,6 +1576,27 @@ async function main() {
         legendPills: document.querySelectorAll('.scatter-pill').length,
         bottomPanels: document.querySelectorAll('.cockpit-bottom, .pulse-win, .pulse-proj-row').length,
         sourceChip: document.querySelector('.cockpit-source-chip')?.textContent ?? '',
+        windowInGrid: (() => {
+          const seg = document.querySelector('#insights .segmented');
+          const cockpit = document.querySelector('.cockpit');
+          if (!seg || !cockpit) return false;
+          const segRect = seg.getBoundingClientRect();
+          const cockpitRect = cockpit.getBoundingClientRect();
+          return (
+            Boolean(seg.closest('.insight-grid')) &&
+            !document.querySelector('.insights-head .segmented') &&
+            Boolean(
+              cockpit.compareDocumentPosition(seg) &
+                Node.DOCUMENT_POSITION_FOLLOWING,
+            ) &&
+            segRect.top >= cockpitRect.bottom
+          );
+        })(),
+        cockpitHeading: document.querySelector('.cockpit-heading')?.textContent ?? '',
+        rowTags: [...document.querySelectorAll('.cockpit-row-tag')].map(
+          (tag) => tag.textContent.trim(),
+        ),
+        traceTitle: document.querySelector('.scatter-title')?.textContent ?? '',
       })`),
     );
     report.push([
@@ -1591,9 +1612,15 @@ async function main() {
         // The fixture has nothing in doing/review, so the panel must say so
         // rather than render an empty table.
         /Nothing is in doing or review/.test(insights.stuckEmpty) &&
-        insights.lead.length > 0,
+        insights.lead.length > 0 &&
+        insights.windowInGrid &&
+        insights.cockpitHeading === "Tasks Panel" &&
+        insights.rowTags.includes("Task Events") &&
+        insights.traceTitle === "Agent & Task Trace",
       `${insights.panels} panels · ${insights.kpis} tiles · ${insights.charts} charts · ` +
-        `${insights.projectRows} project rows · stuck: "${insights.stuckEmpty}" · lead "${insights.lead}"`,
+        `${insights.projectRows} project rows · stuck: "${insights.stuckEmpty}" · lead "${insights.lead}" · ` +
+        `windowInGrid=${insights.windowInGrid} · cockpit="${insights.cockpitHeading}" · ` +
+        `rowTags=${JSON.stringify(insights.rowTags)} · trace="${insights.traceTitle}"`,
     ]);
     report.push([
       "the rolling 24h achievement panel leads insights",
@@ -2535,10 +2562,12 @@ async function main() {
         await cdp.evaluate(`(async () => {
           const original = window.fetch.bind(window);
           const held = [];
-          let holding = true;
+          // Hold every Insights request for the duration of this check: the
+          // page also arms timer-driven quiet refreshes, and letting one of
+          // those through could replace the two answers under test.
           window.fetch = (input, init) => {
             const target = String(input);
-            if (holding && target.includes('/api/insights')) {
+            if (target.includes('/api/insights')) {
               return new Promise((resolve) => {
                 held.push({ url: target, input, init, resolve });
               });
@@ -2560,7 +2589,6 @@ async function main() {
               urls: held.map((item) => item.url),
             });
           }
-          holding = false;
           const answer = async (entry, doneValue) => {
             const response = await original(entry.input, entry.init);
             const body = await response.json();
@@ -2632,7 +2660,7 @@ async function main() {
           emptyBoardRuntime.value === "0" &&
           emptyBoardRuntime.note ===
             "0 main · 0 sub-agents · 0 orchestrating · 1 idle" &&
-          emptyBoardRuntime.text.includes("Live Command Center") &&
+          emptyBoardRuntime.text.includes("Tasks Panel") &&
           emptyBoardRuntime.text.includes("Runtime live"),
         `cockpit=${emptyBoardRuntime.hasCockpit} state=${emptyBoardRuntime.state} badge=${emptyBoardRuntime.badge} value=${emptyBoardRuntime.value} note="${emptyBoardRuntime.note}"`,
       ]);

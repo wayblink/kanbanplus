@@ -2348,6 +2348,15 @@ button.icon-only:hover:not(:disabled) {
   color: var(--text-dim);
 }
 
+/* The window switch scopes the historical panels below the cockpit, so it
+   sits above them inside the grid rather than in the page header. */
+.insights-window {
+  grid-column: span 6;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+}
+
 /* A three-way switch reads as one control, not three buttons. */
 .segmented {
   display: inline-flex;
@@ -3534,6 +3543,7 @@ a.project-row:hover {
 }
 
 .insights-loading {
+  grid-column: span 6;
   max-width: var(--page-width);
   margin: 20px auto;
   color: var(--text-dim);

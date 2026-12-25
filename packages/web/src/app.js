@@ -1802,7 +1802,7 @@ export const I18N = {
     "insights.empty": "No cards yet.",
     "insights.chartThroughput": "Throughput over time",
     "insights.chartFlow": "Cumulative flow over time",
-    "insights.pulseTitle": "Live Command Center",
+    "insights.pulseTitle": "Tasks Panel",
     "insights.pulseLead":
       "Row 1 is the current snapshot — runtime telemetry when a harness reports it, otherwise a board estimate; Row 2 summarizes the selected time range — both obey the project filter.",
     "insights.liveRow": "Live status · NOW",
@@ -1811,7 +1811,7 @@ export const I18N = {
     "insights.liveRefreshingRow": "Refreshing…",
     "insights.liveReconnectingRow": "Reconnecting…",
     "insights.liveEmptyRow": "No data · NOW",
-    "insights.row24h": "Selected period",
+    "insights.row24h": "Task Events",
     "insights.rangeFrom": "From",
     "insights.rangeTo": "To",
     "insights.rangeApply": "Apply",
@@ -1871,7 +1871,7 @@ export const I18N = {
     "insights.pulseCards": "{n} cards",
     "insights.pulseTransitions": "{n} transitions",
     "insights.pulsePeople": "{humans} human · {agents} agents",
-    "insights.pulseChart": "State Transition Starfield",
+    "insights.pulseChart": "Agent & Task Trace",
     "insights.pulseScatterHint":
       "Click legend pills to toggle · Hover any dot for card & transition details",
     "insights.pulseScatterEmpty":
@@ -2124,7 +2124,7 @@ export const I18N = {
     "insights.empty": "还没有卡片。",
     "insights.chartThroughput": "吞吐趋势",
     "insights.chartFlow": "累积流趋势",
-    "insights.pulseTitle": "实时指挥台",
+    "insights.pulseTitle": "任务面板",
     "insights.pulseLead":
       "第 1 行是当前快照：有 Harness 上报时为运行时遥测，否则为看板推断；第 2 行统计所选时间范围，两者统一受项目筛选控制。",
     "insights.liveRow": "实时状态 · NOW",
@@ -2133,7 +2133,7 @@ export const I18N = {
     "insights.liveRefreshingRow": "刷新中…",
     "insights.liveReconnectingRow": "重连中…",
     "insights.liveEmptyRow": "暂无数据 · NOW",
-    "insights.row24h": "所选时间范围",
+    "insights.row24h": "任务事件",
     "insights.rangeFrom": "开始时间",
     "insights.rangeTo": "结束时间",
     "insights.rangeApply": "应用",
@@ -2189,7 +2189,7 @@ export const I18N = {
     "insights.pulseCards": "{n} 张卡",
     "insights.pulseTransitions": "{n} 次状态转移",
     "insights.pulsePeople": "{humans} 人 · {agents} Agent",
-    "insights.pulseChart": "状态转移星图",
+    "insights.pulseChart": "Agent 与任务轨迹",
     "insights.pulseScatterHint":
       "点击左上角胶囊开关类型 · 悬停散点查看卡片详情",
     "insights.pulseScatterEmpty": "所选时间范围内暂无状态转移记录。",
@@ -2204,7 +2204,7 @@ export const I18N = {
     "insights.actionMove": "其他流转",
     "insights.pulseProjects": "分项目周期战果",
     "insights.pulseProjectsLead":
-      "点击任意项目行，指挥台与状态转移星图同步切换至该项目。",
+      "点击任意项目行，任务面板和「Agent 与任务轨迹」同步切换至该项目。",
     "insights.pulseRecent": "刚交付的卡片（最新 8 张）",
     "insights.pulseRecentLead":
       "所选时间范围内完成且当前仍在 Done 列，点击直达卡片详情。",
@@ -2523,7 +2523,7 @@ const DOCS_EN = [
       },
       {
         t: "p",
-        text: "The Live Command Center separates runtime telemetry from board estimates. When any harness reports a fresh snapshot, the current row is labelled Runtime live, names the reporting harness sources, and shows when it was updated. Without a snapshot, the row falls back to Doing owners (estimated): the owners come from Doing cards and each card's latest recorded event (different model families may count independently), and the model mix is labelled Inferred from events / owners rather than sampled from running processes. The badge also distinguishes Refreshing, Reconnecting, Stale and No data, so retained or expired data is never presented as live. Runtime snapshots are harness-neutral (for example DSH, Pi, Claude Code or Codex); no particular harness is required to read the board or its Insights.",
+        text: "The Tasks Panel separates runtime telemetry from board estimates. When any harness reports a fresh snapshot, the current row is labelled Runtime live, names the reporting harness sources, and shows when it was updated. Without a snapshot, the row falls back to Doing owners (estimated): the owners come from Doing cards and each card's latest recorded event (different model families may count independently), and the model mix is labelled Inferred from events / owners rather than sampled from running processes. The badge also distinguishes Refreshing, Reconnecting, Stale and No data, so retained or expired data is never presented as live. Runtime snapshots are harness-neutral (for example DSH, Pi, Claude Code or Codex); no particular harness is required to read the board or its Insights.",
       },
     ],
   },
@@ -2888,7 +2888,7 @@ const DOCS_ZH = [
       },
       {
         t: "p",
-        text: "实时指挥台把运行时遥测与看板推断分开表达。任一 Harness 上报了新鲜快照时，当前状态行会标为“实时（Runtime live）”，列出上报的来源 Harness，并显示更新时间。没有快照时会退回到“执行中卡片负责人（估算）”：负责人来自 Doing 卡片与每张卡片最近一次记录的事件（不同模型族可能独立计数），模型分布标为“事件/负责人推断（Inferred from events / owners）”，而不是从运行中的进程采样。状态徽标还会区分“刷新中”“重连中”“陈旧”和“无数据”，保留的旧数据或过期数据绝不会冒充实时。运行时快照与 Harness 无关（例如 DSH、Pi、Claude Code、Codex）；无需安装任何特定 Harness 也能查看看板与洞察。",
+        text: "任务面板把运行时遥测与看板推断分开表达。任一 Harness 上报了新鲜快照时，当前状态行会标为“实时（Runtime live）”，列出上报的来源 Harness，并显示更新时间。没有快照时会退回到“执行中卡片负责人（估算）”：负责人来自 Doing 卡片与每张卡片最近一次记录的事件（不同模型族可能独立计数），模型分布标为“事件/负责人推断（Inferred from events / owners）”，而不是从运行中的进程采样。状态徽标还会区分“刷新中”“重连中”“陈旧”和“无数据”，保留的旧数据或过期数据绝不会冒充实时。运行时快照与 Harness 无关（例如 DSH、Pi、Claude Code、Codex）；无需安装任何特定 Harness 也能查看看板与洞察。",
       },
     ],
   },
@@ -6219,14 +6219,22 @@ function startApp() {
     // An error only replaces the page when there is no data to keep. With a
     // previous answer in hand, the cockpit marks those numbers stale instead.
     if (state.insights.error && !data) {
-      els.insights.append(insightsErrorPanel(state.insights.error));
+      const grid = insightEl("div", "insight-grid");
+      grid.append(
+        insightsErrorPanel(state.insights.error),
+        insightsWindowControls(),
+      );
+      els.insights.append(grid);
       return;
     }
 
     if (!data) {
-      els.insights.append(
+      const grid = insightEl("div", "insight-grid");
+      grid.append(
         insightEl("p", "insights-loading", t("insights.loading")),
+        insightsWindowControls(),
       );
+      els.insights.append(grid);
       return;
     }
 
@@ -6251,7 +6259,7 @@ function startApp() {
     );
     if (total === 0) {
       // An empty board is not the same thing as no runtime: a fresh harness
-      // snapshot is still the best answer for the Live Command Center.
+      // snapshot is still the best answer for the Tasks Panel.
       if (data.live && isRuntimeLiveSource(data.live.source)) {
         els.insights.dataset.days = String(data.days);
         const grid = insightEl("div", "insight-grid");
@@ -6268,6 +6276,7 @@ function startApp() {
     const grid = insightEl("div", "insight-grid");
     grid.append(
       insightsPulsePanel(data),
+      insightsWindowControls(),
       insightsStatesPanel(data, total),
       insightsThroughputPanel(data),
       insightsHealthPanel(data),
@@ -6293,7 +6302,20 @@ function startApp() {
 
   function insightsHeader() {
     const header = insightEl("div", "insights-header");
-    const title = insightEl("h1", null, t("insights.title"));
+    header.append(insightEl("h1", null, t("insights.title")));
+
+    const wrapper = insightEl("div", "insights-head");
+    wrapper.append(header, insightEl("p", "insights-lead", t("insights.lead")));
+    return wrapper;
+  }
+
+  /**
+   * The 7/30/90 window only scopes the historical panels below the cockpit;
+   * the cockpit has its own From/To range. Keep the switch directly above the
+   * first panel it governs instead of in the page header.
+   */
+  function insightsWindowControls() {
+    const bar = insightEl("div", "insights-window");
     const controls = insightEl("div", "segmented");
     controls.setAttribute("role", "group");
     controls.setAttribute("aria-label", t("insights.window"));
@@ -6318,11 +6340,8 @@ function startApp() {
       });
       controls.append(button);
     }
-    header.append(title, controls);
-
-    const wrapper = insightEl("div", "insights-head");
-    wrapper.append(header, insightEl("p", "insights-lead", t("insights.lead")));
-    return wrapper;
+    bar.append(controls);
+    return bar;
   }
 
   function insightsStatesPanel(data, total) {

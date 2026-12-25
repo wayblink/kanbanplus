@@ -1110,6 +1110,15 @@ describe("internationalisation", () => {
     expect(I18N.zh["drawer.delete"]).toBe("删除");
   });
 
+  it("uses the DSH Tasks Panel names for the Insights cockpit", () => {
+    expect(I18N.en["insights.pulseTitle"]).toBe("Tasks Panel");
+    expect(I18N.en["insights.row24h"]).toBe("Task Events");
+    expect(I18N.en["insights.pulseChart"]).toBe("Agent & Task Trace");
+    expect(I18N.zh["insights.pulseTitle"]).toBe("任务面板");
+    expect(I18N.zh["insights.row24h"]).toBe("任务事件");
+    expect(I18N.zh["insights.pulseChart"]).toBe("Agent 与任务轨迹");
+  });
+
   it("has no empty or untranslated strings", () => {
     for (const [code, table] of Object.entries(I18N)) {
       for (const [key, value] of Object.entries(table)) {
