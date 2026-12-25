@@ -1,12 +1,12 @@
 ---
 name: kb-loop
-description: "KanbanPlus 持续并发自主开发循环（/kb-loop）。严格限定单个 project（禁止全局处理），启动时提供交互选项供用户确认各环节模型（orchestrator/dev/fix/review）与整体 subagent 并发数量（--yes 可跳过），按空槽位即时补位（不等整批全部完成再开下一轮）：就绪即认领隔离 worktree 开发 → 合并与冒烟 → 独立模型只读 review → 修复循环至 PASS → kb done → 立即补位；/kb-loop status 查看进度与槽位；/kb-loop stop 安全暂停。"
+description: "KanbanPlus 持续并发自主开发循环（/kb-loop）。严格限定单个 project（禁止全局处理），启动时提供交互选项供用户确认各环节模型（orchestrator/dev/fix/review）与整体 subagent 并发数量（--yes 可跳过），按空槽位即时补位（不等整批全部完成再开下一轮）：就绪即认领隔离 worktree 开发 → 合并与冒烟 → 独立只读 review → 修复循环至 PASS → kb done → 立即补位；/kb-loop status 查看进度与槽位；/kb-loop stop 安全暂停。"
 whenToUse: "用户输入 `/kb-loop`（或旧别名 `/ukb-loop`），或要求在指定 project 内按 KanbanPlus 看板依赖图持续并发推进开发、启动时交互选择各环节模型与 subagent 并发数量、按空位即时补位并循环开发/审查/修复直到验收完成。"
 ---
 
 # kb-loop — KanbanPlus 持续并发自主开发循环（`/kb-loop`）
 
-把 **KanbanPlus** 中**单个指定 `project`**（或该 `project` 下的 `subproject` / `#<umbrella>`）内的看板卡片，按依赖图以**持续滑动窗口并发流水线**推进到全部验收 `done`。每张卡必须经过**独立 git worktree 开发（`dev` 模型）→ 集成合并与真机冒烟（`orchestrator` 中枢）→ 独立模型只读 code review `PASS`（`review` 模型）→ 未通过时独立 worktree 修复再复审（`fix` 模型）**才能标记 `done`。
+把 **KanbanPlus** 中**单个指定 `project`**（或该 `project` 下的 `subproject` / `#<umbrella>`）内的看板卡片，按依赖图以**持续滑动窗口并发流水线**推进到全部验收 `done`。每张卡必须经过**独立 git worktree 开发（`dev` 模型）→ 集成合并与真机冒烟（`orchestrator` 中枢）→ 独立只读 code review `PASS`（`review` 模型）→ 未通过时独立 worktree 修复再复审（`fix` 模型）**才能标记 `done`。
 
 > **三条硬约束**：
 >
@@ -43,7 +43,7 @@ whenToUse: "用户输入 `/kb-loop`（或旧别名 `/ukb-loop`），或要求在
 | :------------- | :------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------- |
 | `orchestrator` | 中枢统筹（Lead）：依赖分析、持续槽位调度、worktree 管理、集成合并、回归冒烟、状态流转 | 当前主会话模型                                                                                 |
 | `dev`          | 独立 worktree 内 TDD 开发、单测、lint、类型检查与分支提交                             | 当前主会话模型                                                                                 |
-| `review`       | 独立只读深度 code review，产出 `PASS` 或 `CHANGES_REQUESTED`                          | 自动通过 `list_subagent_models` 选取与 `dev` 不同的独立模型（优先 GPT 系列）；找不到则停下报错 |
+| `review`       | 独立只读深度 code review，产出 `PASS` 或 `CHANGES_REQUESTED`                          | 默认跟随 `dev` 模型（由独立只读子代理执行，允许与 `dev` 相同；也可选任意已授权模型）；未授权则停下报错 |
 | `fix`          | `CHANGES_REQUESTED` 后的独立 fix worktree 修复与补齐回归测试                          | 自动回落到 `dev` 环节解析结果                                                                  |
 
 **模型规格 `<spec>` 格式**：
@@ -117,7 +117,7 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
      1. **`orchestrator`（中枢统筹模型）**：首项为当前默认中枢模型（标 `(Recommended)`，若与当前主会话一致则注明「当前会话」）；次项提供「沿用当前主会话（`current`）」及其他已授权候选。
      2. **`dev`（并行开发模型）**：首项为当前默认开发模型（标 `(Recommended)`），其余列出其他已授权模型。
      3. **`fix`（审后修复模型）**：首项为「跟随 `dev` 模型（推荐）」或当前默认 `fix` 模型（标 `(Recommended)`），其余列出其他已授权模型。
-     4. **`review`（独立只读审查模型）**：首项为当前默认独立审查模型（标 `(Recommended)`），其余列出与 `dev` 不同的其他已授权模型。
+     4. **`review`（独立只读审查模型）**：首项为当前默认审查模型（标 `(Recommended)`），其余列出其他已授权模型（允许与 `dev` 相同）。
      5. **`concurrency`（整体 Subagent 贪婪并发上限）**：首项为当前默认并发上限（如 `max=6, reserveReview=1 (Recommended)`，贪婪填槽），其余给出实用档位如 `max=3`（轻量保守）、`max=4`（中速稳健）、`max=8`（拉满上限 8），用户也可自定义输入单个上限数字。
    - **跳过处理**：若用户在某个问题中未选择也未自定义输入（跳过），该项直接保留第 2 步的默认值，**绝不重复追问**。
    - **无交互工具宿主兜底**（如无 `ask_user_question` 的 CLI 环境）：改为在回复中列出默认四环节模型、已授权候选与默认并发上限，请用户回复「确认」或给出覆写项后再开工。
@@ -199,7 +199,7 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
   5. 若改动含设计文档/runbook，同步 `umem upsert-doc` 并做 SHA-256 逐字节比对；
   6. 将卡片移入 `review`：`kb --agent <subagent-name> --agent-type agent review <id>`，随即进入 `review` 队列参与本轮即时补位。
 
-### 阶段 4（`review` 模型子代理）· 独立模型只读 Code Review（硬门禁）
+### 阶段 4（`review` 模型子代理）· 独立只读 Code Review（硬门禁）
 
 - 启动显式指定 `review` 环节 `provider`、`model`（及可选 `reasoning_effort`）的 subagent 进行**只读**深度审查：
   - 严禁修改任何文件、严禁 commit、严禁操作 `kb`/`ukb`；
