@@ -6,7 +6,7 @@ whenToUse: "用户输入 `/kb-loop`（或旧别名 `/ukb-loop`），或要求在
 
 # kb-loop — KanbanPlus 持续并发自主开发循环（`/kb-loop`）
 
-把 **KanbanPlus** 中**单个指定 `project`**（或该 `project` 下的 `subproject` / `#<umbrella>`）内的看板卡片，按依赖图以**持续滑动窗口并发流水线**推进到全部验收 `done`。每张卡必须经过**独立 git worktree 开发（`dev` 模型）→ 集成合并与真机冒烟（`orchestrator` 中枢）→ 独立只读 code review `PASS`（`review` 模型）→ 未通过时独立 worktree 修复再复审（`fix` 模型）**才能标记 `done`。
+把 **KanbanPlus** 中**单个指定 `project`**（或该 `project` 下的 `subproject` / `#<umbrella>`）内的看板卡片，按依赖图以**持续滑动窗口并发流水线**推进到全部验收 `done`。每张卡必须经过**独立 git worktree 开发（`dev` 模型）→ 集成合并与真机冒烟（`orchestrator` 中枢）→ 独立只读 code review `PASS`（`review` 模型）→ 未通过时独立 worktree 修复再复审（`fix` 模型）**才能标记 `done`。纯 umbrella（阶段伞/总伞）卡不单独开 worktree/子代理：其验收由子卡 review 与 orchestrator 按阶段 5 的整伞核验规则确认，满足即由 orchestrator 直接 `kb done`，不默认留给人工验收。
 
 > **三条硬约束**：
 >
@@ -139,7 +139,7 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
 
 - **若返回的是 `dev` 或 `fix` 子代理**：立刻按单卡生命周期「阶段 3」完成该卡的 rebase、回归测试、`ff-only` 合并、清理 worktree、真机冒烟，并将卡片移入 `review`（进入 `review` 队列）。
 - **若返回的是 `review` 子代理**：
-  - 结论为 **`PASS`**：立即 `kb done <id>`、检查所属 umbrella 收口、记录 `umem write-log`；**此卡片 `done` 可能立即解锁若干下游 `blocked-by` 卡片**，随即纳入下一刻的就绪候选池。
+  - 结论为 **`PASS`**：立即 `kb done <id>`、检查所属 umbrella 收口（按阶段 5 规则：子卡全部 done 且整伞验收可核实 → orchestrator 直接 `kb done` 伞卡，不默认移入 review 或留给人工验收）、记录 `umem write-log`；**此卡片 `done` 可能立即解锁若干下游 `blocked-by` 卡片**，随即纳入下一刻的就绪候选池。
   - 结论为 **`CHANGES_REQUESTED`**：立即记录 Must Fix 清单与修复轮次，并将该卡加入 `fix` 队列。
 
 ### B. 贪婪填槽补位（绝不等待其他在跑子代理结束，有空槽就持续探索）
@@ -236,7 +236,7 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
     2. **残余问题小/边缘（如低频边界场景、单机测试特例、不影响主路径交付）或强模型再试 1 次仍未收敛**：不再无限死循环阻塞主线；在向用户清晰记录残余问题与取舍依据的前提下，直接放行 `kb done <id>` 解锁下游，并**必须同步创建一张 `follow-up` 卡片**（标题注明 `[follow-up #<原卡id>]`，`priority: low`，放在同 `project` 下且不阻塞当前主线伞卡收口），body 精确写明遗留文件路径、行号、复现机理与验收标准，并在 `umem write-log` 中记录放行与 follow-up 卡号。
 - **若 `PASS`（或经分级收口放行）**：
   - 执行 `kb done <id>`；
-  - 若所属 umbrella（同属当前目标 `project`）的全部子卡均已 `done`，将 umbrella 移入 `review` 或向用户汇报验收；
+  - 若所属 umbrella（同属当前目标 `project`）的全部子卡均已 `done`：由 orchestrator 核验 umbrella body 的整伞验收条件（结合子卡 review 结论、notes、测试/证据），**满足则直接 `kb done <umbrella_id>`**；不要仅因 umbrella 的 `assignee` 是人工、`reviewer` 为空或“done 属于 reviewer”就停在 `review`/等待人工验收。只有整伞验收确实需要用户/部署/上游判断（如 staging 实测、外部审批、上线操作）且尚未满足时，才保留在 `review` 并在汇报中逐条列出未满足条件；用户明确要求人工验收的除外。
   - 用 `umem write-log` 记录里程碑日志（锁定 `project`、生效四环节模型、commit SHA、改动文件、验证与复审结论；若为超限放行则附 follow-up 卡号）；
   - 立即触发「调度循环 B 步」检查是否有因本卡完成而解锁的下游卡片，有空槽即补位。
 
