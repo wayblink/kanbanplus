@@ -5,11 +5,10 @@
 [![npm](https://img.shields.io/npm/v/kanbanplus)](https://www.npmjs.com/package/kanbanplus) [![CI](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml) [![Release](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml/badge.svg)](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml) [![dsh](https://img.shields.io/badge/dsh-%E2%89%A5%200.2.2--rc.1-4d6bfe)](packages/dsh/package.json) [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 > **KanbanPlus (`/kb`)** — One shared, event-sourced kanban board and continuous multi-model delivery loop for the humans steering the work and the coding agents shipping it.
-> _(Formerly `using-kanban` / `ukb` — `ukb` and `/ukb` remain full aliases.)_
 
 Most coding agents keep private todo lists inside a single chat that disappear on reset — and when you run multiple agents at once, nobody knows who claimed what, which files conflict, or whether an independent model actually verified the diff.
 
-**KanbanPlus** puts humans and coding agents on **one shared board** (CLI, Web UI, MCP, DeepSeek Harness, Pi, Codex). Pair it with **`/kb-loop`** to turn any single project's board into a **slot-driven multi-model pipeline**: one orchestrator coordinates dependencies and `git worktree` isolation, parallel `dev` / `fix` subagents ship code and tests, and an independent read-only `review` model gates every `done` transition.
+**KanbanPlus** puts humans and coding agents on **one shared board** (CLI, Web UI, MCP, and integrations for DeepSeek Harness, Claude Code, Codex, Pi, and opencode). Pair it with **`/kb-loop`** to turn any single project's board into a **slot-driven multi-model pipeline**: one orchestrator coordinates dependencies and `git worktree` isolation, parallel `dev` / `fix` subagents ship code and tests, and an independent read-only `review` model gates every `done` transition.
 
 ![KanbanPlus architecture and /kb-loop continuous multi-model pipeline](docs/kb-loop-architecture.png)
 
@@ -19,7 +18,7 @@ Most coding agents keep private todo lists inside a single chat that disappear o
 
 | Dimension                       | `TODO.md` / Chat Lists                      | Classic Jira / Linear                                 | Single-Agent Board Wrappers                     | **KanbanPlus (`/kb` + `/kb-loop`)**                                                       |
 | :------------------------------ | :------------------------------------------ | :---------------------------------------------------- | :---------------------------------------------- | :---------------------------------------------------------------------------------------- |
-| **Shared truth across tools**   | Dies with session or drifts across branches | Human-first; heavy API/auth ceremony for local agents | Usually tied to one IDE or one harness          | **One core engine** shared by CLI (`kb`), Web UI (SSE), MCP, DSH, Pi & Codex              |
+| **Shared truth across tools**   | Dies with session or drifts across branches | Human-first; heavy API/auth ceremony for local agents | Usually tied to one IDE or one harness          | **One core engine** shared by CLI, Web UI, MCP and every harness integration              |
 | **Multi-agent collision guard** | None — two agents overwrite the same task   | Manual assignment                                     | Often FIFO or loose locks                       | **Hard `claim_conflict` guard** + dynamic write-scope overlap checks                      |
 | **Parallel throughput**         | Serial                                      | N/A                                                   | Wave barrier (slow card blocks the whole batch) | **Sliding concurrency window (`min–max`)**: freed slot immediately claims next ready card |
 | **Quality gate**                | Agent self-certifies                        | Manual PR review only                                 | Same model writes & reviews                     | **Independent read-only review model** (`PASS` / `CHANGES_REQUESTED` → fix worktree loop) |
@@ -29,7 +28,7 @@ Most coding agents keep private todo lists inside a single chat that disappear o
 
 ## Highlights
 
-- **Four doors, one board.** The `kb` CLI (aliases `kanbanplus`, `ukb`), `/kb` slash command & native tool in DeepSeek Harness, the **KanbanPlus** sidebar panel, and the HTTP/SSE API behind the Web UI all execute against one event-sourced engine (`packages/core`).
+- **One board, many doors.** The `kb` CLI (also available as `kanbanplus`), `/kb` and the native tools in DeepSeek Harness, the **KanbanPlus** sidebar, MCP and native integrations for Claude Code, Codex, Pi and opencode, and the HTTP/SSE API behind the Web UI all execute against one event-sourced engine (`packages/core`).
 - **Continuous multi-model delivery (`/kb-loop`).** Strictly locked to a single `project` (never runs global board sweeps). Prompts at startup to pick per-stage models (`orchestrator`, `dev`, `fix`, `review`) and overall subagent concurrency (`min–max`, with reserved review slots), refills slots immediately on every completion, and enforces an independent read-only review gate before `kb done`. See the [full `/kb-loop` guide](docs/kb-loop.md).
 - **Event-sourced from day one.** Every mutation is an appended event; board state, audit log, and Insights metrics are projections. Card IDs and event IDs have independent sequences. Supports SQLite (default), JSONL, in-memory, and Postgres.
 - **Real handoff semantics.** Five states (`someday`, `todo`, `doing`, `review`, `done`), `high`/`normal`/`low` priorities, arbitrary-depth umbrella hierarchies whose two ends move together, independent upstream/downstream blockers, and document notes rendered inline in the Web UI.
@@ -40,24 +39,68 @@ Most coding agents keep private todo lists inside a single chat that disappear o
 
 ## Screenshots
 
-![The board: five states, one umbrella card and its children](docs/web-ui.png)
+Click a title to switch screenshots.
 
-_Board view: five states, nested umbrella progress (`▸done/total`), filters and live SSE sync._
+<details name="kanbanplus-screenshots" open>
+<summary><b>Board</b> · five columns, umbrella progress and filters</summary>
 
-<details>
-<summary>More screenshots: Insights, Card Detail &amp; DeepSeek Harness Sidebar</summary>
+![The board: five columns, one umbrella card and its children](docs/web-ui.png)
 
-![Insights: throughput, cumulative flow and work stuck in Doing or Review](docs/web-ui-insights.png)
+_Board view: TODO / DOING / REVIEW / DONE / SOMEDAY columns, nested umbrella progress (`▸done/total`), blockers and review relations, filters and live SSE sync._
 
-_Insights answers "how is the week going?" — throughput, cumulative flow, cycle time and stuck cards._
+</details>
 
-![Card dialog with body, relations, children and history](docs/web-ui-card-dialog.png)
+<details name="kanbanplus-screenshots">
+<summary><b>Insights</b> · live command center and task trace</summary>
 
-_Card view: Markdown body, upstream/downstream relations, child cards, document notes and full event log._
+![Insights command center: live agents, model mix, column counts and task trace](docs/web-ui-insights.png)
 
-![The KanbanPlus sidebar in DeepSeek Harness, with state columns](docs/dsh-kanban.png)
+_Insights Tasks Panel: live agents and model mix, current column counts, and a task trace / running-agent chart over a selectable time range._
 
-_DeepSeek Harness sidebar: auto-scopes to the active workspace project, expands card details inline, and pages long columns._
+</details>
+
+<details name="kanbanplus-screenshots">
+<summary><b>Insights</b> · 30-day throughput, cycle time and stuck cards</summary>
+
+![Insights history view: throughput, cumulative flow, cycle time, stuck cards and projects](docs/web-ui-insights-history.png)
+
+_Insights history view: 30-day throughput, cumulative flow, median/P85 cycle time, and work stuck in Doing or Review._
+
+</details>
+
+<details name="kanbanplus-screenshots">
+<summary><b>Card detail</b> · body, notes, relations and history</summary>
+
+![Card detail: Markdown body, notes, parent/blocker relations and event history](docs/web-ui-card-dialog.png)
+
+_Card page: Markdown body, document notes, parent and upstream/downstream relations, child progress and the full event log._
+
+</details>
+
+<details name="kanbanplus-screenshots">
+<summary><b>Event log</b> · every transition leaves a trace</summary>
+
+![Event log: who created, claimed, reviewed or finished each card, when and through which door](docs/web-ui-events.png)
+
+_Event log: every create, claim, review and done records the actor, timestamp and entry point, with project filtering and search._
+
+</details>
+
+<details name="kanbanplus-screenshots">
+<summary><b>Built-in manual</b> · docs without leaving the board</summary>
+
+![Built-in bilingual manual: workflow, metric definitions and setup](docs/web-ui-docs.png)
+
+_Built-in bilingual manual (`#/docs`): workflow, metric definitions, CLI and harness setup._
+
+</details>
+
+<details name="kanbanplus-screenshots">
+<summary><b>DeepSeek Harness sidebar</b> · board grouped by state</summary>
+
+![The KanbanPlus sidebar in DeepSeek Harness, grouped by state](docs/dsh-kanban.png)
+
+_DeepSeek Harness right sidebar: follows the active workspace project, with a collapsible Tasks Panel, per-state columns and nested child cards._
 
 </details>
 
@@ -67,7 +110,7 @@ _DeepSeek Harness sidebar: auto-scopes to the active workspace project, expands 
 
 ### 1. Install the CLI
 
-Requires Node.js 20+. Installing `kanbanplus` puts `kb`, `kanbanplus`, and legacy `ukb` onto your `PATH`:
+Requires Node.js 20+. Installing `kanbanplus` puts `kb` and `kanbanplus` onto your `PATH`:
 
 ```bash
 npm install -g kanbanplus
@@ -96,7 +139,7 @@ kb board --project web
 kb web
 ```
 
-The first write initializes `~/.ukb/` automatically (override with `--dir <path>` or `UKB_DIR`).
+The first write initializes a local board automatically. `kb doctor` prints the data and config paths; use `--dir <path>` to choose a different board directory.
 
 ### 3. Connect DeepSeek Harness & enable `/kb-loop`
 
@@ -104,11 +147,12 @@ The first write initializes `~/.ukb/` automatically (override with `--dir <path>
 kb init --for dsh
 ```
 
-In DeepSeek Harness, install **`@wayblink/kanbanplus-dsh`** from **Plugins** (or pick `packages/dsh` from a local checkout; requires DSH `>= 0.2.2-rc.1`). To enable `/kb-loop` globally in DSH, link `packages/pi/skills/kb-loop` into `~/.agents/skills/kb-loop` (or install `@wayblink/kanbanplus-pi`). You immediately get:
+In DeepSeek Harness, install **`@wayblink/kanbanplus-dsh`** from **Plugins** (or pick `packages/dsh` from a local checkout; requires DSH `>= 0.2.2-rc.1`). You immediately get:
 
-- `/kb` slash command (legacy `/ukb` alias preserved) and native board tool;
-- **KanbanPlus** right-sidebar panel, top-right header shortcut & live composer chip;
-- **`/kb-loop <project>`** interactive multi-model delivery loop.
+- `/kb` slash command and native board tool;
+- **KanbanPlus** right-sidebar panel, top-right header shortcut & live composer chip.
+
+To enable **`/kb-loop <project>`** globally in DSH, link `packages/pi/skills/kb-loop` into `~/.agents/skills/kb-loop` (or install `@wayblink/kanbanplus-pi`).
 
 ---
 
@@ -117,11 +161,11 @@ In DeepSeek Harness, install **`@wayblink/kanbanplus-dsh`** from **Plugins** (or
 Run `/kb-loop <project>` (or `/kb-loop #<umbrella_id>`) inside DeepSeek Harness to drive a project's cards to `done`:
 
 1. **Locks one `<project>`** — refuses global board sweeps or cross-project edits.
-2. **Interactive startup picker** — pre-selects your defaults from `~/.config/ukb/config.json` (or `.kb-loop.json`) and lets you pick `orchestrator`, `dev`, `fix`, `review` models and subagent concurrency (e.g. `2–6`, with reserved review slots) in one prompt (`--yes` skips).
+2. **Interactive startup picker** — pre-selects your defaults from the local config (`kb doctor` shows its path) or `.kb-loop.json` and lets you pick `orchestrator`, `dev`, `fix`, `review` models and subagent concurrency (e.g. `2–6`, with reserved review slots) in one prompt (`--yes` skips).
 3. **Sliding-window dispatch** — as soon as any subagent completes, its freed slot immediately picks up the next conflict-free card in `P1 Review → P2 Fix → P3 Ready Dev` order.
 4. **Hard independent review gate** — every card is developed in an isolated `git worktree`, rebased & smoke-checked by the orchestrator, and verified read-only by an independent model until `PASS`.
 
-Example machine defaults in `~/.config/ukb/config.json`:
+Example machine defaults for the `loop` block:
 
 ```json
 {
@@ -159,49 +203,37 @@ Read the full walkthrough and troubleshooting guide in **[docs/kb-loop.md](docs/
 | Link a local design doc   | `kb note 12 "Design doc" --url docs/design.md`                       |
 | Open the local Web UI     | `kb web`                                                             |
 
-Run `kb help` for the complete verb list (`kanbanplus` and `ukb` are full aliases).
+Run `kb help` for the complete verb list.
 
 ---
 
-## Agent & Harness Integrations
+## Coding Harness Support
 
-Run the installer from the repository you want your agent to work on (`--dry-run` previews changes; `--local` points MCP configs at your local build):
+KanbanPlus serves every coding harness from the same board. This is what the in-repo adapters cover today (`●` full, `◐` partial, `○` basic):
 
-| Harness               | Setup                                                              | What it registers                                                                                           |
-| :-------------------- | :----------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------- |
-| **DeepSeek Harness**  | `kb init --for dsh` + **Plugins → Add plugin** (`packages/dsh`)    | Native board tool, `/kb` (`/ukb`), **KanbanPlus** sidebar, composer chip, `AGENTS.md`                       |
-| **Codex**             | `kb init --for codex --local`                                      | Stdio MCP entry in `~/.codex/config.toml` + `AGENTS.md` ([Codex sidebar preview](packages/codex/README.md)) |
-| **Claude Code**       | `kb init --for claude-code --local`                                | `.mcp.json` + `CLAUDE.md`                                                                                   |
-| **Pi**                | `kb init --for pi`                                                 | Local `packages/pi` extension (`/kb`, `/kb gui`, `/kb web`) + skills + `AGENTS.md`                          |
-| **opencode**          | `kb init --for opencode --local`                                   | `opencode.json` + `AGENTS.md`                                                                               |
-| **Other MCP clients** | `node /path/to/kanbanplus/packages/mcp/dist/bin.js --agent <name>` | `kanban_*` tools + `kanban://board` resource                                                                |
+| Harness               | Setup / integration                                                                                    | Board access                                 | Native UI                                                              | Runtime telemetry                                                     | Support              |
+| :-------------------- | :----------------------------------------------------------------------------------------------------- | :------------------------------------------- | :--------------------------------------------------------------------- | :-------------------------------------------------------------------- | :------------------- |
+| **DeepSeek Harness**  | `kb init --for dsh` + install `@wayblink/kanbanplus-dsh` (or `packages/dsh`) in Plugins                | Native board tool, `/kb`                     | Right sidebar, composer chip, header shortcut, tool-call view          | Ships with the bundle; polls every 2s, main + subagents               | `●` Native           |
+| **Pi**                | Run `kb init --for pi` from a source checkout (registers the local `packages/pi` extension and skills) | Native board tool, `/kb`                     | `/kb gui` TUI panel (above the editor or split)                        | Lifecycle events + 15s refresh                                        | `●` Native           |
+| **Codex**             | `kb init --for codex --local`, or install the Codex plugin from the plugin directory                   | `kanban_*` MCP tools                         | MCP Apps conversation panel / global app (where MCP Apps is supported) | 8 official hooks; event-driven, expires after 60s without a new event | `◐` Deep integration |
+| **Claude Code**       | `kb init --for claude-code --local`                                                                    | `kanban_*` MCP tools                         | —                                                                      | 8 official hooks; event-driven, expires after 60s without a new event | `◐` Deep integration |
+| **opencode**          | `kb init --for opencode --local`                                                                       | `kanban_*` MCP tools                         | —                                                                      | —                                                                     | `○` Basic MCP        |
+| **Other MCP clients** | `node <checkout>/packages/mcp/dist/bin.js --agent <name>`                                              | `kanban_*` tools + `kanban://board` resource | Up to the host (MCP Apps hosts can render the board)                   | —                                                                     | `○` Generic MCP      |
 
-### Runtime telemetry (optional)
+- `●` **Native**: native tools and commands + built-in UI + runtime telemetry; `◐` **Deep integration**: MCP tools and project guidance, plus UI or telemetry; `○` **Basic**: MCP tools work, and the rest is up to the host.
+- **`/kb-loop` currently targets DeepSeek Harness**: automatic dispatch relies on DSH's model listing and subagent capabilities. Other harnesses can still use the board tools, CLI and Web UI.
+- **Runtime telemetry is optional**: without it, Insights falls back to estimating owners from Doing cards. Telemetry only reads local snapshots under the board directory; a remote shared board does not receive them automatically. See [docs/insights.md](docs/insights.md) for sources, merging, expiry and field rules.
+- `kb init --for codex|claude-code|opencode --local` points the MCP entry at your local build; omit `--local` to use the published npm package.
 
-KanbanPlus can show which agents are working **right now** in the Insights command center. This is optional telemetry on top of the board: the board, CLI and 24-hour history work without it. It is a harness's best-effort view of its own sessions, not OS-level process monitoring.
-
-| Harness              | Refresh and signals                                                                                                                                                                                  | What it reports                                                                                                                                                                                                                                                                                        | Limits and cleanup                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| :------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **DeepSeek Harness** | Ships with the bundle; polls `ctx.agents.list()` every 2s (first report on load)                                                                                                                     | running/idle from agent status; model (`provider/model`, fallback `options.model`); cwd; main sessions and subagents with a parent link                                                                                                                                                                | Requires the Host's `agents.list`; agents without an id are skipped; unload clears only its own writer; failures warn once and never block the board                                                                                                                                                                                                                                                                                                                                                                                        |
-| **Pi**               | Lifecycle events + 15s refresh                                                                                                                                                                       | One `main` per session; `session_start` idle, `agent_start` / `turn_start` / `turn_end` running, `model_select` keeps the current state, `agent_end` waits on `isIdle()` when available and otherwise falls back to idle after a delay, `agent_settled` goes idle directly; model (`provider/id`); cwd | Pi has no reliable child-agent lifecycle, so subagents are not reported; `session_shutdown` or a session switch clears its own writer; falls back to `kb heartbeat` if the shared telemetry package cannot load                                                                                                                                                                                                                                                                                                                             |
-| **Claude Code**      | Project `.claude/settings.json` hooks for 8 events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `SessionEnd`, `SubagentStart`, `SubagentStop`); synchronous, 2s timeout | running/idle from those events; model from the hook payload or that writer's 24h cache; cwd from payload, cache, then hook cwd; main + subagent with parent link                                                                                                                                       | `SessionEnd` clears the main writer, `SubagentStop` the child; hooks are best-effort and silent on failure; event-driven only with no background heartbeat — even while an agent is still running, 60s without a new supported hook event on disk lets its snapshot expire via the TTL (not only a missed stop); local board only — with `UKB_SERVER` or `config.server` pointing at a remote board, the local `kb heartbeat` call is refused and the hook fails open silently without reporting remotely; reload the harness after install |
-| **Codex**            | `~/.codex/hooks.json` (default; override with `CODEX_HOME`) with the same eight events; trust the hook via `/hooks`                                                                                  | Same mapping as Claude Code; subagent hooks carry the parent `session_id` and child `agent_id`                                                                                                                                                                                                         | Same clear, event-driven 60s expiry, local-only and failure rules as Claude Code                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-
-Each writer atomically replaces its own file under `<board>/.ukb/runtime-agents/`, so one harness cannot overwrite another; readers merge fresh files and ignore corrupt or expired ones (60s TTL from `updatedAt`). The legacy `.ukb/live-agents.json` file stays readable as `source: "dsh"` and is merged with new writers, deduplicated by `(source, agentId)` with the newest agent timestamp winning. Insights counts running agents plus idle main sessions that have a running descendant as active, and reports idle counts separately. `missing` means there is no fresh, valid snapshot at all, so only then do Insights fall back to unique Doing-card owners with the label **Doing owners (estimated)**. `empty` means at least one fresh, valid snapshot exists but the **merged** agent count is zero; it is still runtime telemetry and does not fall back. `ok` means the merged result has at least one agent — for example, clearing Pi while DSH still reports agents keeps the merged state `ok`. See [docs/insights.md](docs/insights.md) for the full matrix and rules.
-
-Fresh snapshots also carry `sources`, `updatedAt`, `expiresAt` and `ttlMs`. `sources` is the sorted, unique set of harness ids with a fresh valid writer (including one that has just written an empty snapshot); `updatedAt` is the newest writer time and `expiresAt` is the earliest writer expiry (each `updatedAt + ttlMs`), which is what makes the cockpit go stale — one slow writer cannot borrow another's newer timestamp. The cockpit shows **Updated HH:mm:ss** from the snapshot time and falls back to **Fetched HH:mm:ss** from the browser receipt time when an older server omits `updatedAt`; `ttlMs` is 60000. Clearing a writer writes an empty snapshot: its agents leave the counts and model mix on the next successful read, and its harness stays in `sources` only while that snapshot is fresh (for at most the 60s TTL). Once the writer is older than the TTL it is excluded from `sources` even if the expired file has not been removed — the reader reaps expired files on a best-effort basis, and exclusion does not depend on that removal succeeding. `sources` therefore lists fresh writers (including empty ones), not only harnesses with active agents. The server's 30s running-agent sampler writes daily UTC shards under `<board>/.ukb/runtime-history/YYYY-MM-DD.jsonl`, and both `/api/insights` and `kb board --json --brief --pulse` expose that history as `runtimeSeries`; see [docs/insights.md](docs/insights.md) for the exact shape and gap rules.
-
-**Local board directory only.** Every writer publishes to the local `<board>/.ukb/runtime-agents/`; a remote shared board server does not receive local snapshots automatically. Pi's CLI fallback forces the local transport with `--server=`. Claude Code and Codex hooks instead run the local `kb heartbeat --dir ...`: when `UKB_SERVER` or `config.server` points at a remote board, the CLI refuses that local-only verb and the hook silently fails open, reporting nothing remotely.
-
-**Event-driven refresh limit.** Claude Code and Codex have no background heartbeat. Even while an agent is still long-running, its snapshot expires once 60 seconds pass without a new supported hook event landing on disk — a missed stop event is not the only way it can expire. By contrast DSH polls every 2s and Pi refreshes every 15s plus lifecycle events while online.
+> **Contributions welcome!** Missing your harness, or can move a `◐` / `○` row closer to `●`? Open an [issue](https://github.com/wayblink/kanbanplus/issues) or send a PR — see [Contributing](#contributing).
 
 ---
 
 ## Configuration, Shared Hosting & Docs
 
-- **Shared config file**: `~/.config/ukb/config.json` (or `$XDG_CONFIG_HOME/ukb/config.json`) holds `owner`, `agent`, `server`, `auth`, `guidance`, `overlay`, and `loop` defaults.
-- **Access switch**: `auth: true` (default) requires accounts and keeps the per-card guard; `auth: false` turns both off and allows anonymous writes on a personal or trusted board only. The CLI, `ukb web`, and MCP resolve `--auth on|off` → `UKB_AUTH` → explicit `config.auth`. Standalone `ukb-server` deliberately reads only `--auth` → `UKB_AUTH`: deployment auth stays explicit so a personal config cannot open a non-loopback bind. Accepted values are `on|off`, `true|false`, `1|0`, `yes|no`, `enable|enabled`, and `disable|disabled` (case-insensitive); any other non-empty value is an error, never a silent `off`. `--open-access` and `--allow-anonymous` remain legacy per-card/bind knobs.
-- **Storage backends**: SQLite (default at `~/.ukb/board.db`), JSONL, in-memory, or Postgres (`--storage postgres --pg-url ...`).
+- **Shared config**: `kb doctor` prints the exact local config and data paths; `--dir <path>` selects a board directory.
+- **Access switch**: `auth: true` (default) requires accounts and keeps the per-card guard; `auth: false` turns both off and allows anonymous writes on a personal or trusted board only. The CLI, Web UI and MCP resolve `--auth on|off` → explicit `config.auth`. The standalone server deliberately ignores the personal config and accepts only explicit auth parameters, so deployment authentication stays explicit and a personal config cannot open a non-loopback bind. Accepted values are `on|off`, `true|false`, `1|0`, `yes|no`, `enable|enabled`, and `disable|disabled` (case-insensitive); any other non-empty value is an error, never a silent `off`. `--open-access` and `--allow-anonymous` remain legacy per-card/bind knobs.
+- **Storage backends**: SQLite (default), JSONL, in-memory, or Postgres (`--storage postgres --pg-url ...`).
 - **Shared HTTPS server**: Includes accounts (`kb user add`), revocable machine tokens (`kb user token add`), client login (`kb login`), board migration (`kb migrate --to postgres|<url>`), and a Docker Compose stack with Caddy + Postgres (`ghcr.io/wayblink/kanbanplus:latest`).
 
 ### Documentation Index
@@ -213,7 +245,7 @@ Fresh snapshots also carry `sources`, `updatedAt`, `expiresAt` and `ttlMs`. `sou
 | [docs/deployment.md](docs/deployment.md)                       | Self-hosting with Docker Compose, Caddy HTTPS, Postgres, backups & migration         |
 | [docs/shared-board-accounts.md](docs/shared-board-accounts.md) | Accounts, scrypt hashing, HTTP Basic, machine tokens & access control                |
 | [docs/parent-child.md](docs/parent-child.md)                   | Nested umbrella hierarchies & two-ends transition rules                              |
-| [docs/insights.md](docs/insights.md)                           | Throughput, cumulative flow, cycle time & stuck-card metrics                         |
+| [docs/insights.md](docs/insights.md)                           | Throughput, cumulative flow, cycle time, stuck cards & runtime telemetry             |
 | [docs/local-ci.md](docs/local-ci.md)                           | Local CI (`pnpm verify`), Node 26 preflight, Playwright Chromium & pre-push hook     |
 
 ---
@@ -230,6 +262,10 @@ Use Node 26 (pinned in `.nvmrc`). On a fresh checkout, run
 before the first full verify. `pnpm hooks:install` makes every `git push` run
 `pnpm verify` first. See [docs/local-ci.md](docs/local-ci.md) for the setup,
 the step-by-step CI mapping, and the `--no-verify` exception.
+
+## Contributing
+
+Bug reports, docs and screenshot improvements, and new coding-harness integrations are all welcome. Run `pnpm verify` before opening a PR; see [docs/local-ci.md](docs/local-ci.md) for local setup and CI. When adding a harness, update the support table above and include what you actually verified — adapters that need no core changes are especially welcome.
 
 ## License
 
