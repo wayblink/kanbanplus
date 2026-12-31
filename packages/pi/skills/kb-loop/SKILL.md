@@ -6,7 +6,7 @@ whenToUse: "用户输入 `/kb-loop`（或旧别名 `/ukb-loop`），或要求在
 
 # kb-loop — KanbanPlus 持续并发自主开发循环（`/kb-loop`）
 
-把 **KanbanPlus** 中**单个指定 `project`**（或该 `project` 下的 `subproject` / `#<umbrella>`）内的看板卡片，按依赖图以**持续滑动窗口并发流水线**推进到全部验收 `done`。每张卡必须经过**独立 git worktree 开发并自测（`dev` 模型：单测/lint/typecheck + 该卡所需的真实 e2e；需要浏览器自动化的 e2e 必须由允许浏览器的非 step 模型执行）→ `orchestrator` 轻量集成（rebase + `ff-only` 合并 + 清理 worktree + 状态流转，不逐卡跑 e2e/重启服务）→ 移入 `review` 后由独立只读 code review 给出 `PASS`（`review` 模型：只审代码、测试证据与全仓上下文；step 系列模型只做静态审查、不跑 e2e，只有允许浏览器自动化的非 step 模型才可按需复跑关键 e2e 核对）→ 未通过时独立 worktree 修复并自测再复审（`fix` 模型）**才能标记 `done`。**e2e 不再串在 review 之后**：dev/fix 在自测阶段自己跑完；若模型组合无法自跑 e2e（如 dev 为 step 系列），合并后立即另派允许浏览器自动化的非 step 子代理跑 e2e，与静态 review 并行启动。另设**批量全局验证**：每累计 N 张卡合入 main（默认 `5`，可按项目 spec / 用户指示覆盖）或阶段收尾时，由独立 `verify` 子代理在最新 `main` 的集成 worktree 跑一次全局 e2e 回归并留存证据，`orchestrator` 在检查点重启本地服务做只读冒烟；失败则拆 follow-up 或回 `fix` 队列。纯 umbrella（阶段伞/总伞）卡不单独开 worktree/子代理：其验收由子卡 review 与 orchestrator 按阶段 5 的整伞核验规则确认，满足即由 orchestrator 直接 `kb done`，不默认留给人工验收。
+把 **KanbanPlus** 中**单个指定 `project`**（或该 `project` 下的 `subproject` / `#<umbrella>`）内的看板卡片，按依赖图以**持续滑动窗口并发流水线**推进到全部验收 `done`。每张卡必须经过**独立 git worktree 开发并自测（`dev` 模型：单测/lint/typecheck + 该卡所需的真实 e2e；需要浏览器自动化的 e2e 必须由允许浏览器的非 step 模型执行）→ `orchestrator` 轻量集成（rebase + `ff-only` 合并 + 清理 worktree + 状态流转，不逐卡跑 e2e/重启服务）→ 移入 `review` 后由独立只读 code review 给出 `PASS`（`review` 模型：只审代码、测试证据与全仓上下文；step 系列模型只做静态审查、不跑 e2e，只有允许浏览器自动化的非 step 模型才可按需复跑关键 e2e 核对）→ 未通过时独立 worktree 修复并自测再复审（`fix` 模型）**才能标记 `done`。**e2e 不再串在 review 之后**：dev/fix 在自测阶段自己跑完；若模型组合无法自跑 e2e（如 dev 为 step 系列），合并后立即另派允许浏览器自动化的非 step 子代理跑 e2e，与静态 review 并行启动；存在补跑 e2e 时，`kb done` 必须同时满足当前代码轮次静态 review PASS 与该轮补跑 e2e PASS，补跑在跑期间不得 done，fix 合并后必须重派受影响 e2e（旧轮次 PASS 不得沿用）。另设**批量全局验证**：每累计 N 张卡合入 main（默认 `5`，可按项目 spec / 用户指示覆盖）或阶段收尾时，由独立 `verify` 子代理在最新 `main` 的集成 worktree 跑一次全局 e2e 回归并留存证据，`orchestrator` 在检查点重启本地服务做只读冒烟；失败则拆 follow-up 或回 `fix` 队列。纯 umbrella（阶段伞/总伞）卡不单独开 worktree/子代理：其验收由子卡 review 与 orchestrator 按阶段 5 的整伞核验规则确认，满足即由 orchestrator 直接 `kb done`，不默认留给人工验收。
 
 > **三条硬约束**：
 >
@@ -120,6 +120,7 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
      4. **`review`（独立只读审查模型）**：首项为当前默认审查模型（标 `(Recommended)`），其余列出其他已授权模型（允许与 `dev` 相同）。
      5. **`concurrency`（整体 Subagent 贪婪并发上限）**：首项为当前默认并发上限（如 `max=6, reserveReview=1 (Recommended)`，贪婪填槽），其余给出实用档位如 `max=3`（轻量保守）、`max=4`（中速稳健）、`max=8`（拉满上限 8），用户也可自定义输入单个上限数字。
    - **模型浏览器能力约束**：项目验收需要真实 e2e 时，`dev`/`fix` 必须选允许浏览器自动化的非 step 模型；`review` 若选 step 系列（如 `step-sys-anthropic/step-5-working`）只做只读静态审查、不跑 e2e/浏览器，需要复跑关键 e2e 时另派允许浏览器的非 step 子代理。civil-forest 当前已由用户确认 `dev`/`fix` = `deepseek-official/deepseek-flash`、`review` = `step-sys-anthropic/step-5-working`（仅静态审查）；更换模型须经用户确认。
+   - **运行前置（`--yes` 启动）**：启动前须确认/同步项目级默认模型配置（`loop.projects.<project>.models`），避免项目未覆写时回落到全局 `loop.models`（本机全局默认 `dev`/`fix`/`review` 仍为 `step-sys-anthropic/step-5-working`）；civil-forest 依赖项目级覆盖使 `dev`/`fix` = `deepseek-official/deepseek-flash`、`review` = `step-sys-anthropic/step-5-working`（仅静态审查），已回读核验；启动摘要须列出实际生效的项目级覆盖与来源，不能只凭全局默认开工。
    - **跳过处理**：若用户在某个问题中未选择也未自定义输入（跳过），该项直接保留第 2 步的默认值，**绝不重复追问**。
    - **无交互工具宿主兜底**（如无 `ask_user_question` 的 CLI 环境）：改为在回复中列出默认四环节模型、已授权候选与默认并发上限，请用户回复「确认」或给出覆写项后再开工。
 4. **最终合法性与授权校验**：
@@ -141,10 +142,10 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
 
 ## 测试分工与轻量中枢（默认；用户 2026-12-31 指示）
 
-- **测试在 subagent 的独立 worktree 里做**：`dev` / `fix` 子代理提交前必须自己跑完该卡验收所需的验证——单测、lint、typecheck 及该卡改动涉及的**真实 e2e**（desktop+mobile 按项目默认）；e2e 用独立端口/测试库（如 `CIVIL_FOREST_E2E_API_PORT` / `CIVIL_FOREST_E2E_WEB_PORT`），同一时间只允许一套 e2e 套件跑（或按项目约定排队），跑完清理自己创建的测试会话/测试栈/临时数据；把命令、passed/failed/skipped、日志路径写进回报。**e2e 与静态 review 并行、不串在 review 之后**：dev/fix 能在自测阶段跑完 e2e 的，合并即进入 review（review 不等 e2e）；若 dev/fix 因模型限制（step 禁止浏览器自动化）不能跑 e2e，合并后立即另派允许浏览器自动化的非 step 子代理跑该卡 e2e，与静态 review 同时启动，不得把 e2e 排在 review PASS 之后。**`review` 子代理只做真正的只读 code review**：阅读提交、源码与全仓上下文（跨模块/契约/隔离/安全/既有行为/回归风险），核对验收与测试证据并提出修改意见；默认不重复跑 dev/fix 已跑过的测试/e2e，但**可按需复跑关键 e2e/断言核对**（只读、独立端口/测试库、跑完自清理；仅限允许浏览器自动化的非 step 模型；step 系列只做静态审查、不得跑浏览器/e2e，需要复跑时另派允许浏览器的非 step 子代理）；不得改文件、commit 或操作 `kb`。**`orchestrator` 不替子代理逐卡跑 e2e。**
+- **测试在 subagent 的独立 worktree 里做**：`dev` / `fix` 子代理提交前必须自己跑完该卡验收所需的验证——单测、lint、typecheck 及该卡改动涉及的**真实 e2e**（desktop+mobile 按项目默认）；e2e 用独立端口/测试库（如 `CIVIL_FOREST_E2E_API_PORT` / `CIVIL_FOREST_E2E_WEB_PORT`），同一时间只允许一套 e2e 套件跑（或按项目约定排队），跑完清理自己创建的测试会话/测试栈/临时数据；把命令、passed/failed/skipped、耗时、日志路径写进回报。**e2e 前移、与静态 review 解耦；补跑场景与静态 review 并行**：dev/fix 能在自测阶段跑完 e2e 的，e2e 在合并前完成，合并即进入 review；若 dev/fix 因模型限制（step 禁止浏览器自动化）不能跑 e2e，合并并移入 review 后由 `orchestrator` 立即另派允许浏览器自动化的非 step 子代理跑该卡 e2e，与静态 review 同时启动（补跑场景与静态 review 并行），不得把补跑 e2e 排在 review PASS 之后。**只要存在补跑 e2e，`kb done` 必须同时满足当前代码轮次静态 review PASS 与该轮补跑 e2e PASS；补跑运行期间不得 done。** 补跑 e2e 子代理必须回报命令、passed/failed/flaky/skipped、耗时、日志路径与证据目录，`orchestrator` 写入 `kb note` / `umem` 并作为 `kb done` 前置核验。**`review` 子代理只做真正的只读 code review**：阅读提交、源码与全仓上下文（跨模块/契约/隔离/安全/既有行为/回归风险），核对验收与测试证据并提出修改意见；默认不重复跑 dev/fix 已跑过的测试/e2e，但**可按需复跑关键 e2e/断言核对**（只读、独立端口/测试库、跑完自清理；仅限允许浏览器自动化的非 step 模型；step 系列只做静态审查、不得跑浏览器/e2e，需要复跑时另派允许浏览器的非 step 子代理）；不得改文件、commit 或操作 `kb`。**`orchestrator` 不替子代理逐卡跑 e2e。**
 - **lead（orchestrator）保持轻量**：只做 `git rebase main`、冲突解决、`git merge --ff-only`、清理 worktree、写 `kb note`、`kb review` / `kb done` 与 `umem write-log`；**不逐卡重启本地服务、不逐卡跑 e2e、不亲自写业务代码**（代码冲突或小修复交回 `fix`/`dev` 子代理）。
 - **有意义的测试，不重复跑**：每次测试前先识别是否同一代码状态、同一覆盖范围、已有等价证据；只为有价值的目标测试——受新合入改动影响且尚未被覆盖的关键回归、修复后的变化点、需要区分 flake 的失败用例、或项目要求的必要全量。dev/fix 在提交前完整跑完自己那轮验收测试；lead 不逐卡复跑；review 默认不重复跑，只在有疑点/证据缺失/需要区分 flake 时复跑关键断言；批量全局验证不为凑次数机械重跑相同套件，失败时只重跑失败用例/相关 spec 区分 flake 与真实回归。报告中说明每项测试「为什么值得跑 / 为什么已有等价证据不复跑」。
-- **批量全局验证（默认每 5 张卡）**：每累计 N 张卡合入 main（默认 `N=5`，项目 spec 可配；以 ff-only 合入 main 计数）或阶段收尾时，由独立 `verify` 子代理在最新 `main` 的集成 worktree 跑项目定义的全局 e2e（desktop+mobile 关键回归）；回报并留存命令、passed/failed/flaky/skipped、日志路径与证据目录，由 `orchestrator` 写入 `kb note` / `umem`。`orchestrator` 在检查点重启本地服务并做只读冒烟；失败则拆 `[follow-up #<卡id>]` 卡或把相关卡拉回 `fix` 队列。全局验证期间暂停新的 e2e 派发（含 dev/fix 自测 e2e），避免端口/负载冲突。
+- **批量全局验证（默认每 5 张卡）**：每累计 N 张卡合入 main（默认 `N=5`，项目 spec 可配；以 ff-only 合入 main 计数，**每张卡只计首次 ff-only 合入，后续 fix 合入不重复计数**）或阶段收尾时，由独立 `verify` 子代理在最新 `main` 的集成 worktree 跑项目定义的全局 e2e（desktop+mobile 关键回归）；回报并留存命令、passed/failed/flaky/skipped、日志路径与证据目录，由 `orchestrator` 写入 `kb note` / `umem`。`orchestrator` 在检查点重启本地服务并做只读冒烟；失败则拆 `[follow-up #<卡id>]` 卡或把相关卡拉回 `fix` 队列。全局验证期间暂停新的 e2e 派发（含 dev/fix 自测 e2e；已在跑的 dev/fix e2e 先排空或排队后再启动 verify），避免端口/负载冲突。
 - **槽位补位与优先级不变**：上述分工不改变 P1 review → P2 fix → P3 dev 就绪 → P4 前瞻拆卡的顺序；项目 spec 里的调度优先级、合并口径、并发上限（如 Playwright 默认 2 分片、pytest 默认 `-n 4`）优先于通用默认。
 
 ---
@@ -165,9 +166,12 @@ Tick 是调度提醒与硬门禁，不是额外一轮对话：≤1 分钟、只�
 
 ### A. 唤醒即收割（处理刚返回的单个或多个子代理）
 
-- **若返回的是 `dev` 或 `fix` 子代理**：立刻按单卡生命周期「阶段 3」完成该卡的 rebase、`ff-only` 合并、清理 worktree，随后立即把卡片移入 `review`（`kb review`，单独执行并看板确认），**再派/启动 `review` 子代理**；**review 运行期间及 `CHANGES_REQUESTED`→`fix` 修复/复审期间卡片保持 `review` 状态，只有 `review` 明确 `PASS` 后才执行 `kb done`（禁止 `kb review` 与 `kb done` 同命令或同一时刻，避免 review 停留 0 秒）**；**随即执行第 0 步强制轻量 tick 补位**（不得只收割不补位）。单卡验证由 `dev`/`fix` 在 worktree 内完成并附证据，lead 不逐卡跑 e2e/重启服务；累计满阈值时触发「批量全局验证」。
+- **若返回的是 `dev` 或 `fix` 子代理**：立刻按单卡生命周期「阶段 3」完成该卡的 rebase、`ff-only` 合并、清理 worktree，随后立即把卡片移入 `review`（`kb review`，单独执行并看板确认），**再派/启动 `review` 子代理**；若该轮 `dev`/`fix` 因模型限制（step 禁止浏览器自动化）未能自跑 e2e，还须在移入 `review` 后**同时**另派允许浏览器自动化的非 step e2e 补跑子代理（与静态 `review` 并行），并在 `kb note` 记录本轮代码 commit；**review 运行、补跑 e2e 在跑及 `CHANGES_REQUESTED`→`fix` 修复/复审期间卡片保持 `review` 状态，只有当前代码轮次静态 `review` 明确 `PASS` 且（存在补跑时）该轮补跑 e2e 也 `PASS` 后才执行 `kb done`（禁止 `kb review` 与 `kb done` 同命令或同一时刻，避免 review 停留 0 秒；补跑 e2e 在跑期间不得 done）**；**随即执行第 0 步强制轻量 tick 补位**（不得只收割不补位）。单卡验证由 `dev`/`fix` 在 worktree 内完成并附证据，lead 不逐卡跑 e2e/重启服务；累计满阈值时触发「批量全局验证」。
+- **若返回的是补跑 e2e 子代理**：
+  - 结论为 **`PASS`**：核对回报的命令、passed/failed/flaky/skipped、耗时、日志路径与证据目录对应当前代码轮次 commit；把结果与证据路径写入 `kb note` / `umem`，作为该轮 `done` 前置核验。若同一代码轮次的静态 `review` 也已 `PASS`，才可进入阶段 5 的单独 `kb done`；若静态 `review` 尚未返回或仍在 `fix` 中，卡片继续保持 `review` 等待另一项门禁。
+  - 结论为 **失败/需修复**（failed，或 flaky 未定论、证据缺失、命令错误）：卡片保持 `review`（**不得回退 `doing`，不得提前 `done`**），记录失败命令、passed/failed/flaky/skipped、耗时、日志与证据路径，整理成 Must Fix 清单加入 `fix` 队列；按阶段 5 形成 `Must Fix → fix → 合并 → 复审 + 重跑 e2e` 闭环，fix 合并后必须重新派发受影响 e2e（旧轮次 PASS 不得沿用）；若属已知基线或 flake，须按项目口径复跑区分并留存证据。
 - **若返回的是 `review` 子代理**：
-  - 结论为 **`PASS`**：卡片此前已处于 `review` 状态，PASS 后单独执行 `kb done <id>`（不得与 `kb review` 同刻）、检查所属 umbrella 收口（按阶段 5 规则：子卡全部 done 且整伞验收可核实 → orchestrator 直接 `kb done` 伞卡，不默认移入 review 或留给人工验收）、记录 `umem write-log`；**此卡片 `done` 可能立即解锁若干下游 `blocked-by` 卡片**，随即纳入下一刻的就绪候选池。
+  - 结论为 **`PASS`**（仅是当前代码轮次的静态审查结论）：卡片此前已处于 `review` 状态；**若该卡存在补跑 e2e，必须等同一代码轮次的补跑 e2e 也 `PASS` 并完成证据核验后，才可单独执行 `kb done <id>`；补跑 e2e 未完成/未通过/证据缺失时不得 done**；无补跑 e2e 时才可直接单独执行 `kb done <id>`（不得与 `kb review` 同刻）、检查所属 umbrella 收口（按阶段 5 规则：子卡全部 done 且整伞验收可核实 → orchestrator 直接 `kb done` 伞卡，不默认移入 review 或留给人工验收）、记录 `umem write-log`；**此卡片 `done` 可能立即解锁若干下游 `blocked-by` 卡片**，随即纳入下一刻的就绪候选池。
   - 结论为 **`CHANGES_REQUESTED`**：立即记录 Must Fix 清单与修复轮次，并将该卡加入 `fix` 队列；**卡片保持 `review` 状态直至复审 PASS**（不得回退 `doing`，也不得提前 `done`）。
 
 ### B. 贪婪填槽补位（绝不等待其他在跑子代理结束，有空槽就持续探索）
@@ -189,7 +193,7 @@ Tick 是调度提醒与硬门禁，不是额外一轮对话：≤1 分钟、只�
 > - **有可派卡就派**：`devFree > 0` 且清单中仍有可派或可拆卡时，在同一轮按优先级派发，直到 `devFree == 0` 或清单中每张剩余卡都有明确的不可派原因；review/fix 队列优先于新 dev。
 > - **连续两次空手必须复核**：若连续两次槽位空出检查都无新派发，但清单仍有 `todo` 卡，必须逐张复核 blocker 是否真为硬依赖（能否后置/裁剪/拆卡）、写范围能否拆出互斥切片、人工边界是否确实需要人工；仍无法派时，在汇报中引用该清单并给出每张卡的阻塞原因，才可交还控制权。
 
-1. **P1 · `review` 队列（最高优先级）**：优先为所有已合入待审的 `review` 卡片启动 `review` 模型子代理，尽快产出结论并释放下游依赖。
+1. **P1 · `review` 队列（最高优先级）**：优先为所有已合入待审的 `review` 卡片启动 `review` 模型子代理，尽快产出结论并释放下游依赖；同时为处于 `review` 且当前代码轮次尚未派发补跑 e2e 的卡（补跑场景）派发允许浏览器的非 step e2e 子代理，与静态 review 并行。
 2. **P2 · `fix` 队列（次高优先级）**：为收到 `CHANGES_REQUESTED` 且写范围与当前全部在跑 `dev`/`fix` 卡片**互不重叠**的卡片，立即开 `card/<id>-fix*` worktree 并启动 `fix` 模型子代理。
 3. **P3 · `dev` 就绪队列（持续填槽）**：
    - **槽位计算（按条件保护槽，禁止重复扣保护槽）**：`running_total = 在跑 dev + fix + review`，`free = max - running_total`；保护槽只在「没有 review/fix 在跑，且（存在待审/待修队列，或仍有 dev 在跑可能很快需要 review/fix）」时生效：
@@ -243,14 +247,15 @@ Tick 是调度提醒与硬门禁，不是额外一轮对话：≤1 分钟、只�
   2. 核对子代理回报的测试证据（单测/lint/typecheck/e2e 命令、结果、日志路径）与 diff 是否在卡片写范围内；只做必要的轻量静态检查（如 `git diff --check`、`git status`），**不逐卡复跑 e2e、不逐卡重启本地服务**；
   3. 回主工作树 `git merge --ff-only card/<id>`，随即 `git worktree remove` 并 `git branch -d card/<id>`（该卡写范围随即释放）；
   4. 若改动含设计文档/runbook，同步 `umem upsert-doc` 并做 SHA-256 逐字节比对；
-  5. 将卡片移入 `review`：`kb --agent <subagent-name> --agent-type agent review <id>`（单独执行并看板确认；**先移入 `review` 再派 `review` 子代理**，禁止与 `kb done` 同命令或同一时刻）；**review 运行及后续 `CHANGES_REQUESTED`→`fix` 修复/复审期间卡片保持 `review`**，只有 `review` 明确 `PASS` 后才单独执行 `kb done`；
+  5. 将卡片移入 `review`：`kb --agent <subagent-name> --agent-type agent review <id>`（单独执行并看板确认；**先移入 `review` 再派子代理**，禁止与 `kb done` 同命令或同一时刻）；移入 `review` 后由 `orchestrator` **同时**派发静态 `review` 子代理；若本轮 `dev`/`fix` 因模型限制（step 禁止浏览器自动化）未能自跑 e2e，还须**同时**另派允许浏览器自动化的非 step e2e 补跑子代理，并在 `kb note` 记录本轮代码 commit；**review 运行、补跑 e2e 在跑及后续 `CHANGES_REQUESTED`→`fix` 修复/复审期间卡片保持 `review`**；只有当前代码轮次静态 `review` 明确 `PASS` 且（存在补跑时）该轮补跑 e2e 也 `PASS` 后才单独执行 `kb done`，补跑 e2e 在跑期间不得 done；
   6. 累计合入 main 的卡数（以 ff-only 合入 main 计数）：每达到阈值（默认 5 张，项目 spec 可覆盖）或阶段收尾时，按阶段 6 触发批量全局验证（由 `verify` 子代理跑全局 e2e 并留存证据，`orchestrator` 在检查点重启服务做只读冒烟）。
 
-### 阶段 4（`review` 模型子代理）· 独立只读 Code Review（硬门禁）
+### 阶段 4（`review` 模型子代理）· 独立只读 Code Review（静态硬门禁；`PASS` 仅是静态结论）
 
 - 启动显式指定 `review` 环节 `provider`、`model`（及可选 `reasoning_effort`）的 subagent 进行**只读**深度审查：
   - 严禁修改任何文件、严禁 commit、严禁操作 `kb`/`ukb`；
   - **模型浏览器能力约束**：`review` 环节若为 step 系列（如 `step-sys-anthropic/step-5-working`），只做只读静态 code review，**不得运行浏览器自动化/e2e**；需要复跑关键 e2e 时，由 `orchestrator` 另派允许浏览器自动化的非 step 子代理（只读、独立端口/测试库、自清理），不得交给 step 模型；
+  - **`PASS` 仅是当前代码轮次的静态 review 结论**：不代表行为验收或补跑 e2e 已通过；存在补跑 e2e 时，`done` 还必须等同一代码轮次的补跑 e2e `PASS` 并核验证据；
   - 必须通过 `git show <commit>` 与读取真实源码核实，逐条对照设计文档与 `kb show <id>` 验收标准；
   - 以 dev/fix 回报的测试证据（命令、结果、日志路径）为输入，核对验收覆盖；默认不重复运行测试/e2e，但**可按需复跑关键 e2e 断言**（仅限允许浏览器自动化的非 step 模型；独立端口/测试库，只读不改代码/操作 kb，跑完自清理）；从全仓上下文重看本次改动的跨模块影响、契约一致性、隔离/安全与回归风险，提出修改意见（Must Fix 精确到文件行号与复现机理）；
   - 输出固定结构：**总体结论（`PASS` 或 `CHANGES_REQUESTED`）**、**阻断/高危项（Must Fix，精确到文件行号与复现机理）**、**中低危建议**、**验收口径核对表**。
@@ -261,24 +266,25 @@ Tick 是调度提醒与硬门禁，不是额外一轮对话：≤1 分钟、只�
   - **卡片保持 `review` 状态**（不回退 `doing`、不提前 `done`），直到复审给出 `PASS`；
   - 由 `orchestrator` 确认写范围无冲突后开新修复 worktree（`card/<id>-fix`、`card/<id>-fix2`…）；
   - 启动显式指定 `fix` 环节 `provider`、`model`（及可选 `reasoning_effort`）的 subagent，在专属修复 worktree 内逐条修净全部 Must Fix、补齐回归测试并在分支提交（同样遵守禁止碰主工作树、禁止 `git add -A`、禁止操作 `kb`/`ukb`，并同样自己跑完该卡验收所需测试/真实 e2e 并附证据；`fix` 需浏览器 e2e 时同样须为允许浏览器的非 step 模型，step 模型不得跑浏览器/e2e，由 `orchestrator` 另派非 step 子代理并行补跑）；
-  - 修复完成后由 `orchestrator` 按阶段 3 **轻量集成合并**（不逐卡跑 e2e/重启），再优先派发 `review` 复审（复用原复审子代理或同 `review` 环节模型）做针对性复验；
-  - 循环直到 `review` 模型给出明确 **`PASS`**，或触发下方**「超过 3 轮修复阈值的分级收口机制」**。
+  - 修复完成后由 `orchestrator` 按阶段 3 **轻量集成合并**（不逐卡跑 e2e/重启），再优先派发 `review` 复审（复用原复审子代理或同 `review` 环节模型）做针对性复验；**新一轮 fix 合并后必须重新派发受影响 e2e 子代理（与复审并行），旧代码轮次的静态 PASS 与 e2e PASS 均不得沿用**，`done` 需同时满足新轮次静态 review PASS 与新轮次补跑 e2e PASS；
+  - 循环直到 `review` 模型给出明确 **`PASS`** 且（存在补跑时）同轮补跑 e2e `PASS`，或触发下方**「超过 3 轮修复阈值的分级收口机制」**；补跑 e2e 失败必须进入上述 `fix` 闭环，不得忽略；
 - **关键路径卡点（Bottleneck）防阻塞机制**：
   - **贪婪前瞻拆卡**：由「调度循环 B 步 P4」驱动——**只要有空槽（`devFree > 0`）就持续贪婪扫描被阻塞的下游卡片并拆出可独立并行的编码/脚本/单测子卡**，不再设置下限 `min` 作为触发门槛。
   - **主体已完成但陷入 review/fix 拉锯时的提前解耦放行**：若一张阻塞了所有/多数下游的关键路径卡片**主体功能、对外契约接口及主路径测试均已完成并合入**，但在 `review`/`fix` 阶段仅因非接口契约的局部缺陷或边缘边界反复修改而卡住全局流水线时，不必机械等满 3 轮——`orchestrator` 可调整原卡验收边界、将剩余非阻断缺陷拆为独立的 `[follow-up #<原卡id>]` 卡片（记录精确文件行号、复现机理与验收标准，不阻塞下游），随后放行原卡 `kb done` 立即解锁下游并发。
 - **超过 3 轮修复阈值的分级收口机制（防边缘问题无限阻塞主线）**：
+  - **前置**：补跑 e2e 未完成/未通过本身不得作为收口放行理由；分级收口仅适用于静态 review 与补跑 e2e 门禁均已完成的残余小问题，放行说明须诚实记录残余 e2e 失败项并写入 follow-up 卡。
   - 当同一张卡连续 3 轮 `review`/`fix` 修复仍返回 `CHANGES_REQUESTED` 时，`orchestrator` 评估剩余 Must Fix 的严重程度与影响面，按两档处理：
     1. **残余问题大（核心架构/安全漏洞/数据损坏/明确阻断下游主路径）**：向用户说明并将 `fix` 显式升级为本机已授权的更强大模型（如 Opus / Gemini / GPT 旗舰，经 `list_subagent_models` 校验）追加 **1 次**强力修复与复审；若升级模型再试 1 次仍无法收敛，且核心验收与主路径测试已通过、不致破坏系统安全，则转入第 2 档收口（若属致命安全/不可运行阻断则停下请示）。
     2. **残余问题小/边缘（如低频边界场景、单机测试特例、不影响主路径交付）或强模型再试 1 次仍未收敛**：不再无限死循环阻塞主线；在向用户清晰记录残余问题与取舍依据的前提下，直接放行 `kb done <id>` 解锁下游，并**必须同步创建一张 `follow-up` 卡片**（标题注明 `[follow-up #<原卡id>]`，`priority: low`，放在同 `project` 下且不阻塞当前主线伞卡收口），body 精确写明遗留文件路径、行号、复现机理与验收标准，并在 `umem write-log` 中记录放行与 follow-up 卡号。
 - **若 `PASS`（或经分级收口放行）**：
-  - 确认卡片当前处于 `review` 状态且本轮 review 结论为 `PASS`，再**单独**执行 `kb done <id>`（禁止把 `kb review` 与 `kb done` 写在同一条命令或同一时刻）；
+  - 确认卡片当前处于 `review` 状态、**当前代码轮次**的静态 review 结论为 `PASS`；若存在补跑 e2e，还须确认同一代码轮次补跑 e2e 为 `PASS` 且已核验其证据（命令、passed/failed/flaky/skipped、耗时、日志路径、证据目录已写入 `kb note` / `umem`）；补跑 e2e 在跑、未通过或证据缺失时不得 `kb done`；全部满足后再**单独**执行 `kb done <id>`（禁止把 `kb review` 与 `kb done` 写在同一条命令或同一时刻）；
   - 若所属 umbrella（同属当前目标 `project`）的全部子卡均已 `done`：由 orchestrator 核验 umbrella body 的整伞验收条件（结合子卡 review 结论、notes、测试/证据），**满足则直接 `kb done <umbrella_id>`**；不要仅因 umbrella 的 `assignee` 是人工、`reviewer` 为空或“done 属于 reviewer”就停在 `review`/等待人工验收。只有整伞验收确实需要用户/部署/上游判断（如 staging 实测、外部审批、上线操作）且尚未满足时，才保留在 `review` 并在汇报中逐条列出未满足条件；用户明确要求人工验收的除外。
   - 用 `umem write-log` 记录里程碑日志（锁定 `project`、生效四环节模型、commit SHA、改动文件、验证与复审结论；若为超限放行则附 follow-up 卡号）；
   - 立即触发「调度循环 B 步」检查是否有因本卡完成而解锁的下游卡片，有空槽即补位。
 
 ### 阶段 6（`verify` 子代理，每 N 张卡）· 批量全局 e2e 回归
 
-- **触发**：每累计 5 张卡合入 main（默认，可由项目 spec 或用户指示覆盖 N）或阶段收尾前；用最新 `main` 建集成 worktree（`git worktree add`，不改产品代码），指派显式 `provider`/`model` 的 `verify` 子代理（必须是允许浏览器自动化的非 step 模型，可用已授权的 dev 同款模型）。
+- **触发**：每累计 5 张卡合入 main（默认，可由项目 spec 或用户指示覆盖 N；每张卡只计首次 ff-only 合入，后续 fix 合入不重复计数）或阶段收尾前；用最新 `main` 建集成 worktree（`git worktree add`，不改产品代码），指派显式 `provider`/`model` 的 `verify` 子代理（必须是允许浏览器自动化的非 step 模型，可用已授权的 dev 同款模型）。启动前暂停新的 e2e 派发（含 dev/fix 自测 e2e），已在跑的 dev/fix e2e 先排空或排队后再启动 verify，避免端口/负载冲突。
 - **职责与证据**：只跑测试/探针与取证，不改产品代码、不合并 main、不操作 kb；按项目定义的全局 e2e 清单运行（desktop+mobile），使用独立端口/测试库，记录命令、passed/failed/flaky/skipped、耗时与日志/证据目录路径（如 `<parent>/cf-kbloop-verify-batchN-evidence/FINAL-REPORT.md`），由 `orchestrator` 把批次结果与证据路径写入 `kb note` / `umem`；跑完清理自己创建的测试会话/测试栈/临时数据。
 - **检查点（`orchestrator`）**：`verify` 结束后，`orchestrator` 重启本地服务并做只读冒烟（API readyz / Web 关键页面 / 迁移 head 等按项目约定）；失败则按归因拆 `[follow-up #<相关卡>]` 卡或把相关卡移回 `fix` 队列/开 fix worktree，并在修复后重跑全局验证；通过后继续下一批。
 - **例外**：若项目 spec 或用户当次明确要求「每卡必须真机/全局 e2e」，按其要求执行。
@@ -294,15 +300,15 @@ Tick 是调度提醒与硬门禁，不是额外一轮对话：≤1 分钟、只�
   - 剩余卡片均需跨仓库新建闭源/外部仓库、跨 `project` 操作或外部人工审批；
   - 同一张卡在超过 3 轮阈值并经更强模型追加 1 次尝试后，仍存在**高危致命阻断（如不可运行、主路径功能损坏、重大安全/数据丢失漏洞）**无法安全放行（暂停该卡并展示分歧点请拍板，不影响其他无依赖卡片继续推进；若全场仅剩该类卡则停下请示）；
   - 遇到不可绕过的环境/权限阻塞。
-- **绝不允许**：未锁定单一 `project` 就扫描/操作全局看板、跨 `project` 认领或修改卡片、有空槽和就绪卡却干等整批其他卡结束、超出并发上限 `max`（或运行时上限 `8`）、跳过 `review` 直接 `kb done`、把 `kb review` 与 `kb done` 写在同一条命令或同一时刻（review 必须保持到 review 子代理给出 `PASS` 后再单独 done）、让 step 系列模型运行浏览器自动化/e2e（或在需要 e2e 自测时为其选 step 模型而不另派非 step 子代理）、在模型不可用时静默降级、在主工作树直接改代码、使用 `git add -A`、在用户库留测试脏数据、或在未获许可时静默删已有目录/数据。
+- **绝不允许**：未锁定单一 `project` 就扫描/操作全局看板、跨 `project` 认领或修改卡片、有空槽和就绪卡却干等整批其他卡结束、超出并发上限 `max`（或运行时上限 `8`）、跳过 `review` 直接 `kb done`、把 `kb review` 与 `kb done` 写在同一条命令或同一时刻（review 必须保持到 review 子代理给出 `PASS` 后再单独 done）、**存在补跑 e2e 时在其未完成/未通过就 `kb done`、补跑 e2e 失败后不进入 `fix`、fix 合并后复用旧轮次 e2e 证据**、让 step 系列模型运行浏览器自动化/e2e（或在需要 e2e 自测时为其选 step 模型而不另派非 step 子代理）、在模型不可用时静默降级、在主工作树直接改代码、使用 `git add -A`、在用户库留测试脏数据、或在未获许可时静默删已有目录/数据。
 
 ---
 
 ## 反馈链路实测对比（2026-12-31，civil-forest）
 
-**新流程落地要点**：`dev`/`fix`（允许浏览器的非 step 模型，如 `deepseek-official/deepseek-flash`）在自己的 worktree 里跑完单测/lint/typecheck 与该卡真实 e2e（desktop+mobile、独立端口/测试库、自清理）；`orchestrator` 只做 rebase、ff-only 合并、清理 worktree、状态流转与 `kb note`，不逐卡跑 e2e/重启；`review`（`step-sys-anthropic/step-5-working`）只做只读静态 code review、不跑 e2e/浏览器；每累计 5 张卡由独立 `verify` 子代理在最新 `main` 跑一次批量全局 e2e；状态机为「dev/fix 返回 → 合并+清理 → 移入 `review` → 派 review 子代理 → `PASS` 后单独 `kb done`」，review 运行与 fix 修复/复审期间卡保持 `review`。
+**新流程落地要点**：`dev`/`fix`（允许浏览器的非 step 模型，如 `deepseek-official/deepseek-flash`）在自己的 worktree 里跑完单测/lint/typecheck 与该卡真实 e2e（desktop+mobile、独立端口/测试库、自清理）；`orchestrator` 只做 rebase、ff-only 合并、清理 worktree、状态流转与 `kb note`，不逐卡跑 e2e/重启；`review`（`step-sys-anthropic/step-5-working`）只做只读静态 code review、不跑 e2e/浏览器；每累计 5 张卡由独立 `verify` 子代理在最新 `main` 跑一次批量全局 e2e；状态机为「dev/fix 返回 → 合并+清理 → 移入 `review` → 同时派 review 子代理（补跑场景另派非 step e2e 子代理并行）→ 当前轮次静态 `PASS` 且（存在补跑时）同轮 e2e `PASS` 后单独 `kb done`」，review 运行、补跑 e2e 在跑与 fix 修复/复审期间卡保持 `review`。
 
-数据来源：civil-forest 看板 `kb show` history 时间戳（UTC，下表换算为时长）、卡片 notes 的 lead 集成验收记录、证据目录 `/Users/jyxc-dz-0101035/yard/cf-kbloop-{4317,4312,4294}-evidence/`、`/Users/jyxc-dz-0101035/yard/cf-kbloop-verify-batch2-evidence/FINAL-REPORT-verify-batch2.md`。均为同一天（2026-12-31）可核对的数字；卡规模/难度不同，非受控对照，仅作量级参照。
+数据来源：civil-forest 看板 `kb show` history 时间戳（UTC，下表换算为时长）、卡片 notes 的 lead 集成验收记录、证据目录 `/Users/jyxc-dz-0101035/yard/cf-kbloop-{4317,4312,4294}-evidence/`、`/Users/jyxc-dz-0101035/yard/cf-kbloop-verify-batch2-evidence/FINAL-REPORT-verify-batch2.md`；旧流程 #4220「纯 e2e 约 1h」取自其卡片 body（非本次重测）。均为同一天（2026-12-31）可核对的数字；卡规模/难度不同，非受控对照，仅作量级参照。
 
 | 指标                      | 旧流程 #4220（step dev，e2e 后置）                                  | 新流程 #4317（test）                                                                                                                                                              | 新流程 #4312（test）                                                                                   | 新流程 #4294（follow-up）                                            |
 | :------------------------ | :------------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
@@ -313,7 +319,7 @@ Tick 是调度提醒与硬门禁，不是额外一轮对话：≤1 分钟、只�
 | review 轮次               | 4（3 CHANGES_REQUESTED + 1 PASS）                                   | 1（PASS，静态）                                                                                                                                                                   | 2（初审+复审，均 PASS）                                                                                | 1（PASS，静态）                                                      |
 | e2e 安排与等待            | step 禁浏览器，须另派非 step 子代理且排在 review 之后；纯 e2e 约 1h | dev 自跑：基线 2 failed（desktop 35.3s / mobile 32.4s）→ 修复后 2 passed（desktop 31.3s / mobile 17.9s）→ 全 spec 87 passed / 1 skipped（4.0m）→ 2 workers 39.5s；review 不跑 e2e | dev 自跑：受影响批量 73 passed / 2 failed（flake 单跑 13.3s）；unit 24 files / 219 passed；review 静态 | dev 自跑：组合框 grep desktop+mobile 10 passed（26.2s）；review 静态 |
 
-- **周期结论**：可核对的 test 卡 claim → done 为 14m38s（#4317）与 26m52s（#4312），旧流程 #4220 为 3h46m12s；缩短的是「e2e 串在 review 之后」的等待与 review/fix 往返，e2e 本身耗时仍在（前移到 dev 自测内）。#4294 7m04s 为同日 follow-up 小卡，卡规模不同，仅列作参照。
-- **e2e 等待结论**：新流程 review → done 为 1m09s / 42s，review 轮次由 4 降到 1–2，且含 e2e 的验证在合并前由 dev 完成，不再出现「review PASS 后等非 step e2e」的串行段。
+- **周期结论**：可核对的 test 卡 claim → done 为 14m38s（#4317）与 26m52s（#4312），旧流程 #4220 为 3h46m12s；可观察差异集中在「e2e 串在 review 之后」的等待与 review/fix 往返的减少，e2e 本身耗时仍在（前移到 dev 自测内）。样本卡规模/难度不同、非受控对照，不能据此归因因果。#4294 7m04s 为同日 follow-up 小卡，卡规模不同，仅列作参照。
+- **e2e 等待结论**：新流程 review → done 为 1m09s / 42s，review 轮次由 4 降到 1–2，且含 e2e 的验证在合并前由 dev 完成，不再出现「review PASS 后等非 step e2e」的串行段；补跑场景下补跑 e2e 与静态 review 并行，但 `kb done` 仍须等当前代码轮次的补跑 e2e `PASS`。
 - **状态机实测缺口**：同步看板时间戳，#4294（0.33s）、#4297（0.40s）、#4300（0.55s）、#4288（0.62s）、#4299（0.56s）的 `review` 与 `done` 同刻发生，说明「先 review 再派 review 子代理、PASS 后单独 done」此前未严格执行；本文件已把该顺序与「禁止 `kb review` 与 `kb done` 同命令/同一时刻」升为硬约束，后续卡按此执行（#4295 review 停留 11m34s、#4312 42s、#4317 1m09s 可作为停留逐步恢复的参照）。
 - **批量 verify 实测**：verify-batch2（2026-12-31 16:14–16:30，main `11e2ae1a`，2 分片独立端口）覆盖 8 个重点 spec、192 选中用例：188 passed / 3 failed / 1 skipped，总耗时 711.0s；3 failed = 2 条已知基线（#4278 修复中）+ 1 条并行负载超时 flake（单跑 18.4s 通过），未发现新回归；报告与日志见证据目录。

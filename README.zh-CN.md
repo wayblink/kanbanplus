@@ -29,7 +29,7 @@
 ## 核心特性
 
 - **一块看板，多个入口。** `kb` 命令行（同时提供 `kanbanplus`）、DeepSeek Harness 里的 `/kb` 命令与原生工具、**KanbanPlus** 侧边栏、Claude Code / Codex / Pi / opencode 的 MCP 或原生接入，以及 Web UI 背后的 HTTP/SSE API，全部走同一套事件溯源引擎（`packages/core`），绝不出现两套状态解释。
-- **多模型持续并发流水线（`/kb-loop`）。** 严格锁定单个 `project`（绝不做全局扫板）；启动时弹出交互选项确认各环节模型（`orchestrator`、`dev`、`fix`、`review`）与整体 subagent 并发窗口（如 `2–6`，含预留审查槽位）；空出槽位立刻按 `review → fix → dev` 补位，每张卡在独立 `git worktree` 开发并通过独立模型只读审查 `PASS` 才能 `kb done`。详见 **[`/kb-loop` 实战指南](docs/kb-loop.md)**。
+- **多模型持续并发流水线（`/kb-loop`）。** 严格锁定单个 `project`（绝不做全局扫板）；启动时弹出交互选项确认各环节模型（`orchestrator`、`dev`、`fix`、`review`）与整体 subagent 并发窗口（如 `2–6`，含预留审查槽位）；空出槽位立刻按 `review → fix → dev` 补位，每张卡在独立 `git worktree` 开发并通过独立模型只读审查 `PASS` 才能 `kb done`（存在补跑 e2e 时还须同轮补跑 e2e `PASS`）。详见 **[`/kb-loop` 实战指南](docs/kb-loop.md)**。
 - **事件溯源存储。** 每次写操作都是一条追加事件，看板状态、审计日志和周期统计全部由事件日志推导；卡片 ID 与事件 ID 各自独立递增。默认 SQLite，一行参数切换 JSONL、内存或 Postgres。
 - **严谨的交接语义。** 五个状态（`someday`、`todo`、`doing`、`review`、`done`）、三级优先级（`high`/`normal`/`low`）、任意深度的伞卡父子层级（两端状态联动）、独立的上游/下游阻塞依赖，以及可在 Web UI 内联渲染的本地文档备注。
 - **面向人类的 Web UI 与 Insights。** SSE 实时同步、拖拽流转、完整卡片事件历史、内置双语手册（`#/docs`），以及按本地时区计算的 7/30/90 天吞吐、累计流、周期时间中位数/P85 与滞留卡片定位。
@@ -163,7 +163,7 @@ kb init --for dsh
 1. **严格锁定单个 `<project>`**：绝不无 `--project` 扫描全局看板，也不触碰其他项目的卡片。
 2. **启动交互选配**：自动读取本机配置（`kb doctor` 可查看路径）或仓库 `.kb-loop.json` 中的默认值，在开工前一次性弹出选项让你确认 `orchestrator`、`dev`、`fix`、`review` 各环节模型与整体 subagent 并发窗口（如 `2–6`、预留审查槽位；加 `--yes` 可跳过确认）。
 3. **滑动窗口即时补位**：任意子代理一完成空出槽位，立刻按 `P1 Review → P2 Fix → P3 就绪 Dev` 补位认领下一张无写冲突卡片，彻底消除慢卡拖垮整批的屏障。
-4. **独立只读 Review 硬门禁**：每张卡在独立 `git worktree` 开发并自测（含真实 e2e），由中枢轻量集成合并后移入 `review`、交给独立模型只读审查；review 运行与 fix 修复期间卡保持 `review`，直到 `PASS` 才单独执行 `kb done`（step 系列只做静态审查、不跑 e2e）。
+4. **独立只读 Review 硬门禁**：每张卡在独立 `git worktree` 开发并自测（含真实 e2e），由中枢轻量集成合并后移入 `review`、交给独立模型只读审查；review 运行、补跑 e2e 在跑与 fix 修复期间卡保持 `review`，直到当前代码轮次静态 `PASS` 且（存在补跑时）同轮补跑 e2e `PASS` 才单独执行 `kb done`（step 系列只做静态审查、不跑 e2e，补跑 e2e 由另派的非 step 子代理执行）。
 
 本机配置里可以预置一组默认模型与并发：
 
