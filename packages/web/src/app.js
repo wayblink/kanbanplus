@@ -510,11 +510,11 @@ function liveModelsOf(live) {
 }
 
 const LIVE_TONE_COLORS = {
-  runtime: "#34d399",
-  board: "#94a3b8",
-  stale: "#fbbf24",
-  pending: "#38bdf8",
-  empty: "#64748b",
+  runtime: "var(--ck-green)",
+  board: "var(--ck-muted)",
+  stale: "var(--ck-amber)",
+  pending: "var(--ck-sky)",
+  empty: "var(--ck-faint)",
 };
 
 function timestampOf(value) {
@@ -1739,12 +1739,38 @@ export const LANGUAGES = [
   { code: "zh", label: "中文" },
 ];
 
+export const THEME_MODES = ["system", "light", "dark"];
+export const THEME_STORAGE_KEY = "using-kanban.theme";
+
+/** Unknown or missing stored preferences fall back to following the system. */
+export function normaliseThemeMode(value) {
+  return THEME_MODES.includes(value) ? value : "system";
+}
+
+/** Follow system → light → dark → follow system. */
+export function nextThemeMode(mode) {
+  const index = THEME_MODES.indexOf(normaliseThemeMode(mode));
+  return THEME_MODES[(index + 1) % THEME_MODES.length];
+}
+
+/** The concrete scheme painted for a mode under the current system setting. */
+export function resolveTheme(mode, systemDark) {
+  const resolved = normaliseThemeMode(mode);
+  return resolved === "dark" || (resolved === "system" && systemDark)
+    ? "dark"
+    : "light";
+}
+
 export const I18N = {
   en: {
     "nav.docs": "Docs",
     "nav.board": "Board",
     "nav.insights": "Insights",
     "nav.events": "Events",
+    "theme.mode.system": "System",
+    "theme.mode.light": "Light",
+    "theme.mode.dark": "Dark",
+    "theme.toggle": "Theme — click to switch",
     "insights.title": "Insights",
     "insights.lead":
       "Where the work is going. The Events page is the per-event record.",
@@ -2073,6 +2099,10 @@ export const I18N = {
     "nav.board": "看板",
     "nav.insights": "洞察",
     "nav.events": "事件",
+    "theme.mode.system": "跟随系统",
+    "theme.mode.light": "浅色",
+    "theme.mode.dark": "深色",
+    "theme.toggle": "主题 — 点击切换",
     "insights.title": "洞察",
     "insights.lead": "工作往哪儿走。逐条流水在「事件」页。",
     "insights.window": "时间范围",
@@ -3122,7 +3152,7 @@ export const MODEL_LOGOS = {
   deepseek:
     '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19.8 9.2c-.8-.3-1.8-.1-2.5.4-.7-2.6-3-4.6-6-4.6-3.7 0-6.5 2.9-6.5 6.6 0 3.7 2.8 6.4 6.9 6.4 3.4 0 6.2-1.9 7.3-4.7.9-.3 1.8-1 2.2-2 .3-.8-.5-1.7-1.4-2.1Z" fill="#4d6bfe"/><circle cx="10.2" cy="10.6" r="1.35" fill="#fff"/><path d="M6.2 13.8c1.3 1.4 3.3 2 5.4 1.6" stroke="#93c5fd" stroke-width="1.4" stroke-linecap="round"/></svg>',
   step: '<svg width="15" height="15" viewBox="0 0 24 24" fill="#00A9FF" fill-rule="evenodd" aria-hidden="true"><path d="M12 0C5.372 0 0 5.372 0 12s5.372 12 12 12 12-5.372 12-12S18.628 0 12 0zM8.762 19.614H4.376v-4.386h4.386v4.386zm5.423 0H9.798v-4.386h4.387v4.386zm0-5.42H9.798V9.81h4.387v4.386zm0-5.418H9.798V4.39h4.387v4.386zm5.422-.004h-4.386V4.386h4.386v4.386z"/></svg>',
-  gpt: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.2v5.2M19.6 7.6l-4.5 2.6M19.6 16.4l-4.5-2.6M12 20.8v-5.2M4.4 16.4l4.5-2.6M4.4 7.6l4.5 2.6"/><circle cx="12" cy="12" r="8.6" stroke-dasharray="6 4" opacity="0.65"/></svg>',
+  gpt: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.2v5.2M19.6 7.6l-4.5 2.6M19.6 16.4l-4.5-2.6M12 20.8v-5.2M4.4 16.4l4.5-2.6M4.4 7.6l4.5 2.6"/><circle cx="12" cy="12" r="8.6" stroke-dasharray="6 4" opacity="0.65"/></svg>',
   claude:
     '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg>',
   other:
@@ -3140,6 +3170,11 @@ if (typeof document !== "undefined" && typeof window !== "undefined") {
 function startApp() {
   const TOKEN = new URLSearchParams(window.location.search).get("token") ?? "";
   const LANG_KEY = "using-kanban.lang";
+  const THEME_KEY = THEME_STORAGE_KEY;
+  const prefersDark =
+    typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-color-scheme: dark)")
+      : { matches: false, addEventListener: null };
   /** How this keyboard labels the submit chord — spelled in the modal's hint. */
   const SUBMIT_KEY = /mac|iphone|ipad/i.test(navigator.userAgent)
     ? "⌘"
@@ -3167,6 +3202,9 @@ function startApp() {
     docBackdrop: document.getElementById("doc-backdrop"),
     docViewer: document.getElementById("doc-viewer"),
     toasts: document.getElementById("toasts"),
+    themeToggle: document.getElementById("theme-toggle"),
+    themeLabel: document.querySelector("#theme-toggle .theme-label"),
+    themeIcon: document.querySelector("#theme-toggle .theme-icon"),
   };
 
   const state = {
@@ -3210,6 +3248,7 @@ function startApp() {
     dragIds: [],
     route: currentRoute(),
     lang: loadLanguage(),
+    themeMode: loadThemeMode(),
     /** EventSource health for the cockpit's freshness badge. */
     liveConnection: "connecting",
     /** Projects in use, for the audit page's filter. Filled by `refresh`. */
@@ -3287,8 +3326,52 @@ function startApp() {
     );
   }
 
+  function loadThemeMode() {
+    try {
+      return normaliseThemeMode(window.localStorage.getItem(THEME_KEY));
+    } catch {
+      return "system";
+    }
+  }
+
+  /** Paint the resolved scheme and relabel the cycle button. */
+  function applyTheme() {
+    const dark = resolveTheme(state.themeMode, prefersDark.matches) === "dark";
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    document.documentElement.dataset.themeMode = state.themeMode;
+    if (els.themeLabel) {
+      els.themeLabel.textContent = t(`theme.mode.${state.themeMode}`);
+    }
+    if (els.themeIcon) {
+      els.themeIcon.textContent =
+        state.themeMode === "system"
+          ? "◐"
+          : state.themeMode === "light"
+            ? "☀"
+            : "☾";
+    }
+    if (els.themeToggle) {
+      const label = `${t("theme.toggle")}: ${t(`theme.mode.${state.themeMode}`)}`;
+      els.themeToggle.setAttribute("aria-label", label);
+      els.themeToggle.title = label;
+    }
+  }
+
+  function setThemeMode(mode) {
+    if (!THEME_MODES.includes(mode)) return;
+    state.themeMode = mode;
+    try {
+      if (mode === "system") window.localStorage.removeItem(THEME_KEY);
+      else window.localStorage.setItem(THEME_KEY, mode);
+    } catch {
+      // A blocked storage API must not make the theme control unusable.
+    }
+    applyTheme();
+  }
+
   function applyLanguage() {
     document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+    applyTheme();
 
     // static markup that is not re-rendered per route
     els.filterQ.placeholder = t("controls.filterPlaceholder");
@@ -6412,10 +6495,14 @@ function startApp() {
   }
 
   const SCATTER_ACTIONS = [
-    { key: "claim", labelKey: "insights.actionClaim", color: "#38bdf8" },
-    { key: "review", labelKey: "insights.actionReview", color: "#a78bfa" },
-    { key: "done", labelKey: "insights.actionDone", color: "#34d399" },
-    { key: "move", labelKey: "insights.actionMove", color: "#fbbf24" },
+    { key: "claim", labelKey: "insights.actionClaim", color: "var(--ck-sky)" },
+    {
+      key: "review",
+      labelKey: "insights.actionReview",
+      color: "var(--ck-violet)",
+    },
+    { key: "done", labelKey: "insights.actionDone", color: "var(--ck-green)" },
+    { key: "move", labelKey: "insights.actionMove", color: "var(--ck-amber)" },
   ];
 
   function insightsLiveModel(data) {
@@ -6489,7 +6576,8 @@ function startApp() {
     const row1 = insightEl("div", "cockpit-row-block cockpit-live-row");
     const tag1 = insightEl("div", `cockpit-row-tag tone-${liveView.tone}`);
     const dot1 = insightEl("i");
-    dot1.style.background = LIVE_TONE_COLORS[liveView.tone] ?? "#94a3b8";
+    dot1.style.background =
+      LIVE_TONE_COLORS[liveView.tone] ?? "var(--ck-muted)";
     tag1.append(dot1, document.createTextNode(liveCopy.rowTag));
     const liveGrid = insightEl("div", "cockpit-row-live");
 
@@ -6626,7 +6714,7 @@ function startApp() {
     const row2 = insightEl("div", "cockpit-row-block");
     const tag2 = insightEl("div", "cockpit-row-tag");
     const dot2 = insightEl("i");
-    dot2.style.background = "#38bdf8";
+    dot2.style.background = "var(--ck-sky)";
     tag2.append(dot2, document.createTextNode(t("insights.row24h")));
     const row24 = insightEl("div", "cockpit-row-24h");
     const delta = pulse.done - pulse.previous.done;
@@ -6910,7 +6998,7 @@ function startApp() {
       btn.title = t("insights.pulseRuntimeHint");
       btn.setAttribute("aria-pressed", hiddenRuntime ? "false" : "true");
       const swatch = insightEl("i", "scatter-runtime-swatch");
-      swatch.style.background = "#f472b6";
+      swatch.style.background = "var(--ck-pink)";
       btn.append(swatch, document.createTextNode(t("insights.pulseRuntime")));
       btn.addEventListener("click", () => {
         if (state.insights.hiddenActions.has(runtimeKey)) {
@@ -7013,7 +7101,7 @@ function startApp() {
     // Subtle baseline density wave
     const defs = document.createElementNS(ns, "defs");
     defs.innerHTML =
-      '<linearGradient id="kp-dens" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22"/><stop offset="100%" stop-color="#38bdf8" stop-opacity="0.01"/></linearGradient>';
+      '<linearGradient id="kp-dens" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style="stop-color:var(--ck-sky)" stop-opacity="0.22"/><stop offset="100%" style="stop-color:var(--ck-sky)" stop-opacity="0.01"/></linearGradient>';
     svg.append(defs);
 
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -7203,7 +7291,7 @@ function startApp() {
     };
 
     for (const p of placed) {
-      const color = colorByAction[p.item.action] ?? "#fbbf24";
+      const color = colorByAction[p.item.action] ?? "var(--ck-amber)";
       const g = document.createElementNS(ns, "g");
       g.setAttribute("class", "scatter-dot");
       g.dataset.action = p.item.action;
@@ -7211,13 +7299,13 @@ function startApp() {
       halo.setAttribute("cx", p.cx.toFixed(1));
       halo.setAttribute("cy", p.cy.toFixed(1));
       halo.setAttribute("r", "8.2");
-      halo.setAttribute("fill", color);
+      halo.style.fill = color;
       halo.setAttribute("opacity", "0.14");
       const core = document.createElementNS(ns, "circle");
       core.setAttribute("cx", p.cx.toFixed(1));
       core.setAttribute("cy", p.cy.toFixed(1));
       core.setAttribute("r", "4.4");
-      core.setAttribute("fill", color);
+      core.style.fill = color;
       core.setAttribute("class", "scatter-core");
       const nativeTitle = document.createElementNS(ns, "title");
       nativeTitle.textContent = `#${p.item.cardId} ${p.item.title} (${p.item.from} → ${p.item.to})`;
@@ -8315,6 +8403,17 @@ function startApp() {
   for (const button of document.querySelectorAll(".lang-option")) {
     button.addEventListener("click", () => setLanguage(button.dataset.lang));
   }
+  els.themeToggle?.addEventListener("click", () =>
+    setThemeMode(nextThemeMode(state.themeMode)),
+  );
+  if (typeof prefersDark.addEventListener === "function") {
+    prefersDark.addEventListener("change", () => applyTheme());
+  }
+  window.addEventListener("storage", (event) => {
+    if (event.key !== THEME_KEY) return;
+    state.themeMode = normaliseThemeMode(event.newValue);
+    applyTheme();
+  });
   els.modalBackdrop.addEventListener("click", closeModal);
   els.docBackdrop.addEventListener("click", closeDoc);
   // Auto-sized audit pages follow the window; a fixed choice ignores it.

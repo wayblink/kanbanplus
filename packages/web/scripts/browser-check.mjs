@@ -1637,6 +1637,46 @@ async function main() {
       `done=${insights.pulseDone} · ${insights.pulseDots} scatter dots · ${insights.legendPills} legend pills · ${insights.bottomPanels} bottom panels · state=${insights.liveState} · title="${insights.liveTitle}" · source="${insights.sourceChip}"`,
     ]);
 
+    // Theme: the cockpit follows the page's own palette in both schemes, and
+    // the header switch cycles follow-system → light → dark → follow-system.
+    const readTheme = async () =>
+      JSON.parse(
+        await cdp.evaluate(`JSON.stringify({
+          mode: document.documentElement.dataset.themeMode,
+          theme: document.documentElement.dataset.theme,
+          stored: localStorage.getItem("using-kanban.theme"),
+          bodyText: getComputedStyle(document.body).color,
+          cockpitText: getComputedStyle(document.querySelector(".cockpit")).color,
+          cockpitBg: getComputedStyle(document.querySelector(".cockpit")).backgroundImage,
+          bodyBg: getComputedStyle(document.body).backgroundColor,
+        })`),
+      );
+    const themeInitial = await readTheme();
+    await cdp.clickCenter("#theme-toggle");
+    const themeLight = await readTheme();
+    await cdp.clickCenter("#theme-toggle");
+    const themeDark = await readTheme();
+    await cdp.clickCenter("#theme-toggle");
+    const themeSystem = await readTheme();
+    report.push([
+      "the web theme cycles follow-system → light → dark and keeps the cockpit on the page palette",
+      themeInitial.mode === "system" &&
+        themeLight.mode === "light" &&
+        themeLight.theme === "light" &&
+        themeLight.stored === "light" &&
+        themeDark.mode === "dark" &&
+        themeDark.theme === "dark" &&
+        themeDark.stored === "dark" &&
+        themeSystem.mode === "system" &&
+        themeSystem.stored === null &&
+        themeLight.cockpitText === themeLight.bodyText &&
+        themeDark.cockpitText === themeDark.bodyText &&
+        themeLight.cockpitBg !== themeDark.cockpitBg &&
+        themeDark.bodyBg === "rgb(20, 22, 29)" &&
+        themeLight.bodyBg === "rgb(241, 242, 246)",
+      `initial=${themeInitial.mode}/${themeInitial.theme} · cycle=${themeLight.mode}→${themeDark.mode}→${themeSystem.mode} · light text ${themeLight.cockpitText}/${themeLight.bodyText} · dark text ${themeDark.cockpitText}/${themeDark.bodyText} · dark body ${themeDark.bodyBg}`,
+    ]);
+
     // A scatter dot is a card link too: its open records Insights as the
     // origin on the card's own history entry. Back clears the live page
     // state, and Forward re-enters the card without openCard(); the entry's

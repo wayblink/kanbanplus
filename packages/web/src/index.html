@@ -4,6 +4,24 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>KanbanPlus</title>
+    <script>
+      // Resolve the theme before the first paint so a saved choice or the
+      // system preference never flashes the other scheme.
+      (function () {
+        var mode = null;
+        try {
+          mode = localStorage.getItem("using-kanban.theme");
+        } catch (error) {
+          mode = null;
+        }
+        var dark =
+          mode === "dark" ||
+          (mode !== "light" &&
+            window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+      })();
+    </script>
     <link rel="stylesheet" href="./style.css" />
     <link
       rel="icon"
@@ -27,6 +45,16 @@
       </nav>
 
       <div class="topbar-right">
+        <button
+          id="theme-toggle"
+          class="theme-toggle"
+          type="button"
+          aria-label="Theme"
+          title="Theme"
+        >
+          <span class="theme-icon" aria-hidden="true">◐</span>
+          <span class="theme-label">System</span>
+        </button>
         <span class="version" title="KanbanPlus version">v0.1</span>
         <div class="lang-switch" role="group" aria-label="language">
           <button type="button" class="lang-option" data-lang="en">EN</button>

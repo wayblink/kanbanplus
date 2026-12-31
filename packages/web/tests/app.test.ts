@@ -40,6 +40,8 @@ import {
   mergeEvents,
   movingAverage,
   niceMax,
+  nextThemeMode,
+  normaliseThemeMode,
   normaliseDocPath,
   parseActor,
   polylinePath,
@@ -47,6 +49,7 @@ import {
   pulseAxisEndShowsNow,
   quietInsightsRefreshIsRedundant,
   resolveDocRef,
+  resolveTheme,
   runtimeSeriesChart,
   runtimeSeriesNotice,
   runtimeSeriesSegments,
@@ -2110,5 +2113,38 @@ describe("runtime series payloads", () => {
       "No runtime telemetry in this range",
     );
     expect(I18N.zh["insights.pulseRuntimeEmpty"]).toBe("所选范围无运行时遥测");
+  });
+});
+
+describe("web theme modes", () => {
+  it("defaults to following the system for missing or unknown stored values", () => {
+    expect(normaliseThemeMode(null)).toBe("system");
+    expect(normaliseThemeMode(undefined)).toBe("system");
+    expect(normaliseThemeMode("sepia")).toBe("system");
+    expect(normaliseThemeMode("light")).toBe("light");
+    expect(normaliseThemeMode("dark")).toBe("dark");
+  });
+
+  it("cycles follow-system → light → dark and back", () => {
+    expect(nextThemeMode("system")).toBe("light");
+    expect(nextThemeMode("light")).toBe("dark");
+    expect(nextThemeMode("dark")).toBe("system");
+    expect(nextThemeMode("bogus")).toBe("light");
+  });
+
+  it("resolves explicit modes and follows the system only in system mode", () => {
+    expect(resolveTheme("system", true)).toBe("dark");
+    expect(resolveTheme("system", false)).toBe("light");
+    expect(resolveTheme("light", true)).toBe("light");
+    expect(resolveTheme("dark", false)).toBe("dark");
+  });
+
+  it("has theme labels in both languages", () => {
+    for (const language of LANGUAGES) {
+      for (const mode of ["system", "light", "dark"]) {
+        expect(I18N[language.code][`theme.mode.${mode}`]).toBeTruthy();
+      }
+      expect(I18N[language.code]["theme.toggle"]).toBeTruthy();
+    }
   });
 });
