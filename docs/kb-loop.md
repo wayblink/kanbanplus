@@ -119,6 +119,12 @@ At startup, `/kb-loop` automatically:
 
 Whenever any subagent completes, the orchestrator runs two immediate steps:
 
+### Mandatory lightweight scheduling tick
+
+On every wakeup (subagent completion, user message), before any long operation (>30s command/e2e/build), and before ending a turn/idle, the orchestrator runs a ≤1-minute tick: refresh `kb board --project <p> --brief`, compute the slot numbers below, dispatch every ready conflict-free card immediately, then record one line: `tick @time: running=x/max free=y protected=z dispatched=[...] / skipped=[card:reason...]`. It never skips a tick, never idles a free slot while a ready card exists, and never blocks the whole loop for one resource-heavy card (only that card waits).
+
+**Slot rules (conditional review reservation).** `running_total = dev + fix + review`; `free = max - running_total`; `protected = reserveReview` only when no review/fix is running AND (a review/fix queue exists or some dev is running); otherwise `protected = 0`; `devFree = max(0, free - protected)`. Example: `max=6, reserveReview=1` with 4 dev + 1 review running → `free=1, protected=0, devFree=1` → dispatch one more dev (5 dev + 1 review = 6). The reserve is only kept when no review/fix occupies a slot yet.
+
 1. **Harvest**:
    - `dev` / `fix` finished → tests (unit/lint/typecheck and the card's real e2e) were already run by the subagent inside its own worktree with evidence; the orchestrator does the lightweight integration only — `git rebase main`, `git merge --ff-only`, remove the temporary worktree, move card to `review`. It does **not** re-run e2e or restart local services per card.
    - `review` returned **`PASS`** → `kb done <id>`, check umbrella completion, log milestone, immediately unlock downstream `blocked-by` cards.

@@ -149,11 +149,21 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
 
 ## 持续槽位调度循环（Sliding Window Scheduler）
 
-用**事件唤醒 + 即时补位**取代“等一整批全做完再开下一轮”的屏障模式。每次启动或收到任意子代理完成通知时，`orchestrator` 按以下 3 步驱动流水线：
+用**事件唤醒 + 即时补位**取代“等一整批全做完再开下一轮”的屏障模式。每次启动或收到任意子代理完成通知时，`orchestrator` 按以下流程驱动流水线；**每个唤醒事件处理完收割、每个长耗时操作（>30s 的命令/e2e/构建等）启动前、以及结束本轮/进入空闲前，都必须执行一次第 0 步的强制轻量 tick**：
+
+### 0. 强制轻量调度 Tick（每个唤醒事件 / 长操作前 / 结束本轮前必跑）
+
+Tick 是调度提醒与硬门禁，不是额外一轮对话：≤1 分钟、只读看板+算槽位+必要时派发，**不跑 e2e、不合并、不重启服务、不等待**。
+
+1. 一条命令刷新看板：`kb board --project <p> [--subproject <s>] --brief`（必要时 `kb show <id>` 少量）。禁止只凭记忆。
+2. 按下方 B·P3 的槽位公式计算 `running_total / free / running_dev_fix / running_review_fix / protected / devFree`（在跑子代理数以本轮实际活跃的 dev/fix/review 为准）。
+3. 按 P1 review → P2 fix → P3 dev → P4 前瞻拆卡立即补齐：`devFree > 0` 且清单中有就绪且无硬阻塞/无写范围冲突的 todo → **同一轮内立刻开 worktree、认领并派发**，直到 `devFree == 0` 或每张剩余卡都有具体不可派原因（blockedBy 未 done / 人工边界 / 写范围冲突文件 / 资源池满）。
+4. 记录一行 tick 结果：`tick @时间：running=x/max free=y protected=z 派发=[卡号...] / 未派原因=[卡号:原因...]`。
+5. **硬约束**：不得只收割不补位；不得用「等 review 结论」「怕资源紧张」「test 保底已满足/不满足」「先做别的事」当理由跳过 tick 或空转槽位——资源冲突只能阻塞对应卡/让该卡排队，不得让其它可派卡空转。
 
 ### A. 唤醒即收割（处理刚返回的单个或多个子代理）
 
-- **若返回的是 `dev` 或 `fix` 子代理**：立刻按单卡生命周期「阶段 3」完成该卡的 rebase、`ff-only` 合并、清理 worktree，并将卡片移入 `review`（进入 `review` 队列）。单卡验证由 `dev`/`fix` 在 worktree 内完成并附证据，lead 不逐卡跑 e2e/重启服务；累计满阈值时触发「批量全局验证」。
+- **若返回的是 `dev` 或 `fix` 子代理**：立刻按单卡生命周期「阶段 3」完成该卡的 rebase、`ff-only` 合并、清理 worktree，并将卡片移入 `review`（进入 `review` 队列），**随即执行第 0 步强制轻量 tick 补位**（不得只收割不补位）。单卡验证由 `dev`/`fix` 在 worktree 内完成并附证据，lead 不逐卡跑 e2e/重启服务；累计满阈值时触发「批量全局验证」。
 - **若返回的是 `review` 子代理**：
   - 结论为 **`PASS`**：立即 `kb done <id>`、检查所属 umbrella 收口（按阶段 5 规则：子卡全部 done 且整伞验收可核实 → orchestrator 直接 `kb done` 伞卡，不默认移入 review 或留给人工验收）、记录 `umem write-log`；**此卡片 `done` 可能立即解锁若干下游 `blocked-by` 卡片**，随即纳入下一刻的就绪候选池。
   - 结论为 **`CHANGES_REQUESTED`**：立即记录 Must Fix 清单与修复轮次，并将该卡加入 `fix` 队列。
@@ -180,7 +190,10 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
 1. **P1 · `review` 队列（最高优先级）**：优先为所有已合入待审的 `review` 卡片启动 `review` 模型子代理，尽快产出结论并释放下游依赖。
 2. **P2 · `fix` 队列（次高优先级）**：为收到 `CHANGES_REQUESTED` 且写范围与当前全部在跑 `dev`/`fix` 卡片**互不重叠**的卡片，立即开 `card/<id>-fix*` worktree 并启动 `fix` 模型子代理。
 3. **P3 · `dev` 就绪队列（持续填槽）**：
-   - 计算给 `dev` 可用的空闲槽位：`devFree = max(0, free - reserveReview)`（当 `max == 1` 且全场无待审/待修且 `running == 0` 时允许派 1 个；通常至多占满 `max - reserveReview` 个 `dev` 槽位，留 `reserveReview` 给 review/fix）。
+   - **槽位计算（按条件保护槽，禁止重复扣保护槽）**：`running_total = 在跑 dev + fix + review`，`free = max - running_total`；保护槽只在「没有 review/fix 在跑，且（存在待审/待修队列，或仍有 dev 在跑可能很快需要 review/fix）」时生效：
+     `protected = (running_review_fix == 0 && (review_queue > 0 || fix_queue > 0 || running_dev_fix > 0)) ? reserveReview : 0`
+     `devFree = max(0, free - protected)`
+     即：**已有 review/fix 在跑时保护已兑现，`protected = 0`，剩余空槽应继续派 dev**。例：`max=6, reserveReview=1`，4 dev + 1 review 在跑 → `free=1, protected=0, devFree=1`，必须再派 1 张（共 5 dev + 1 review 占满 6 槽）；只有 0 个 review/fix 在跑时，dev 才最多占 `max - reserveReview` 个槽、留 `reserveReview` 个空槽给即将到来的 review/fix。`max == 1` 且全场无待审/待修且 `running == 0` 时允许派 1 个。
    - 从已锁定 `project` 内所有上游 `blocked-by` 均已 `done`、处于 `todo` 且非 `someday` 的叶子卡中，跳过人工边界卡与跨 `project` 越界卡，挑选**目标文件写范围与当前所有在跑 `dev`/`fix` 卡片互不重叠**的卡片，**立刻开 worktree、认领并并行启动 `dev` 模型子代理**。
    - 若某张就绪卡因与某张在跑卡写范围重叠而暂时无法上车，**只跳过该卡继续检查下一张就绪卡**；待冲突在跑卡合入 `main` 后，该卡在下次补位时自动可派发。
 4. **P4 · 贪婪前瞻拆卡（空槽持续探索，彻底消除伪串行阻塞）**：
@@ -189,8 +202,9 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
 
 ### C. 交还控制权等待下一次唤醒
 
-- 只要当前仍有任意子代理在跑（`running > 0`），**立即结束本轮**等待系统自动唤醒（**严禁 sleep 轮询**，也**严禁等所有在跑子代理齐刷刷结束再开始补位**）。
-- 当 `running == 0` 且已无可自动派发的卡片时，进入「停止条件」收尾汇报。
+- 只要当前仍有任意子代理在跑（`running > 0`），**完成收割与第 0 步强制轻量 tick 补位后**立即结束本轮等待系统自动唤醒（**严禁 sleep 轮询**，也**严禁等所有在跑子代理齐刷刷结束再开始补位**）。
+- **结束本轮前门禁**：必须已执行 tick；若 tick 结果为 `devFree > 0` 且存在可派卡，不允许结束本轮（必须先派发或给出每张卡的不可派原因）。
+- 当 `running == 0` 且 tick 确认无可自动派发的卡片时，进入「停止条件」收尾汇报。
 
 ---
 
