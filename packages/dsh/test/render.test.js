@@ -5489,3 +5489,93 @@ test("a historical range ends its axis with the real end time, not Now", () => {
   assert.equal(ticks[ticks.length - 1], expectedEnd);
   assert.notEqual(ticks[ticks.length - 1], "Now");
 });
+
+test("reopening the panel renders the last board and cockpit before the refresh lands", async () => {
+  const live = {
+    doing: 1,
+    review: 0,
+    todo: 1,
+    activeAgents: 2,
+    mainAgents: 2,
+    subagents: 0,
+    orchestratingAgents: 0,
+    idleAgents: 0,
+    source: "runtime",
+    models: [],
+  };
+  const first = boardOf({
+    todo: [card(1, "Cached card", "kanbanplus")],
+  });
+  first.live = live;
+  first.last24h = pulse24h([]);
+  const second = boardOf({
+    todo: [card(2, "Fresh card", "kanbanplus")],
+  });
+
+  let boardCalls = 0;
+  const gate = deferred();
+  const fetchMock = async (url) => {
+    const target = String(url);
+    if (target.includes("/api/ukb/cockpit")) {
+      return {
+        ok: true,
+        text: async () => JSON.stringify(cockpitFrame(null, live)),
+      };
+    }
+    boardCalls += 1;
+    if (boardCalls === 1) {
+      return { ok: true, text: async () => JSON.stringify(first) };
+    }
+    await gate.promise;
+    return { ok: true, text: async () => JSON.stringify(second) };
+  };
+
+  // An empty slot array lets the component's useState initializers run, as
+  // they do on a real mount. Clearing it again later simulates the sidebar
+  // tab unmounting and reopening inside the same loaded client module.
+  const slots = [];
+  const registered = loadClient(slots, first, { fetch: fetchMock });
+  const panel = registered.get(
+    "sidebar.right.pane.tab:@wayblink/kanbanplus-dsh/board",
+  );
+  let tree = registered.render(panel, {});
+  let dispose = registered.flushEffects();
+  await flushPromises(10);
+  tree = registered.render(panel, {});
+  assert.ok(textOf(tree).includes("Cached card"));
+  assert.ok(textOf(tree).includes("Runtime live"));
+  assert.equal(boardCalls, 1);
+  dispose();
+
+  slots.length = 0;
+  tree = registered.render(panel, {});
+  const reopened = textOf(tree);
+  assert.ok(
+    reopened.includes("Cached card"),
+    "the previous board is on screen immediately after reopening",
+  );
+  assert.ok(
+    !reopened.includes("Reading the board…"),
+    "a warm reopen does not show the loading placeholder",
+  );
+  assert.ok(
+    reopened.includes("Runtime live"),
+    "the previous cockpit frame is kept for the same scope",
+  );
+  assert.equal(
+    boardCalls,
+    1,
+    "rendering the cached frame does not itself wait on a fetch",
+  );
+
+  dispose = registered.flushEffects();
+  assert.ok(boardCalls > 1, "reopening still starts a background refresh");
+  gate.resolve();
+  await flushPromises(10);
+  tree = registered.render(panel, {});
+  assert.ok(
+    textOf(tree).includes("Fresh card"),
+    "the refreshed board replaces the cached one when it lands",
+  );
+  dispose();
+});

@@ -25,6 +25,8 @@ import {
   buildArgs,
   splitTokens,
 } from "./src/args.js";
+import { createBoardCache } from "./src/board-cache.js";
+import { createBoardReader } from "./src/board-reader.js";
 import { readUkbConfig } from "./src/config.js";
 import { createDshRuntimeHistory } from "./src/dsh-runtime-history.js";
 import { renderGuidance, resolveGuidance } from "./src/guidance.js";
@@ -251,6 +253,25 @@ export function apply(ctx, rowConfig = {}) {
   ctx.effect(() => () => dshRuntimeHistory.dispose());
   dshRuntimeHistory.start();
 
+  // Board panel / cockpit reads share one short-lived memo so their two
+  // 20-second polls do not each spawn a full `board --pulse` replay.
+  const boardCache = createBoardCache();
+  const READ_ONLY_VERBS = new Set([
+    "",
+    "board",
+    "list",
+    "show",
+    "mine",
+    "help",
+  ]);
+
+  /** Whether an argv only reads the board (never invalidates the memo). */
+  const isReadOnly = (argv) => {
+    const verb =
+      argv.find((arg) => typeof arg === "string" && !arg.startsWith("-")) ?? "";
+    return READ_ONLY_VERBS.has(verb);
+  };
+
   /** @param {readonly string[]} argv @param {AbortSignal | undefined} signal */
   const invoke = async (argv, signal) => {
     if (cli === null) {
@@ -260,11 +281,16 @@ export function apply(ctx, rowConfig = {}) {
           "ukb CLI not found: set ukb_path in the bundle config or put `ukb` on PATH.",
       };
     }
+    // A write through the host's own tool must be visible to the next read:
+    // drop the memo before it runs (a poll already in flight may have read the
+    // old board) and again after it lands (that poll may have stored it).
+    const mutating = !isReadOnly(argv);
+    if (mutating) boardCache.invalidate();
     // Identity goes last: the CLI's parser accepts global flags after positionals.
     // Model attribution only rides on writes, and only when the Host can say
     // which agent is executing the call (tool calls can come from main sessions
     // or subagents; a slash command with no initiator carries no flag).
-    return runUkb(
+    const result = await runUkb(
       cli,
       [
         ...argv,
@@ -276,6 +302,8 @@ export function apply(ctx, rowConfig = {}) {
       ],
       signal,
     );
+    if (mutating) boardCache.invalidate();
+    return result;
   };
 
   /* ---------------------------- full board (`ukb web`) ---------------------- */
@@ -503,9 +531,6 @@ export function apply(ctx, rowConfig = {}) {
   // this block dormant instead of failing the plugin.
   ctx.inject(["webServer"], (scope) => {
     const webServer = scope.webServer;
-    /** @type {{ at: number, key: string, value: unknown }} */
-    const cache = { at: 0, key: "", value: null };
-
     // Who the board belongs to: the human owner from the ukb config (or the
     // machine name), and the agent name this bundle acts as. The panel filters
     // by both, so it must not guess them from the browser.
@@ -528,34 +553,15 @@ export function apply(ctx, rowConfig = {}) {
       return identity;
     };
 
+    const boardReader = createBoardReader({
+      invoke,
+      identity: readIdentity,
+      cache: boardCache,
+    });
+
     /** @param {string | null} project */
-    const readBoard = async (project, timeZone = "UTC", pulseFrom, pulseTo) => {
-      const key = `${project ?? ""}\n${timeZone}\n${pulseFrom ?? ""}\n${pulseTo ?? ""}`;
-      if (Date.now() - cache.at < 4_000 && cache.key === key)
-        return cache.value;
-      const argv = [
-        "board",
-        "--json",
-        "--brief",
-        "--pulse",
-        "--tz",
-        timeZone,
-        ...(project === null ? [] : ["--project", project]),
-        ...(pulseFrom ? ["--pulse-from", pulseFrom] : []),
-        ...(pulseTo ? ["--pulse-to", pulseTo] : []),
-      ];
-      const { code, output } = await invoke(argv, undefined);
-      if (code !== 0) throw new Error(output);
-      const value = {
-        ...JSON.parse(output),
-        identity: readIdentity(),
-        generatedAt: new Date().toISOString(),
-      };
-      cache.at = Date.now();
-      cache.key = key;
-      cache.value = value;
-      return value;
-    };
+    const readBoard = (project, timeZone = "UTC", pulseFrom, pulseTo) =>
+      boardReader.read(project, timeZone, pulseFrom, pulseTo);
 
     // Card detail: the panel expands a card in place, and `ukb show` is the only
     // source for a body and its history.

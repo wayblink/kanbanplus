@@ -2578,14 +2578,46 @@ window.__ModuleLoader__.load({
       };
     }
 
+    /**
+     * The last successful answers survive a panel remount in this client
+     * module: closing and reopening the sidebar tab draws the previous frame
+     * at once and refreshes behind it, instead of holding an empty loading
+     * panel for the whole CLI replay. The board has one (all-projects) slot;
+     * the cockpit keeps one per scope/range key so switching project or range
+     * can never present another scope's numbers.
+     */
+    let lastBoardFrame = null;
+    const lastCockpitFrames = new Map();
+    const COCKPIT_FRAME_LIMIT = 8;
+
+    function rememberCockpitFrame(key, data, receivedAt) {
+      lastCockpitFrames.delete(key);
+      lastCockpitFrames.set(key, { data, receivedAt });
+      while (lastCockpitFrames.size > COCKPIT_FRAME_LIMIT) {
+        const oldest = lastCockpitFrames.keys().next().value;
+        if (oldest === undefined) break;
+        lastCockpitFrames.delete(oldest);
+      }
+    }
+
     function useBoard() {
-      const [state, setState] = useState({
-        status: "loading",
-        board: null,
-        identity: null,
-        error: null,
-        at: null,
-      });
+      const [state, setState] = useState(() =>
+        lastBoardFrame === null
+          ? {
+              status: "loading",
+              board: null,
+              identity: null,
+              error: null,
+              at: null,
+            }
+          : {
+              status: "ready",
+              board: lastBoardFrame.board,
+              identity: lastBoardFrame.identity,
+              error: null,
+              at: lastBoardFrame.at,
+            },
+      );
       const [nonce, setNonce] = useState(0);
       const refresh = useCallback(() => setNonce((value) => value + 1), []);
       useEffect(() => {
@@ -2594,22 +2626,46 @@ window.__ModuleLoader__.load({
           const result = await readBoardJson(null);
           if (!alive) return;
           if (!result.ok) {
-            setState({
-              status: "error",
-              board: null,
-              identity: null,
-              error: result.error,
-              at: null,
-            });
+            // A failed refresh keeps the last good board on screen (its `at`
+            // still tells the truth about how old it is); only a cold start
+            // with nothing to show becomes the error view.
+            setState((current) =>
+              current.status === "ready" && current.board !== null
+                ? { ...current, error: result.error }
+                : {
+                    status: "error",
+                    board: null,
+                    identity: null,
+                    error: result.error,
+                    at: null,
+                  },
+            );
             return;
           }
           const board = boardOf(result.body);
+          if (board === null) {
+            setState((current) =>
+              current.status === "ready" && current.board !== null
+                ? { ...current, error: "unexpected board payload" }
+                : {
+                    status: "error",
+                    board: null,
+                    identity: null,
+                    error: "unexpected board payload",
+                    at: null,
+                  },
+            );
+            return;
+          }
+          const identity = result.body.identity ?? null;
+          const at = Date.now();
+          lastBoardFrame = { board, identity, at };
           setState({
-            status: board === null ? "error" : "ready",
+            status: "ready",
             board,
-            identity: result.body.identity ?? null,
-            error: board === null ? "unexpected board payload" : null,
-            at: Date.now(),
+            identity,
+            error: null,
+            at,
           });
         };
         void read();
@@ -2630,28 +2686,55 @@ window.__ModuleLoader__.load({
      * for that exact scope; it never supplies global numbers for a project.
      */
     function useCockpit(project, range, nonce = 0) {
-      const [state, setState] = useState({
-        status: "loading",
-        data: null,
-        error: null,
-        key: null,
-        targetKey: null,
-        rangeLoading: false,
-        receivedAt: null,
+      const scope = project ?? null;
+      const key = pulseScopeKey(scope, range);
+      const [state, setState] = useState(() => {
+        const cached = lastCockpitFrames.get(key);
+        if (cached === undefined) {
+          return {
+            status: "loading",
+            data: null,
+            error: null,
+            key: null,
+            targetKey: key,
+            rangeLoading: false,
+            receivedAt: null,
+          };
+        }
+        return {
+          status: "ready",
+          data: cached.data,
+          error: null,
+          key,
+          targetKey: key,
+          rangeLoading: false,
+          receivedAt: cached.receivedAt,
+        };
       });
       useEffect(() => {
         let alive = true;
-        const scope = project ?? null;
-        const key = pulseScopeKey(scope, range);
         // A new range keeps the current live snapshot: only a project switch
         // (or the first load) drops the whole answer, so one scope's numbers
-        // can never stand in for another's.
+        // can never stand in for another's. A key this module already loaded
+        // before blanking starts from that frame instead of an empty panel.
         setState((current) => {
           const keepsScope =
             current.data !== null &&
             (current.data.project ?? null) === scope &&
             current.key !== null;
           if (!keepsScope) {
+            const cached = lastCockpitFrames.get(key);
+            if (cached !== undefined) {
+              return {
+                status: "ready",
+                data: cached.data,
+                error: null,
+                key,
+                targetKey: key,
+                rangeLoading: false,
+                receivedAt: cached.receivedAt,
+              };
+            }
             return {
               status: "loading",
               data: null,
@@ -2678,6 +2761,7 @@ window.__ModuleLoader__.load({
         const read = async () => {
           const result = await readCockpitJson(scope, range);
           if (!alive) return;
+          const receivedAt = Date.now();
           setState((current) => {
             // A late answer for a range the user already replaced must not win.
             if (current.targetKey !== key) return current;
@@ -2694,6 +2778,7 @@ window.__ModuleLoader__.load({
                 receivedAt: keepsScope ? (current.receivedAt ?? null) : null,
               };
             }
+            rememberCockpitFrame(key, result.body, receivedAt);
             return {
               status: "ready",
               data: result.body,
@@ -2701,7 +2786,7 @@ window.__ModuleLoader__.load({
               key,
               targetKey: key,
               rangeLoading: false,
-              receivedAt: Date.now(),
+              receivedAt,
             };
           });
         };
