@@ -391,6 +391,7 @@ describe("the bare kb view", () => {
       blocks: [],
       parent: null,
       children: [],
+      mergedInto: null,
       notes: [],
       createdBy: "tester",
       createdAt: "2026-01-01T00:00:00.000Z",

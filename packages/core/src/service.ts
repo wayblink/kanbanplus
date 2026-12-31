@@ -133,6 +133,13 @@ export interface BoardService {
     actor: Actor,
     source?: EventSource,
   ): Promise<MutationResult>;
+  merge(
+    intoId: number,
+    fromIds: readonly number[],
+    actor: Actor,
+    source?: EventSource,
+    options?: MutationOptions,
+  ): Promise<MutationResult>;
   addNote(
     id: number,
     input: AddNoteInput,
@@ -337,6 +344,16 @@ export class LocalBoardService implements BoardService {
     source: EventSource = "cli",
   ): Promise<MutationResult> {
     return this.kanban.unrelate(id, otherId, actor, source);
+  }
+
+  async merge(
+    intoId: number,
+    fromIds: readonly number[],
+    actor: Actor,
+    source: EventSource = "cli",
+    options?: MutationOptions,
+  ): Promise<MutationResult> {
+    return this.kanban.merge(intoId, fromIds, actor, source, options);
   }
 
   async addNote(

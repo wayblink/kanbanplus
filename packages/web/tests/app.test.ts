@@ -1481,6 +1481,9 @@ const event = (type, payload = {}, over = {}) => ({
 describe("describeEvent", () => {
   it("names every event type the log can hold", () => {
     expect(describeEvent(event("card.created"))).toBe("created");
+    expect(describeEvent(event("card.merged", { into: 7 }))).toBe(
+      "merged into #7",
+    );
     expect(describeEvent(event("card.updated"))).toBe("edited");
     expect(
       describeEvent(

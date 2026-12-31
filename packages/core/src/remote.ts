@@ -371,6 +371,28 @@ export class RemoteBoard implements BoardService {
     return this.mutate(id, "unrelate", { other: otherId }, actor, source);
   }
 
+  async merge(
+    intoId: number,
+    fromIds: readonly number[],
+    actor: Actor,
+    source: EventSource = "cli",
+    options?: MutationOptions,
+  ): Promise<MutationResult> {
+    const body = await this.request<{ card: Card }>(
+      "POST",
+      `/api/cards/${intoId}/merge`,
+      {
+        body: {
+          from: fromIds,
+          expectedRevision: expectedRevisionOf(options),
+        },
+        actor,
+        source,
+      },
+    );
+    return { card: body.card, events: [] };
+  }
+
   async addNote(
     id: number,
     input: AddNoteInput,

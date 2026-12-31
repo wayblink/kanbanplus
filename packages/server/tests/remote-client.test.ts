@@ -40,6 +40,18 @@ afterAll(async () => {
 });
 
 describe("remote board", () => {
+  it("merges todo cards over HTTP", async () => {
+    const { remote } = await remoteBoard();
+    const target = (await remote.add({ title: "T" }, alice, "cli")).card;
+    const source = (await remote.add({ title: "S" }, alice, "cli")).card;
+    const result = await remote.merge(target.id, [source.id], alice, "cli");
+    expect(result.card.id).toBe(target.id);
+    expect(result.card.body).toContain(`## 合并自 #${source.id}：S`);
+    const retired = (await remote.card(source.id))!;
+    expect(retired.state).toBe("done");
+    expect(retired.mergedInto).toBe(target.id);
+  });
+
   it("drives the whole board over HTTP", async () => {
     const { remote } = await remoteBoard();
 

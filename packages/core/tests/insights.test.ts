@@ -46,6 +46,7 @@ function card(overrides: Partial<Card> & { id: number }): Card {
     blocks: [],
     parent: null,
     children: [],
+    mergedInto: null,
     notes: [],
     createdBy: "jyxc",
     createdAt: "2026-10-01T00:00:00.000Z",

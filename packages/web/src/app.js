@@ -1979,6 +1979,8 @@ export const I18N = {
     "card.blocks": "blocks:",
     "card.parent": "parent:",
     "card.children": "children:",
+    "card.mergedInto": "merged into:",
+    "card.mergedFrom": "merged from:",
     "card.notes": "notes:",
     "time.justNow": "just now",
     "time.minutes": "{n}m ago",
@@ -2294,6 +2296,8 @@ export const I18N = {
     "card.blocks": "下游：",
     "card.parent": "父卡：",
     "card.children": "子卡：",
+    "card.mergedInto": "已并入：",
+    "card.mergedFrom": "已合并：",
     "card.notes": "备注：",
     "time.justNow": "刚刚",
     "time.minutes": "{n} 分钟前",
@@ -4170,6 +4174,20 @@ function startApp() {
     }
     if (card.parent != null) {
       badges.push(badge(`${t("card.parent")}${card.parent}`, "parent"));
+    }
+    if (card.mergedInto != null) {
+      badges.push(badge(`${t("card.mergedInto")}${card.mergedInto}`, "merged"));
+    }
+    const mergedFrom = (state.cards ?? []).filter(
+      (entry) => entry.mergedInto === card.id,
+    );
+    if (mergedFrom.length > 0) {
+      badges.push(
+        badge(
+          `${t("card.mergedFrom")}${mergedFrom.map((entry) => entry.id).join(",")}`,
+          "merged",
+        ),
+      );
     }
     if ((card.children ?? []).length > 0) {
       const progress = childProgressOf(card);
@@ -8685,6 +8703,8 @@ export function describeEvent(event) {
       return `child of #${payload.parent ?? "?"}`;
     case "card.parent_cleared":
       return "detached from its parent";
+    case "card.merged":
+      return `merged into #${payload.into ?? "?"}`;
     case "card.note_added":
       return "added a note";
     case "card.note_updated":

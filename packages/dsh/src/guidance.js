@@ -23,6 +23,7 @@ export const DEFAULT_PROMPT_GUIDELINES = [
   "`done` normally belongs to the reviewer. `invalid_state` means the transition is wrong or a blocker is unfinished; `forbidden` means the card is not yours to change. Re-read it with `show` before retrying either.",
   "Put the paperwork on the card as a `note` — a design doc, runbook, or mockup, as `--url https://…` or a path to a file on this machine — rather than growing the body into an essay. One link, one line of what it is.",
   "After `delete` the card is gone from the board while the event log keeps its history, so do not assume an id you saw a moment ago is still addressable — re-read the board.",
+  "When several confirmed todo cards are small changes in the same project/subproject that touch the same files or screen, prefer merging them with `merge <into> <from>...` and doing one worktree/dev/review instead of separate cards. Only todo leaf cards with the same project, subproject and umbrella can merge; the source becomes a done alias pointing at the target.",
 ];
 
 /**

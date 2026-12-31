@@ -28,6 +28,7 @@ export const ACTIONS = [
   "unparent",
   "relate",
   "unrelate",
+  "merge",
   "note",
   "note-edit",
   "note-remove",
@@ -118,7 +119,11 @@ export function buildArgs(params) {
     if (value !== undefined) args.push(name, String(value));
   };
 
-  if (BATCH_ACTIONS.has(params.action)) {
+  if (params.action === "merge") {
+    // `merge <into> <from> [<from> …]`: `id` is the target, `ids` the sources.
+    if (params.id !== undefined) args.push(String(params.id));
+    for (const id of params.ids ?? []) args.push(String(id));
+  } else if (BATCH_ACTIONS.has(params.action)) {
     for (const id of cardIds(params)) args.push(String(id));
   } else if (ID_ACTIONS.has(params.action) && params.id !== undefined) {
     args.push(String(params.id));
@@ -196,7 +201,10 @@ export function buildArgs(params) {
 export function summarizeCall(params) {
   /** @type {string[]} */
   const parts = [params.action];
-  if (BATCH_ACTIONS.has(params.action)) {
+  if (params.action === "merge") {
+    if (params.id !== undefined) parts.push(`#${params.id}`);
+    parts.push(...(params.ids ?? []).map((id) => `#${id}`));
+  } else if (BATCH_ACTIONS.has(params.action)) {
     parts.push(...cardIds(params).map((id) => `#${id}`));
   } else if (ID_ACTIONS.has(params.action) && params.id !== undefined) {
     parts.push(`#${params.id}`);

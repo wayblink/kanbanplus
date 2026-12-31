@@ -38,6 +38,7 @@ import {
   getCardHistory,
   listCards,
   moveCard,
+  mergeCard,
   parentCard,
   reopenCard,
   relateCard,
@@ -149,6 +150,12 @@ const ROUTES: readonly Route[] = [
     path: "/api/cards/:id/unparent",
     mutation: true,
     handler: unparentCard,
+  },
+  {
+    method: "POST",
+    path: "/api/cards/:id/merge",
+    mutation: true,
+    handler: mergeCard,
   },
   {
     method: "POST",

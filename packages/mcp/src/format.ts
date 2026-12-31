@@ -63,6 +63,7 @@ export function formatCardBrief(
         : `▸${card.children.length}`,
     );
   }
+  if (card.mergedInto !== null) parts.push(`⇢#${card.mergedInto}`);
   if (card.notes.length > 0) parts.push(`notes:${card.notes.length}`);
   return parts.join(" ");
 }
@@ -136,6 +137,8 @@ export function formatCards(
 export interface CardHierarchy {
   readonly parent: Card | null;
   readonly children: readonly Card[];
+  readonly mergedInto?: Card | null;
+  readonly mergedFrom?: readonly Card[];
 }
 
 /**
@@ -160,6 +163,11 @@ export function formatCard(
     `blocked by: ${card.blockedBy.length > 0 ? card.blockedBy.map((id) => `#${id}`).join(", ") : "—"}`,
     `blocks: ${card.blocks.length > 0 ? card.blocks.map((id) => `#${id}`).join(", ") : "—"}`,
     `parent: ${parentLabel(card, hierarchy?.parent ?? null)}`,
+    ...(card.mergedInto !== null
+      ? [
+          `merged into: #${card.mergedInto}${hierarchy?.mergedInto ? ` ${sanitizeTerminalText(hierarchy.mergedInto.title)}` : ""}`,
+        ]
+      : []),
     `created by: ${sanitizeTerminalText(card.createdBy)}  ·  revision ${card.revision}  ·  updated ${card.updatedAt}`,
   ];
   const children = hierarchy?.children ?? [];
@@ -170,6 +178,13 @@ export function formatCard(
         `  #${child.id} [${child.state}] ${sanitizeTerminalText(child.title)}`,
       );
     }
+  }
+  if ((hierarchy?.mergedFrom ?? []).length > 0) {
+    lines.push(
+      `merged from: ${(hierarchy?.mergedFrom ?? [])
+        .map((entry) => `#${entry.id} ${sanitizeTerminalText(entry.title)}`)
+        .join(", ")}`,
+    );
   }
   if (card.body) {
     lines.push(
@@ -213,6 +228,8 @@ function describeEvent(event: Event): string {
     }
     case "card.deleted":
       return `deleted by ${who}`;
+    case "card.merged":
+      return `merged into #${(event.payload as { into?: number }).into ?? "?"} by ${who}`;
     case "card.dependency_added": {
       const payload = event.payload as { blockedBy?: number };
       return `blocked on #${payload.blockedBy ?? "?"} by ${who}`;

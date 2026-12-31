@@ -63,6 +63,19 @@ test("move keeps <id> <column> positional", () => {
   ]);
 });
 
+test("merge takes the target as id and sources as ids positionally", () => {
+  assert.deepEqual(buildArgs({ action: "merge", id: 5, ids: [2, 3] }), [
+    "merge",
+    "5",
+    "2",
+    "3",
+  ]);
+  assert.equal(
+    summarizeCall({ action: "merge", id: 5, ids: [2, 3] }),
+    "merge #5 #2 #3",
+  );
+});
+
 test("relations and umbrellas use their own flags", () => {
   assert.deepEqual(
     buildArgs({ action: "relate", id: 1, other: 2, direction: "upstream" }),

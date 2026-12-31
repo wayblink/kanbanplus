@@ -29,6 +29,7 @@ function makeCard(over: Partial<Card> = {}): Card {
     blocks: [],
     parent: null,
     children: [],
+    mergedInto: null,
     notes: [],
     createdBy: "jyxc",
     createdAt: "2026-01-01T00:00:00.000Z",

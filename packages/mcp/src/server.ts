@@ -233,10 +233,16 @@ export function createMcpServer(options: ResolvedMcpOptions): McpServer {
     safe(async ({ id }) => {
       const kanban = read();
       const card = requireCard(await kanban.card(id), id);
+      const allCards = await kanban.cards();
       return text(
         formatCard(card, await kanban.history(id), {
           parent: card.parent === null ? null : await kanban.card(card.parent),
           children: await kanban.childrenOf(id),
+          mergedInto:
+            card.mergedInto === null
+              ? null
+              : await kanban.card(card.mergedInto),
+          mergedFrom: allCards.filter((entry) => entry.mergedInto === card.id),
         }),
       );
     }),
@@ -502,6 +508,28 @@ export function createMcpServer(options: ResolvedMcpOptions): McpServer {
     safe(async ({ id, other }) => {
       const { card } = await write().unrelate(id, other, actor, "mcp");
       return text(`unrelated ${formatCardBrief(card)} from #${other}`);
+    }),
+  );
+
+  server.registerTool(
+    "kanban_merge",
+    {
+      title: "Merge cards",
+      description:
+        "Merge one or more todo cards (`from`) into a todo target (`into`) so one worktree, dev pass and review covers them together. Only same project, subproject and umbrella parent; leaf todo cards only. The target absorbs each source's body (as a titled section), notes and dependency edges; each source is retired as done with `mergedInto` pointing at the target. Atomic; cards are kept, never deleted.",
+      inputSchema: {
+        into: cardIdSchema.describe("The target card that absorbs the work"),
+        from: z
+          .array(cardIdSchema)
+          .min(1)
+          .describe("Source todo cards to merge into the target"),
+      },
+    },
+    safe(async ({ into, from }) => {
+      const { card } = await write().merge(into, from, actor, "mcp");
+      return text(
+        `merged ${from.map((id) => `#${id}`).join(", ")} into ${formatCardBrief(card)}`,
+      );
     }),
   );
 

@@ -1270,6 +1270,67 @@ describe("relations and notes", () => {
     expect(unrelated.out.join("\n")).not.toContain("blocks:");
   });
 
+  it("merges todo cards into a target and shows both sides", async () => {
+    const dir = tempDir();
+    await run(
+      [
+        "add",
+        "主卡",
+        "--body",
+        "主体验收",
+        "--project",
+        "p",
+        "--subproject",
+        "s",
+      ],
+      dir,
+    );
+    await run(
+      [
+        "add",
+        "从卡",
+        "--body",
+        "从卡验收",
+        "--project",
+        "p",
+        "--subproject",
+        "s",
+      ],
+      dir,
+    );
+    const merged = await run(["merge", "1", "2"], dir);
+    expect(merged.out.join("\n")).toContain("absorbed #2");
+    expect(merged.out.join("\n")).toContain("#1 [todo] 主卡");
+
+    const target = (await run(["show", "1"], dir)).out.join("\n");
+    expect(target).toContain("主体验收");
+    expect(target).toContain("## 合并自 #2：从卡");
+    expect(target).toContain("从卡验收");
+    expect(target).toContain("merged from: #2 从卡");
+
+    const source = (await run(["show", "2"], dir)).out.join("\n");
+    expect(source).toContain("merged into: #1 主卡");
+    expect(source).toContain("merged into #1 by");
+
+    const board = (await run(["board", "--json"], dir)).out.join("\n");
+    const parsed = JSON.parse(board) as {
+      done: { id: number; mergedInto: number | null }[];
+    };
+    expect(parsed.done.find((card) => card.id === 2)?.mergedInto).toBe(1);
+  });
+
+  it("refuses a merge without source cards or across subprojects", async () => {
+    const dir = tempDir();
+    await run(["add", "主卡", "--project", "p", "--subproject", "s1"], dir);
+    await run(["add", "另一卡", "--project", "p", "--subproject", "s2"], dir);
+    await expect(runCommand(["merge", "1"], makeIo(dir))).rejects.toThrowError(
+      /at least one source/,
+    );
+    await expect(
+      runCommand(["merge", "1", "2"], makeIo(dir)),
+    ).rejects.toThrowError(/different scopes/);
+  });
+
   it("rejects a direction that is not upstream or downstream", async () => {
     const dir = tempDir();
     await run(["add", "one"], dir);
@@ -1337,6 +1398,7 @@ describe("render", () => {
     blocks: [4],
     parent: null,
     children: [],
+    mergedInto: null,
     notes: [
       {
         id: 9,
@@ -1575,6 +1637,7 @@ describe("board --json", () => {
       blockedBy: [],
       parent: null,
       children: [],
+      mergedInto: null,
       // The Pi panel orders rows by this; a brief projection without it would
       // silently drop the panel back to id order.
       updatedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),

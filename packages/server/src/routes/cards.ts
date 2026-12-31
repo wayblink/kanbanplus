@@ -133,6 +133,7 @@ async function relatedCards(
 ): Promise<{ id: number; title: string; state: CardState }[]> {
   const ids = new Set<number>();
   if (card.parent !== null) ids.add(card.parent);
+  if (card.mergedInto !== null) ids.add(card.mergedInto);
   for (const id of [...card.children, ...card.blockedBy, ...card.blocks]) {
     ids.add(id);
   }
@@ -329,6 +330,34 @@ export async function unrelateCard(ctx: RequestContext): Promise<void> {
     );
   }
   const result = await ctx.kanban.unrelate(id, other, ctx.actor, ctx.source);
+  sendJson(ctx.res, 200, { card: result.card });
+}
+
+/**
+ * Merge `body.from` source cards into the target card `id`. See
+ * `Kanban.merge`: one atomic append updates every participant.
+ */
+export async function mergeCard(ctx: RequestContext): Promise<void> {
+  const id = parseId(ctx);
+  const body = readBodyObject(ctx.body);
+  const from = body.from;
+  if (
+    !Array.isArray(from) ||
+    from.length === 0 ||
+    !from.every(
+      (entry): entry is number =>
+        Number.isInteger(entry) && (entry as number) > 0,
+    )
+  ) {
+    throw new HttpError(
+      400,
+      "invalid_input",
+      "body.from must be a non-empty array of card ids",
+    );
+  }
+  const result = await ctx.kanban.merge(id, from, ctx.actor, ctx.source, {
+    expectedRevision: expectedRevision(ctx, body),
+  });
   sendJson(ctx.res, 200, { card: result.card });
 }
 

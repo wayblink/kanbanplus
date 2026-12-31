@@ -235,6 +235,7 @@ describe("runtime agent series", () => {
       blocks: [],
       parent: null,
       children: [],
+      mergedInto: null,
       notes: [],
       createdBy: "jyxc",
       createdAt: "2026-06-01T10:00:00.000Z",

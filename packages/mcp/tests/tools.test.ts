@@ -81,6 +81,7 @@ describe("tool discovery", () => {
       "kanban_delete",
       "kanban_done",
       "kanban_edit",
+      "kanban_merge",
       "kanban_move",
       "kanban_my_cards",
       "kanban_note_add",
@@ -411,6 +412,20 @@ describe("the agent workflow", () => {
 
     const unblocked = await call("kanban_unblock", { id: 2, blockedBy: 1 });
     expect(unblocked.content[0]?.text).not.toContain("blocked-by");
+  });
+
+  it("merges todo cards into one target", async () => {
+    await call("kanban_add", { title: "主卡", body: "主体验收" });
+    await call("kanban_add", { title: "从卡", body: "从卡验收" });
+
+    const merged = await call("kanban_merge", { into: 1, from: [2] });
+    expect(merged.content[0]?.text).toContain("merged #2 into #1 [todo] 主卡");
+
+    const shown = await call("kanban_show", { id: 1 });
+    expect(shown.content[0]?.text).toContain("## 合并自 #2：从卡");
+    expect(shown.content[0]?.text).toContain("merged from: #2 从卡");
+    const retired = await call("kanban_show", { id: 2 });
+    expect(retired.content[0]?.text).toContain("merged into: #1 主卡");
   });
 
   it("relates cards in both directions on one edge", async () => {

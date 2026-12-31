@@ -120,6 +120,7 @@ export const EVENT_TYPES = [
   "card.deleted",
   "card.dependency_added",
   "card.dependency_removed",
+  "card.merged",
   "card.parent_set",
   "card.parent_cleared",
   "card.note_added",
@@ -185,6 +186,11 @@ export interface Card {
   readonly parent: number | null;
   /** Cards this one is composed of. Empty for a leaf card. */
   readonly children: readonly number[];
+  /**
+   * The card this one was merged into, or null. A merged source is retired
+   * (`done`) and frozen: its body and notes live on in the target card now.
+   */
+  readonly mergedInto: number | null;
   /**
    * Free-form remarks, oldest first. The intended use is links to documents
    * (a design doc for the requirement, say) that a card cannot carry in its

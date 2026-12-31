@@ -2,6 +2,7 @@ import type { CardPatch } from "./schemas.js";
 import {
   CardCreatedPayloadSchema,
   CardDependencyPayloadSchema,
+  CardMergedPayloadSchema,
   CardMovedPayloadSchema,
   CardParentPayloadSchema,
   CardUpdatedPayloadSchema,
@@ -60,6 +61,7 @@ export class Projection {
           blocks: [],
           parent: null,
           children: [],
+          mergedInto: null,
           notes: payload.notes,
           createdBy: payload.createdBy,
           createdAt: event.ts,
@@ -103,11 +105,14 @@ export class Projection {
           const blocks = card.blocks.filter((id) => id !== event.cardId);
           const children = card.children.filter((id) => id !== event.cardId);
           const parent = card.parent === event.cardId ? null : card.parent;
+          const mergedInto =
+            card.mergedInto === event.cardId ? null : card.mergedInto;
           if (
             blockedBy.length === card.blockedBy.length &&
             blocks.length === card.blocks.length &&
             children.length === card.children.length &&
-            parent === card.parent
+            parent === card.parent &&
+            mergedInto === card.mergedInto
           ) {
             continue;
           }
@@ -117,10 +122,24 @@ export class Projection {
             blocks,
             children,
             parent,
+            mergedInto,
             updatedAt: event.ts,
             revision: card.revision + 1,
           });
         }
+        return;
+      }
+
+      case "card.merged": {
+        const { into } = CardMergedPayloadSchema.parse(event.payload);
+        const card = this.cards.get(event.cardId);
+        if (!card || card.mergedInto === into) return;
+        this.cards.set(event.cardId, {
+          ...card,
+          mergedInto: into,
+          updatedAt: event.ts,
+          revision: card.revision + 1,
+        });
         return;
       }
 
@@ -255,6 +274,50 @@ export class Projection {
 
   card(id: number): Card | undefined {
     return this.cards.get(id);
+  }
+
+  /**
+   * A snapshot copy for validating a planned multi-event mutation before the
+   * append: card objects are immutable, so sharing them is safe.
+   */
+  clone(): Projection {
+    const copy = new Projection();
+    copy.lastEventId = this.lastEventId;
+    for (const [id, card] of this.cards) copy.cards.set(id, card);
+    return copy;
+  }
+
+  /**
+   * Returns a dependency cycle as a card-id path (first id repeated at the
+   * end), or null when the `blockedBy` graph is acyclic. Used to verify a
+   * migration of edges would not introduce one.
+   */
+  findDependencyCycle(): number[] | null {
+    const state = new Map<number, 1 | 2>();
+    const stack: number[] = [];
+    const visit = (id: number): number[] | null => {
+      const mark = state.get(id);
+      if (mark === 1) {
+        const start = stack.indexOf(id);
+        return [...stack.slice(start), id];
+      }
+      if (mark === 2) return null;
+      state.set(id, 1);
+      stack.push(id);
+      const card = this.cards.get(id);
+      for (const upstream of card?.blockedBy ?? []) {
+        const cycle = visit(upstream);
+        if (cycle) return cycle;
+      }
+      stack.pop();
+      state.set(id, 2);
+      return null;
+    };
+    for (const id of this.cards.keys()) {
+      const cycle = visit(id);
+      if (cycle) return cycle;
+    }
+    return null;
   }
 
   all(): Card[] {

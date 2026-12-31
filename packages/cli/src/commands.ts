@@ -101,6 +101,7 @@ function briefCard(card: Card): Pick<
   | "blockedBy"
   | "parent"
   | "children"
+  | "mergedInto"
   // The Pi panel orders rows by recency; without it every card ties at zero and
   // the panel falls back to priority/id, i.e. its pre-recency order.
   | "updatedAt"
@@ -117,6 +118,7 @@ function briefCard(card: Card): Pick<
     blockedBy,
     parent,
     children,
+    mergedInto,
     updatedAt,
   } = card;
   return {
@@ -131,6 +133,7 @@ function briefCard(card: Card): Pick<
     blockedBy,
     parent,
     children,
+    mergedInto,
     updatedAt,
   };
 }
@@ -202,6 +205,7 @@ const COMMANDS = [
   "unparent",
   "relate",
   "unrelate",
+  "merge",
   "note",
   "note-edit",
   "note-remove",
@@ -276,6 +280,12 @@ work:
                                      "upstream" = the other card is a
                                      predecessor, "downstream" = a successor
   kb unrelate <id> --with <id>     drop the relation, either way round
+  kb merge <into> <from> [<from> …]
+                                     merge todo cards into <into>: its body and
+                                     notes move to <into>, its dependencies are
+                                     rewired there, and <from> becomes a done
+                                     alias pointing at <into>. Same project,
+                                     subproject, umbrella and todo state only
   kb note <id> "design doc" [--url docs/design.md]
                                      add a remark — a doc link, say
   kb note-edit <id> <noteId> ["…"] [--url …]
@@ -733,11 +743,19 @@ export async function runCommand(
         const card = await kanban.card(id);
         if (!card)
           throw new KanbanError("card_not_found", `card ${id} not found`);
+        const allCards = await kanban.cards();
         io.stdout(
           formatCard(card, await kanban.history(id), {
             parent:
               card.parent === null ? null : await kanban.card(card.parent),
             children: await kanban.childrenOf(id),
+            mergedInto:
+              card.mergedInto === null
+                ? null
+                : await kanban.card(card.mergedInto),
+            mergedFrom: allCards.filter(
+              (entry) => entry.mergedInto === card.id,
+            ),
           }),
         );
         return 0;
@@ -912,6 +930,25 @@ export async function runCommand(
         const waitedOn = as === "upstream" ? withId : id;
         io.stdout(
           formatMutation(card, `#${waiting} now waits on #${waitedOn}`),
+        );
+        return 0;
+      }
+      case "merge": {
+        const into = requireId(parsed.positionals[0], command);
+        const from = parsed.positionals
+          .slice(1)
+          .map((raw) => requireId(raw, command));
+        if (from.length === 0) {
+          throw new UsageError(
+            "ukb merge needs at least one source card: ukb merge <into> <from> [<from> …]",
+          );
+        }
+        const { card } = await kanban.merge(into, from, actor, "cli");
+        io.stdout(
+          formatMutation(
+            card,
+            `absorbed ${from.map((id) => `#${id}`).join(", ")}`,
+          ),
         );
         return 0;
       }

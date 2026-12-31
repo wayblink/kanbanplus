@@ -89,6 +89,7 @@ const ACTIONS = [
   "unparent",
   "relate",
   "unrelate",
+  "merge",
   "note",
   "note-edit",
   "note-remove",
@@ -193,7 +194,11 @@ function buildArgs(params: UkbParams): string[] {
   // Batch verbs take every id as a positional, exactly as on the command line.
   // `id` alone still works: one card is the common case and must not need a
   // different shape.
-  if (BATCH_ACTIONS.has(params.action)) {
+  if (params.action === "merge") {
+    // `merge <into> <from> [<from> …]`: `id` is the target, `ids` the sources.
+    if (params.id !== undefined) args.push(String(params.id));
+    for (const id of params.ids ?? []) args.push(String(id));
+  } else if (BATCH_ACTIONS.has(params.action)) {
     for (const id of cardIds(params)) args.push(String(id));
   } else if (ID_ACTIONS.has(params.action) && params.id !== undefined) {
     args.push(String(params.id));
@@ -268,7 +273,10 @@ function buildArgs(params: UkbParams): string[] {
 function summarizeCall(params: UkbParams): string {
   const parts: string[] = [params.action];
 
-  if (BATCH_ACTIONS.has(params.action)) {
+  if (params.action === "merge") {
+    if (params.id !== undefined) parts.push(`#${params.id}`);
+    parts.push(...(params.ids ?? []).map((id) => `#${id}`));
+  } else if (BATCH_ACTIONS.has(params.action)) {
     // `done #1 #2 #3` reads as one command; `#1,#2,#3` reads as a set of
     // arguments and hides that the CLI takes them positionally.
     parts.push(...cardIds(params).map((id) => `#${id}`));
@@ -1023,7 +1031,7 @@ export default function usingKanbanExtension(pi: ExtensionAPI): void {
       ids: Type.Optional(
         Type.Array(Type.Integer({ minimum: 1 }), {
           description:
-            "Several card ids for one action — done/review/reopen/delete. Use this to clear a queue in one call; it stops at the first card the board refuses, so what it printed before that is what was applied.",
+            "Several card ids for one action — done/review/reopen/delete, or the source cards for `merge` (with `id` as the target). For batch transitions it stops at the first card the board refuses, so what it printed before that is what was applied.",
         }),
       ),
       direction: Type.Optional(

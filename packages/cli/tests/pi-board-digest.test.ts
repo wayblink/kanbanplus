@@ -50,6 +50,7 @@ const card = (over: Record<string, unknown> = {}) => ({
   blockedBy: [],
   parent: null,
   children: [],
+  mergedInto: null,
   updatedAt: "2026-11-05T00:00:00.000Z",
   ...over,
 });

@@ -252,6 +252,12 @@ export class Kanban {
     const card = this.mustCard(id);
     const expectedRevision = this.checkRevision(card, options);
     this.assertCanModify(card, actor);
+    if (card.mergedInto !== null) {
+      throw new KanbanError(
+        "invalid_state",
+        `card ${id} was merged into #${card.mergedInto} — edit #${card.mergedInto} instead`,
+      );
+    }
 
     const patch: Record<string, string | null> = {};
     if (parsed.title !== undefined) patch.title = parsed.title;
@@ -482,6 +488,15 @@ export class Kanban {
   ): Promise<MutationResult> {
     await this.projection.sync(this.log);
     const card = this.mustCard(id);
+    const absorbed = this.projection
+      .all()
+      .filter((entry) => entry.mergedInto === id);
+    if (absorbed.length > 0) {
+      throw new KanbanError(
+        "invalid_state",
+        `card ${id} is the merge target of ${absorbed.map((entry) => `#${entry.id}`).join(", ")} — deleting it would orphan the merged work`,
+      );
+    }
     if (
       this.options.openAccess !== true &&
       card.createdBy !== actor.name &&
@@ -560,6 +575,12 @@ export class Kanban {
     this.mustCard(parentId);
     const expectedRevision = this.checkRevision(card, options);
     this.assertCanModify(card, actor);
+    if (card.mergedInto !== null) {
+      throw new KanbanError(
+        "invalid_state",
+        `card ${id} was merged into #${card.mergedInto} — change #${card.mergedInto} instead`,
+      );
+    }
     if (card.parent === parentId) return { card, events: [] };
     this.assertParentAllowed(this.projection, id, parentId);
     return this.emit(
@@ -586,6 +607,12 @@ export class Kanban {
     const card = this.mustCard(id);
     const expectedRevision = this.checkRevision(card, options);
     this.assertCanModify(card, actor);
+    if (card.mergedInto !== null) {
+      throw new KanbanError(
+        "invalid_state",
+        `card ${id} was merged into #${card.mergedInto} — change #${card.mergedInto} instead`,
+      );
+    }
     if (card.parent === null) return { card, events: [] };
     return this.emit(
       {
@@ -644,6 +671,310 @@ export class Kanban {
       return this.removeEdge(other.id, card.id, actor, source);
     }
     return { card, events: [] };
+  }
+
+  /**
+   * Merge one or more `todo` source cards into a `todo` target card.
+   *
+   * The operation is one atomic append: the target absorbs each source's body
+   * as a titled section, its notes as prefixed target notes, and its dependency
+   * edges (upstream edges become the target's, downstream cards now wait on the
+   * target). Each source is retired as `done` with `mergedInto` pointing at the
+   * target, and its own history carries a `card.merged` event. The source card
+   * is kept (never deleted) so references to it stay resolvable.
+   *
+   * Cards must share project, subproject and umbrella parent; all must be
+   * `todo` leaves so no in-flight work or umbrella bookkeeping is disturbed.
+   * The whole plan is re-validated against a fresh replay inside the write
+   * transaction, including a dependency-cycle check on the post-merge graph.
+   */
+  async merge(
+    intoId: number,
+    fromIds: readonly number[],
+    actor: Actor,
+    source: EventSource = "cli",
+    options?: MutationOptions,
+  ): Promise<MutationResult> {
+    await this.projection.sync(this.log);
+    const intoCard = this.mustCard(intoId);
+    const expectedRevision = this.checkRevision(intoCard, options);
+    const sources = this.mergeSources(fromIds);
+    this.assertMergeAllowed(this.projection, intoId, sources, actor);
+    const planned = this.buildMergeEvents(
+      this.projection,
+      intoId,
+      sources,
+      actor,
+      source,
+    );
+    const stored = await this.log.append(planned, {
+      ...(expectedRevision === undefined
+        ? {}
+        : {
+            expectedCardRevision: {
+              cardId: intoId,
+              revision: expectedRevision,
+            },
+          }),
+      validateProjection: (fresh) => {
+        if (fresh.card(intoId) === undefined) {
+          throw new KanbanError("card_not_found", `card ${intoId} not found`);
+        }
+        this.assertMergeAllowed(fresh, intoId, sources, actor);
+        const simulated = fresh.clone();
+        const ts = new Date().toISOString();
+        for (const [index, event] of planned.entries()) {
+          simulated.apply({
+            id: 2_000_000_000 + index,
+            ts,
+            actor: event.actor,
+            source: event.source,
+            type: event.type,
+            cardId: event.cardId ?? intoId,
+            payload: event.payload,
+          });
+        }
+        const cycle = simulated.findDependencyCycle();
+        if (cycle !== null) {
+          throw new KanbanError(
+            "invalid_input",
+            `merging into #${intoId} would create a circular dependency: ${cycle.map((id) => `#${id}`).join(" → ")}`,
+          );
+        }
+      },
+    });
+    for (const event of stored) this.projection.apply(event);
+    return { card: this.mustCard(intoId), events: stored };
+  }
+
+  private mergeSources(fromIds: readonly number[]): number[] {
+    if (!Array.isArray(fromIds) || fromIds.length === 0) {
+      throw new KanbanError(
+        "invalid_input",
+        "merge needs at least one source card id",
+      );
+    }
+    const seen = new Set<number>();
+    for (const id of fromIds) {
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new KanbanError(
+          "invalid_input",
+          `card id must be a positive integer (got ${String(id)})`,
+        );
+      }
+      if (seen.has(id)) {
+        throw new KanbanError(
+          "invalid_input",
+          `card #${id} was listed more than once`,
+        );
+      }
+      seen.add(id);
+    }
+    return [...fromIds];
+  }
+
+  /**
+   * Everything a merge requires of the participating cards. Evaluated against
+   * both the cached projection (fast path) and a fresh replay inside the write
+   * transaction, so a concurrent change cannot slip past.
+   */
+  private assertMergeAllowed(
+    projection: Projection,
+    intoId: number,
+    fromIds: readonly number[],
+    actor: Actor,
+  ): void {
+    const into = projection.card(intoId);
+    if (!into) {
+      throw new KanbanError("card_not_found", `card ${intoId} not found`);
+    }
+    this.assertCanModify(into, actor);
+    if (into.mergedInto !== null) {
+      throw new KanbanError(
+        "invalid_state",
+        `card ${intoId} was merged into #${into.mergedInto} — merge into #${into.mergedInto} instead`,
+      );
+    }
+    if (into.state !== "todo") {
+      throw new KanbanError(
+        "invalid_state",
+        `card ${intoId} is ${into.state} — only a todo card can absorb merged cards`,
+      );
+    }
+    if (into.children.length > 0) {
+      throw new KanbanError(
+        "invalid_state",
+        `card ${intoId} is an umbrella with ${into.children.length} ${
+          into.children.length === 1 ? "child" : "children"
+        } — merge into a leaf card instead`,
+      );
+    }
+    for (const id of fromIds) {
+      if (id === intoId) {
+        throw new KanbanError(
+          "invalid_input",
+          `card ${intoId} cannot be merged into itself`,
+        );
+      }
+      const card = projection.card(id);
+      if (!card) {
+        throw new KanbanError("card_not_found", `card ${id} not found`);
+      }
+      this.assertCanModify(card, actor);
+      if (card.mergedInto !== null) {
+        throw new KanbanError(
+          "invalid_state",
+          `card ${id} was already merged into #${card.mergedInto}`,
+        );
+      }
+      if (card.state !== "todo") {
+        throw new KanbanError(
+          "invalid_state",
+          `card ${id} is ${card.state} — only todo cards can be merged into #${intoId}`,
+        );
+      }
+      if (card.children.length > 0) {
+        throw new KanbanError(
+          "invalid_state",
+          `card ${id} is an umbrella with ${card.children.length} ${
+            card.children.length === 1 ? "child" : "children"
+          } — merge a leaf card instead`,
+        );
+      }
+      if (
+        card.project !== into.project ||
+        card.subproject !== into.subproject
+      ) {
+        throw new KanbanError(
+          "invalid_input",
+          `card ${id} (${scopeLabel(card)}) and card ${intoId} (${scopeLabel(into)}) are in different scopes — merge only within one project/subproject`,
+        );
+      }
+      if (card.parent !== into.parent) {
+        throw new KanbanError(
+          "invalid_input",
+          `card ${id} and card ${intoId} belong to different umbrellas — unparent or align them before merging`,
+        );
+      }
+      if (into.blockedBy.includes(id) || card.blockedBy.includes(intoId)) {
+        throw new KanbanError(
+          "invalid_input",
+          `card ${id} and card ${intoId} depend on each other — unrelate them before merging`,
+        );
+      }
+    }
+  }
+
+  /**
+   * The deterministic event list for one merge. Read against the current
+   * projection; the caller re-validates the whole plan inside the append.
+   */
+  private buildMergeEvents(
+    projection: Projection,
+    intoId: number,
+    fromIds: readonly number[],
+    actor: Actor,
+    source: EventSource,
+  ): NewEvent[] {
+    const into = this.mustCard(intoId);
+    const sources = fromIds.map((id) => this.mustCard(id));
+    const sourceSet = new Set(fromIds);
+    const events: NewEvent[] = [];
+    const push = (
+      type: NewEvent["type"],
+      cardId: number,
+      payload: Record<string, unknown>,
+    ): void => {
+      const withModel =
+        actor.model?.trim() && payload.model === undefined
+          ? { ...payload, model: actor.model.trim() }
+          : payload;
+      events.push({
+        actor,
+        source,
+        type,
+        cardId,
+        payload: withModel,
+      });
+    };
+
+    // Body: append each source as a titled section so its acceptance criteria
+    // survive verbatim on the target.
+    let body = into.body ?? "";
+    for (const card of sources) {
+      const section = `## 合并自 #${card.id}：${card.title}\n\n${
+        card.body?.trim() || "（无正文）"
+      }`;
+      body =
+        body.trim() === "" ? section : `${body.trimEnd()}\n\n---\n\n${section}`;
+    }
+    if (body !== (into.body ?? "")) {
+      push("card.updated", intoId, { patch: { body } });
+    }
+
+    // Notes: copy each source note onto the target, prefixed with its origin.
+    for (const card of sources) {
+      for (const note of card.notes) {
+        push("card.note_added", intoId, {
+          text: `[#${card.id}] ${note.text}`,
+          url: note.url,
+        });
+      }
+    }
+
+    // Dependencies: sources' upstream edges move to the target; every card
+    // waiting on a source now waits on the target instead.
+    const targetBlockedBy = new Set(into.blockedBy);
+    const repointed = new Set<number>();
+    for (const card of sources) {
+      for (const upstream of card.blockedBy) {
+        if (upstream === intoId || sourceSet.has(upstream)) continue;
+        if (!targetBlockedBy.has(upstream)) {
+          push("card.dependency_added", intoId, { blockedBy: upstream });
+          targetBlockedBy.add(upstream);
+        }
+        push("card.dependency_removed", card.id, { blockedBy: upstream });
+      }
+      for (const downstream of card.blocks) {
+        if (downstream === intoId || sourceSet.has(downstream)) continue;
+        const downstreamCard = projection.card(downstream);
+        if (!downstreamCard) continue;
+        if (
+          !downstreamCard.blockedBy.includes(intoId) &&
+          !repointed.has(downstream)
+        ) {
+          push("card.dependency_added", downstream, { blockedBy: intoId });
+        }
+        repointed.add(downstream);
+        push("card.dependency_removed", downstream, {
+          blockedBy: card.id,
+        });
+      }
+    }
+
+    // If a source had absorbed cards of its own, point them straight at the
+    // new target so mergedInto never forms a chain.
+    for (const card of sources) {
+      for (const entry of projection.all()) {
+        if (entry.mergedInto === card.id && entry.mergedInto !== intoId) {
+          push("card.merged", entry.id, { into: intoId });
+        }
+      }
+    }
+
+    for (const card of sources) {
+      const patch: Record<string, null> = {};
+      if (card.assignee !== null) patch.assignee = null;
+      if (card.reviewer !== null) patch.reviewer = null;
+      push("card.moved", card.id, {
+        from: card.state,
+        to: "done",
+        action: "merge",
+        ...(Object.keys(patch).length > 0 ? { patch } : {}),
+      });
+      push("card.merged", card.id, { into: intoId });
+    }
+    return events;
   }
 
   /** Attach a remark — text plus an optional document link — to a card. */
@@ -852,6 +1183,12 @@ export class Kanban {
     const card = projection.card(id);
     if (!card) {
       throw new KanbanError("card_not_found", `card ${id} not found`);
+    }
+    if (card.mergedInto !== null && to !== "done") {
+      throw new KanbanError(
+        "invalid_state",
+        `card ${id} was merged into #${card.mergedInto} and is frozen — reopen or edit #${card.mergedInto} instead`,
+      );
     }
     // Starting work on a card whose blockers are unfinished would let someone
     // pick up work that is not actually ready. `done` is deliberately not
@@ -1200,4 +1537,9 @@ export class Kanban {
     }
     return expected;
   }
+}
+
+function scopeLabel(card: Pick<Card, "project" | "subproject">): string {
+  if (card.project === null) return "no project";
+  return card.subproject ? `${card.project}/${card.subproject}` : card.project;
 }

@@ -129,6 +129,32 @@ satisfied, otherwise deleting a card could block another one forever; and
 finished, and refusing would only create friction. An umbrella is a separate
 rule, and it _is_ gated; see the next section.
 
+## Merging small confirmed cards
+
+Several small, already-confirmed changes in the same place should not each cost
+their own worktree, dev pass and review. Merge them into one work item instead:
+
+```bash
+ukb merge <into> <from> [<from> …]
+```
+
+`<into>` is the card that absorbs the work. Only `todo` leaf cards in the same
+project, subproject and umbrella parent may merge, with no dependency between
+them; the operation is one atomic step and refuses anything else. Each source's
+body becomes a titled `## 合并自 #<id>：…` section on the target, its notes are
+copied with a `[#<id>]` prefix, its upstream/downstream edges are rewired to the
+target, and the source becomes `done` with `mergedInto` pointing at the target.
+The source card is kept as a frozen alias (never deleted, cannot be reopened or
+edited); continue all work on the target. A merged target cannot be deleted.
+
+When a user sends several small comments for the same page, dialog or component,
+first look for an existing `todo` card in the same project/subproject that should
+absorb them: `ukb show` it, then `ukb merge <existing> <new> …` instead of running
+each separately. Do not merge cards from different subprojects (e.g. a
+`forest` dialog tweak and an `explore` label tweak are separate streams), a big
+card with an unrelated tiny one, or anything not in `todo`. When the merge would
+be a stretch, leave the cards separate.
+
 ## Umbrella cards (a big goal and its parts)
 
 A card can be an **umbrella**: a goal that several smaller cards support. Link a
@@ -247,6 +273,7 @@ ukb parent <id> --of <parent>    # make a card a part of an umbrella (any depth)
 ukb unparent <id>                # make it a top-level card again
 ukb relate <id> --with <other> --as upstream    # or downstream
 ukb unrelate <id> --with <other>
+ukb merge <into> <from> [<from> …]  # merge todo cards into <into> (same scope)
 ukb note <id> "design doc" --url docs/design.md # a remark + document link
 ukb note-edit <id> <noteId> [--url …]
 ukb note-remove <id> <noteId>

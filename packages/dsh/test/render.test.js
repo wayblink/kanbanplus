@@ -22,6 +22,7 @@ function card(id, title, project, extra = {}) {
     blockedBy: [],
     parent: null,
     children: [],
+    mergedInto: null,
     notes: [],
     updatedAt: new Date().toISOString(),
     ...extra,

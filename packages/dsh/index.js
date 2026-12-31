@@ -371,17 +371,18 @@ export function apply(ctx, rowConfig = {}) {
           enum: [...ACTIONS],
           required: true,
           description:
-            "mine = your open cards (start here); board/list = the whole board; show = one card with body, notes and history; claim before starting; review/done/reopen; add/edit/move; block/parent/relate for structure; note for paperwork.",
+            "mine = your open cards (start here); board/list = the whole board; show = one card with body, notes and history; claim before starting; review/done/reopen; add/edit/move; block/parent/relate for structure; merge to combine small same-scope todo cards into one work item; note for paperwork.",
         },
         id: {
           type: "integer",
-          description: "Card id for the single-card verbs",
+          description:
+            "Card id for the single-card verbs; for merge, the target card that absorbs ids",
         },
         ids: {
           type: "array",
           items: { type: "integer" },
           description:
-            "Several card ids for review/done/reopen/delete (claim accepts several so the CLI can refuse)",
+            "Several card ids for review/done/reopen/delete (claim accepts several so the CLI can refuse), or the source cards for merge (with id as the target)",
         },
         title: { type: "string", description: "add/edit: card title" },
         body: {

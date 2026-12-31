@@ -671,6 +671,34 @@ describe("projects over REST", () => {
 });
 
 describe("relations over REST", () => {
+  it("merges todo cards through the HTTP API", async () => {
+    const target = await createCard("target");
+    const source = await createCard("source");
+    const merged = await request(`/api/cards/${target.id}/merge`, {
+      method: "POST",
+      body: JSON.stringify({ from: [source.id] }),
+    });
+    expect(merged.status).toBe(200);
+    const mergedCard = await json<{
+      card: { id: number; body: string | null };
+    }>(merged);
+    expect(mergedCard.card.id).toBe(target.id);
+    expect(mergedCard.card.body).toContain("## 合并自");
+
+    const sourceDetail = await request(`/api/cards/${source.id}`);
+    const sourceCard = await json<{
+      card: { state: string; mergedInto: number | null };
+    }>(sourceDetail);
+    expect(sourceCard.card.state).toBe("done");
+    expect(sourceCard.card.mergedInto).toBe(target.id);
+
+    const bad = await request(`/api/cards/${target.id}/merge`, {
+      method: "POST",
+      body: JSON.stringify({ from: [] }),
+    });
+    expect(bad.status).toBe(400);
+  });
+
   it("relates cards from either side onto one edge", async () => {
     const a = await createCard("design");
     const b = await createCard("implement");

@@ -152,6 +152,7 @@ export const MoveActionSchema = z.enum([
   "review",
   "done",
   "reopen",
+  "merge",
 ]);
 export type MoveAction = z.infer<typeof MoveActionSchema>;
 
@@ -188,6 +189,12 @@ export const CardMovedPayloadSchema = z.object({
   patch: CardPatchSchema.optional(),
 });
 export type CardMovedPayload = z.infer<typeof CardMovedPayloadSchema>;
+
+/** A source card was absorbed into another card. */
+export const CardMergedPayloadSchema = z.object({
+  into: z.number().int().positive(),
+});
+export type CardMergedPayload = z.infer<typeof CardMergedPayloadSchema>;
 
 export const CardDependencyPayloadSchema = z.object({
   blockedBy: z.number().int().positive(),
