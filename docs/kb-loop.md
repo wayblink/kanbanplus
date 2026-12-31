@@ -120,13 +120,19 @@ At startup, `/kb-loop` automatically:
 Whenever any subagent completes, the orchestrator runs two immediate steps:
 
 1. **Harvest**:
-   - `dev` / `fix` finished → `git rebase main`, run regression tests + lint + typecheck, `git merge --ff-only`, remove temporary worktree, run live smoke check if a service changed, move card to `review`.
+   - `dev` / `fix` finished → tests (unit/lint/typecheck and the card's real e2e) were already run by the subagent inside its own worktree with evidence; the orchestrator does the lightweight integration only — `git rebase main`, `git merge --ff-only`, remove the temporary worktree, move card to `review`. It does **not** re-run e2e or restart local services per card.
    - `review` returned **`PASS`** → `kb done <id>`, check umbrella completion, log milestone, immediately unlock downstream `blocked-by` cards.
    - `review` returned **`CHANGES_REQUESTED`** → enqueue Must-Fix list into `fix` queue.
 2. **Refill freed slots immediately** (`free = max - running`), in strict priority order:
    - **P1 · `review` queue**: verify merged work first to shorten cycle time and unblock dependencies;
    - **P2 · `fix` queue**: open `card/<id>-fix*` worktree for conflict-free fix cards;
    - **P3 · `dev` ready queue**: respecting `reserveReview`, claim the next ready `todo` leaf card whose target files do not overlap with any currently in-flight `dev`/`fix` card.
+
+### Test ownership & batch verification
+
+- **Tests live in subagent worktrees.** `dev`/`fix` agents run the card's unit/lint/typecheck and the real e2e for the changed scope (desktop+mobile by project default), use isolated ports/test databases, clean up their own test data/stacks, and report commands, passed/failed/skipped and log paths. `review` stays read-only but may re-run key e2e checks. The lead never runs per-card e2e.
+- **Lead stays light.** The orchestrator only rebases, resolves conflicts, ff-merges to `main`, removes worktrees, writes `kb note`, and transitions `kb review` / `kb done`.
+- **Global verification every N cards.** After every **5 completed cards** by default (configurable per project) or before closing a stage, a dedicated `verify` subagent runs the project's global e2e (desktop+mobile) in an integration worktree on latest `main` and records evidence. At that checkpoint the orchestrator restarts local services and does a read-only smoke check. Failures become `follow-up` cards or return the affected card to the `fix` queue. Per-card e2e remains available when a project spec or the user explicitly requires it.
 
 ---
 

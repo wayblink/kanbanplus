@@ -6,7 +6,7 @@ whenToUse: "用户输入 `/kb-loop`（或旧别名 `/ukb-loop`），或要求在
 
 # kb-loop — KanbanPlus 持续并发自主开发循环（`/kb-loop`）
 
-把 **KanbanPlus** 中**单个指定 `project`**（或该 `project` 下的 `subproject` / `#<umbrella>`）内的看板卡片，按依赖图以**持续滑动窗口并发流水线**推进到全部验收 `done`。每张卡必须经过**独立 git worktree 开发（`dev` 模型）→ 集成合并与真机冒烟（`orchestrator` 中枢）→ 独立只读 code review `PASS`（`review` 模型）→ 未通过时独立 worktree 修复再复审（`fix` 模型）**才能标记 `done`。纯 umbrella（阶段伞/总伞）卡不单独开 worktree/子代理：其验收由子卡 review 与 orchestrator 按阶段 5 的整伞核验规则确认，满足即由 orchestrator 直接 `kb done`，不默认留给人工验收。
+把 **KanbanPlus** 中**单个指定 `project`**（或该 `project` 下的 `subproject` / `#<umbrella>`）内的看板卡片，按依赖图以**持续滑动窗口并发流水线**推进到全部验收 `done`。每张卡必须经过**独立 git worktree 开发并自测（`dev` 模型：单测/lint/typecheck + 该卡所需的真实 e2e）→ `orchestrator` 轻量集成（rebase + `ff-only` 合并 + 清理 worktree + 状态流转，不逐卡跑 e2e/重启服务）→ 独立只读 code review `PASS`（`review` 模型；可按需复跑关键 e2e 核对）→ 未通过时独立 worktree 修复再复审（`fix` 模型）**才能标记 `done`。另设**批量全局验证**：每累计完成 N 张卡（默认 `5`，可按项目 spec / 用户指示覆盖）或阶段收尾时，由独立 `verify` 子代理在最新 `main` 的集成 worktree 跑一次全局 e2e 回归，并由 `orchestrator` 重启本地服务做只读冒烟；失败则拆 follow-up 或回 `fix` 队列。纯 umbrella（阶段伞/总伞）卡不单独开 worktree/子代理：其验收由子卡 review 与 orchestrator 按阶段 5 的整伞核验规则确认，满足即由 orchestrator 直接 `kb done`，不默认留给人工验收。
 
 > **三条硬约束**：
 >
@@ -137,13 +137,22 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
 
 ---
 
+## 测试分工与轻量中枢（默认；用户 2026-12-31 指示）
+
+- **测试在 subagent 的独立 worktree 里做**：`dev` / `fix` 子代理提交前必须自己跑完该卡验收所需的验证——单测、lint、typecheck 及该卡改动涉及的**真实 e2e**（desktop+mobile 按项目默认）；e2e 用独立端口/测试库（如 `CIVIL_FOREST_E2E_API_PORT` / `CIVIL_FOREST_E2E_WEB_PORT`），同一时间只允许一套 e2e 套件跑（或按项目约定排队），跑完清理自己创建的测试会话/测试栈/临时数据；把命令、passed/failed/skipped、日志路径写进回报。`review` 子代理保持只读审查，可按需复跑关键 e2e/断言核对，但不得改文件、commit 或操作 `kb`。**`orchestrator` 不替子代理逐卡跑 e2e。**
+- **lead（orchestrator）保持轻量**：只做 `git rebase main`、冲突解决、`git merge --ff-only`、清理 worktree、写 `kb note`、`kb review` / `kb done` 与 `umem write-log`；**不逐卡重启本地服务、不逐卡跑 e2e、不亲自写业务代码**（代码冲突或小修复交回 `fix`/`dev` 子代理）。
+- **批量全局验证（默认每 5 张卡）**：每累计 N 张卡合入 main / `done`（默认 `N=5`，项目 spec 可配）或阶段收尾时，由独立 `verify` 子代理在最新 `main` 的集成 worktree 跑项目定义的全局 e2e（desktop+mobile 关键回归）并记录命令、结果与日志路径；`orchestrator` 在检查点重启本地服务并做只读冒烟；失败则拆 `[follow-up #<卡id>]` 卡或把相关卡拉回 `fix` 队列。全局验证期间暂停新的 e2e 派发，避免端口/负载冲突。
+- **槽位补位与优先级不变**：上述分工不改变 P1 review → P2 fix → P3 dev 就绪 → P4 前瞻拆卡的顺序；项目 spec 里的调度优先级、合并口径、并发上限（如 Playwright 默认 2 分片、pytest 默认 `-n 4`）优先于通用默认。
+
+---
+
 ## 持续槽位调度循环（Sliding Window Scheduler）
 
 用**事件唤醒 + 即时补位**取代“等一整批全做完再开下一轮”的屏障模式。每次启动或收到任意子代理完成通知时，`orchestrator` 按以下 3 步驱动流水线：
 
 ### A. 唤醒即收割（处理刚返回的单个或多个子代理）
 
-- **若返回的是 `dev` 或 `fix` 子代理**：立刻按单卡生命周期「阶段 3」完成该卡的 rebase、回归测试、`ff-only` 合并、清理 worktree、真机冒烟，并将卡片移入 `review`（进入 `review` 队列）。
+- **若返回的是 `dev` 或 `fix` 子代理**：立刻按单卡生命周期「阶段 3」完成该卡的 rebase、`ff-only` 合并、清理 worktree，并将卡片移入 `review`（进入 `review` 队列）。单卡验证由 `dev`/`fix` 在 worktree 内完成并附证据，lead 不逐卡跑 e2e/重启服务；累计满阈值时触发「批量全局验证」。
 - **若返回的是 `review` 子代理**：
   - 结论为 **`PASS`**：立即 `kb done <id>`、检查所属 umbrella 收口（按阶段 5 规则：子卡全部 done 且整伞验收可核实 → orchestrator 直接 `kb done` 伞卡，不默认移入 review 或留给人工验收）、记录 `umem write-log`；**此卡片 `done` 可能立即解锁若干下游 `blocked-by` 卡片**，随即纳入下一刻的就绪候选池。
   - 结论为 **`CHANGES_REQUESTED`**：立即记录 Must Fix 清单与修复轮次，并将该卡加入 `fix` 队列。
@@ -208,31 +217,32 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
   - 禁止触碰主工作树、禁止合并 `main`、禁止删 worktree、禁止操作 `kb`/`ukb`；
   - 明确的写范围避让清单（列出当前其他在跑 `dev`/`fix` 卡片负责的文件）；
   - 严禁 `git add -A` / `git add .`，只 add 具体改动路径；
-  - 先写会失败的测试（TDD），跑通单测 + lint + 类型检查（含前端 build/契约生成若涉及）后在专属分支提交。
+  - 先写会失败的测试（TDD），跑通单测 + lint + 类型检查（含前端 build/契约生成若涉及）后，**自己跑完该卡验收所需的真实 e2e**（desktop+mobile 按项目默认；独立端口/测试库、自清理测试数据与栈，并在回报中写明命令、passed/failed/skipped 与日志路径；未跑/失败如实列出，不留给 lead 逐卡补跑）后再在专属分支提交。
 
-### 阶段 3（`orchestrator`）· Lead 集成合并、联调回归与真机冒烟
+### 阶段 3（`orchestrator`）· Lead 轻量集成合并
 
-- 子代理完成后立即按顺序集成：
+- 子代理完成后按顺序做**轻量**集成：
   1. 在对应 worktree 内 `git rebase main`（如有迁移或少量冲突，由 `orchestrator` 串联并解决）；
-  2. 在整合态下跑通关联回归测试、lint、类型检查与契约零漂移检查；
+  2. 核对子代理回报的测试证据（单测/lint/typecheck/e2e 命令、结果、日志路径）与 diff 是否在卡片写范围内；只做必要的轻量静态检查（如 `git diff --check`、`git status`），**不逐卡复跑 e2e、不逐卡重启本地服务**；
   3. 回主工作树 `git merge --ff-only card/<id>`，随即 `git worktree remove` 并 `git branch -d card/<id>`（该卡写范围随即释放）；
-  4. 代码改动涉及运行中服务时，重启对应服务并执行真实 read-only smoke check（且绝不在用户应用库残留测试脏数据）；
-  5. 若改动含设计文档/runbook，同步 `umem upsert-doc` 并做 SHA-256 逐字节比对；
-  6. 将卡片移入 `review`：`kb --agent <subagent-name> --agent-type agent review <id>`，随即进入 `review` 队列参与本轮即时补位。
+  4. 若改动含设计文档/runbook，同步 `umem upsert-doc` 并做 SHA-256 逐字节比对；
+  5. 将卡片移入 `review`：`kb --agent <subagent-name> --agent-type agent review <id>`，随即进入 `review` 队列参与本轮即时补位；
+  6. 累计合入 main / `done` 的卡数：每达到阈值（默认 5 张，项目 spec 可覆盖）或阶段收尾时，按阶段 6 触发批量全局验证（由 `verify` 子代理跑全局 e2e，`orchestrator` 在检查点重启服务做只读冒烟）。
 
 ### 阶段 4（`review` 模型子代理）· 独立只读 Code Review（硬门禁）
 
 - 启动显式指定 `review` 环节 `provider`、`model`（及可选 `reasoning_effort`）的 subagent 进行**只读**深度审查：
   - 严禁修改任何文件、严禁 commit、严禁操作 `kb`/`ukb`；
   - 必须通过 `git show <commit>` 与读取真实源码核实，逐条对照设计文档与 `kb show <id>` 验收标准；
+  - 核对 dev/fix 回报的测试证据，必要时在独立端口/测试库上复跑关键 e2e 断言（只读，不改代码、不操作 kb，跑完自清理）；
   - 输出固定结构：**总体结论（`PASS` 或 `CHANGES_REQUESTED`）**、**阻断/高危项（Must Fix，精确到文件行号与复现机理）**、**中低危建议**、**验收口径核对表**。
 
 ### 阶段 5（`fix` 模型子代理修复 + `orchestrator` 集成 + `review` 模型复审）· 修复闭环 → `kb done`
 
 - **若 `CHANGES_REQUESTED`**：
   - 由 `orchestrator` 确认写范围无冲突后开新修复 worktree（`card/<id>-fix`、`card/<id>-fix2`…）；
-  - 启动显式指定 `fix` 环节 `provider`、`model`（及可选 `reasoning_effort`）的 subagent，在专属修复 worktree 内逐条修净全部 Must Fix、补齐回归测试并在分支提交（同样遵守禁止碰主工作树、禁止 `git add -A`、禁止操作 `kb`/`ukb`）；
-  - 修复完成后由 `orchestrator` 按阶段 3 集成合并与冒烟，再优先派发 `review` 复审（复用原复审子代理或同 `review` 环节模型）做针对性复验；
+  - 启动显式指定 `fix` 环节 `provider`、`model`（及可选 `reasoning_effort`）的 subagent，在专属修复 worktree 内逐条修净全部 Must Fix、补齐回归测试并在分支提交（同样遵守禁止碰主工作树、禁止 `git add -A`、禁止操作 `kb`/`ukb`，并同样自己跑完该卡验收所需测试/真实 e2e 并附证据）；
+  - 修复完成后由 `orchestrator` 按阶段 3 **轻量集成合并**（不逐卡跑 e2e/重启），再优先派发 `review` 复审（复用原复审子代理或同 `review` 环节模型）做针对性复验；
   - 循环直到 `review` 模型给出明确 **`PASS`**，或触发下方**「超过 3 轮修复阈值的分级收口机制」**。
 - **关键路径卡点（Bottleneck）防阻塞机制**：
   - **贪婪前瞻拆卡**：由「调度循环 B 步 P4」驱动——**只要有空槽（`devFree > 0`）就持续贪婪扫描被阻塞的下游卡片并拆出可独立并行的编码/脚本/单测子卡**，不再设置下限 `min` 作为触发门槛。
@@ -247,11 +257,18 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
   - 用 `umem write-log` 记录里程碑日志（锁定 `project`、生效四环节模型、commit SHA、改动文件、验证与复审结论；若为超限放行则附 follow-up 卡号）；
   - 立即触发「调度循环 B 步」检查是否有因本卡完成而解锁的下游卡片，有空槽即补位。
 
+### 阶段 6（`verify` 子代理，每 N 张卡）· 批量全局 e2e 回归
+
+- **触发**：每累计 5 张卡合入 main / `done`（默认，可由项目 spec 或用户指示覆盖 N）或阶段收尾前；用最新 `main` 建集成 worktree（`git worktree add`，不改产品代码），指派显式 `provider`/`model` 的 `verify` 子代理（可用已授权的 dev/review 同款模型）。
+- **职责**：只跑测试/探针与取证，不改产品代码、不合并 main、不操作 kb；按项目定义的全局 e2e 清单运行（desktop+mobile），使用独立端口/测试库，记录命令、passed/failed/flaky/skipped 与日志/证据路径，跑完清理自己创建的测试会话/测试栈/临时数据。
+- **检查点（`orchestrator`）**：`verify` 结束后，`orchestrator` 重启本地服务并做只读冒烟（API readyz / Web 关键页面 / 迁移 head 等按项目约定）；失败则按归因拆 `[follow-up #<相关卡>]` 卡或把相关卡移回 `fix` 队列/开 fix worktree，并在修复后重跑全局验证；通过后继续下一批。
+- **例外**：若项目 spec 或用户当次明确要求「每卡必须真机/全局 e2e」，按其要求执行。
+
 ---
 
 ## 停止条件与安全底线
 
-- **正常完成**：已锁定 `project` 范围内所有可自动实施的卡片均已 `review` `PASS`（或按分级收口机制放行并建立 follow-up 卡）并 `kb done`，且在跑子代理清零 → 标记 Goal `complete`，向用户输出完整战果、follow-up 清单与剩余需人工决策的卡片清单。
+- **正常完成**：已锁定 `project` 范围内所有可自动实施的卡片均已 `review` `PASS`（或按分级收口机制放行并建立 follow-up 卡）并 `kb done`，且在跑子代理清零、收尾前已完成最近一批的批量全局验证（阶段 6，含 `orchestrator` 重启服务与只读冒烟） → 标记 Goal `complete`，向用户输出完整战果、follow-up 清单与剩余需人工决策的卡片清单。
 - **必须停下请示**：
   - 无法唯一确定目标 `project`（绝不退化为全局看板处理）；
   - 并发范围非法、任一环节模型未授权/不可用、或当前主会话模型与 `orchestrator` 不匹配且未显式放行；
