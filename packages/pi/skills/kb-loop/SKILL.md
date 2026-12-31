@@ -133,6 +133,7 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
    - 合在一起只开一个 worktree、一次 dev、一次 review 就能覆盖全部验收。
 
    合并用 `kb merge <into> <from> [<from> …]`（一次调用完成原子合并）：`<into>` 选验收描述最完整、标题最能概括、编号最小的那张卡；从卡变为 `done` + `mergedInto`，是别名而不是独立完成，历史保留。合并后在主卡加一条 `kb note` 或 `umem write-log` 记下「原卡号 → into」；dev 子代理 prompt 必须列出每个原卡的验收项，review 报告必须按原卡号逐条核对覆盖。**不合并**：跨 project/subproject、不同 umbrella、非 `todo`（doing/review/someday/done）、有依赖关系、伞卡、大卡与小卡混装、拿不准是否同源——这些保持分卡或按正常依赖派发。合并只改变工作打包方式，不放宽 review 与验收标准。
+
 7. **扫描目标 `project` 看板并灌入初始槽位**：执行 `kb board --project <p> [--subproject <s>] --brief`（必须带 `--project`），将已有待审 `review` 卡片与就绪 `todo` 卡片按下方调度器优先级立刻填满可用槽位，**无需等待任何人为批界**。
 
 ---
