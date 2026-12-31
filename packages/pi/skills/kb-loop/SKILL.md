@@ -141,6 +141,7 @@ KanbanPlus 统一配置文件安全忽略未声明扩展字段，可将本机默
 
 - **测试在 subagent 的独立 worktree 里做**：`dev` / `fix` 子代理提交前必须自己跑完该卡验收所需的验证——单测、lint、typecheck 及该卡改动涉及的**真实 e2e**（desktop+mobile 按项目默认）；e2e 用独立端口/测试库（如 `CIVIL_FOREST_E2E_API_PORT` / `CIVIL_FOREST_E2E_WEB_PORT`），同一时间只允许一套 e2e 套件跑（或按项目约定排队），跑完清理自己创建的测试会话/测试栈/临时数据；把命令、passed/failed/skipped、日志路径写进回报。**`review` 子代理只做真正的只读 code review**：阅读提交、源码与全仓上下文（跨模块/契约/隔离/安全/既有行为/回归风险），核对验收与测试证据并提出修改意见；默认不重复跑 dev/fix 已跑过的测试/e2e，但**可按需复跑关键 e2e/断言核对**（只读、独立端口/测试库、跑完自清理）；不得改文件、commit 或操作 `kb`。**`orchestrator` 不替子代理逐卡跑 e2e。**
 - **lead（orchestrator）保持轻量**：只做 `git rebase main`、冲突解决、`git merge --ff-only`、清理 worktree、写 `kb note`、`kb review` / `kb done` 与 `umem write-log`；**不逐卡重启本地服务、不逐卡跑 e2e、不亲自写业务代码**（代码冲突或小修复交回 `fix`/`dev` 子代理）。
+- **有意义的测试，不重复跑**：每次测试前先识别是否同一代码状态、同一覆盖范围、已有等价证据；只为有价值的目标测试——受新合入改动影响且尚未被覆盖的关键回归、修复后的变化点、需要区分 flake 的失败用例、或项目要求的必要全量。dev/fix 在提交前完整跑完自己那轮验收测试；lead 不逐卡复跑；review 默认不重复跑，只在有疑点/证据缺失/需要区分 flake 时复跑关键断言；批量全局验证不为凑次数机械重跑相同套件，失败时只重跑失败用例/相关 spec 区分 flake 与真实回归。报告中说明每项测试「为什么值得跑 / 为什么已有等价证据不复跑」。
 - **批量全局验证（默认每 5 张卡）**：每累计 N 张卡合入 main / `done`（默认 `N=5`，项目 spec 可配）或阶段收尾时，由独立 `verify` 子代理在最新 `main` 的集成 worktree 跑项目定义的全局 e2e（desktop+mobile 关键回归）并记录命令、结果与日志路径；`orchestrator` 在检查点重启本地服务并做只读冒烟；失败则拆 `[follow-up #<卡id>]` 卡或把相关卡拉回 `fix` 队列。全局验证期间暂停新的 e2e 派发，避免端口/负载冲突。
 - **槽位补位与优先级不变**：上述分工不改变 P1 review → P2 fix → P3 dev 就绪 → P4 前瞻拆卡的顺序；项目 spec 里的调度优先级、合并口径、并发上限（如 Playwright 默认 2 分片、pytest 默认 `-n 4`）优先于通用默认。
 
