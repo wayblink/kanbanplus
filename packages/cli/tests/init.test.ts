@@ -645,18 +645,18 @@ describe("ukb init --for pi", () => {
     expect(extension).toContain("handleOverlayCommand");
     // and the skill must carry the workflow
     const skill = readFileSync(
-      join(pkg, "skills/using-kanban/SKILL.md"),
+      join(pkg, "skills/kb/SKILL.md"),
       "utf8",
     );
     expect(skill).toContain("ukb claim");
-    expect(skill).toContain("name: using-kanban");
+    expect(skill).toContain("name: kb");
   });
 });
 
 describe("the pi package's skill", () => {
   const skill = () =>
     readFileSync(
-      join(resolveLocalPackageForTest(), "skills/using-kanban/SKILL.md"),
+      join(resolveLocalPackageForTest(), "skills/kb/SKILL.md"),
       "utf8",
     );
 
