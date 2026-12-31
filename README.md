@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-[![npm](https://img.shields.io/npm/v/kanbanplus)](https://www.npmjs.com/package/kanbanplus) [![CI](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml) [![Release](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml/badge.svg)](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml) [![dsh](https://img.shields.io/badge/dsh-%E2%89%A5%200.2.2--rc.1-4d6bfe)](packages/dsh/package.json) [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![npm](https://img.shields.io/npm/v/kanbanplus)](https://www.npmjs.com/package/kanbanplus) [![CI](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml) [![Release](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml/badge.svg)](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml) [![dsh](https://img.shields.io/badge/dsh-%5E0.4.0--rc.2-4d6bfe)](packages/dsh/package.json) [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 > **KanbanPlus (`/kb`)** — One shared, event-sourced kanban board and continuous multi-model delivery loop for the humans steering the work and the coding agents shipping it.
 
@@ -147,7 +147,7 @@ The first write initializes a local board automatically. `kb doctor` prints the 
 kb init --for dsh
 ```
 
-In DeepSeek Harness, install **`@wayblink/kanbanplus-dsh`** from **Plugins** (or pick `packages/dsh` from a local checkout; requires DSH `>= 0.2.2-rc.1`). You immediately get:
+In DeepSeek Harness, install **`@wayblink/kanbanplus-dsh`** from **Plugins** (or pick `packages/dsh` from a local checkout; requires DSH `^0.4.0-rc.2`, verified on the latest DSH 0.4.0-rc.2). You immediately get:
 
 - `/kb` slash command and native board tool;
 - **KanbanPlus** right-sidebar panel, top-right header shortcut & live composer chip.

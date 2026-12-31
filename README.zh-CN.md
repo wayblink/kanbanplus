@@ -2,7 +2,7 @@
 
 [English](README.md) · 简体中文
 
-[![npm](https://img.shields.io/npm/v/kanbanplus)](https://www.npmjs.com/package/kanbanplus) [![CI](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml) [![Release](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml/badge.svg)](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml) [![dsh](https://img.shields.io/badge/dsh-%E2%89%A5%200.2.2--rc.1-4d6bfe)](packages/dsh/package.json) [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![npm](https://img.shields.io/npm/v/kanbanplus)](https://www.npmjs.com/package/kanbanplus) [![CI](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wayblink/kanbanplus/actions/workflows/ci.yml) [![Release](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml/badge.svg)](https://github.com/wayblink/kanbanplus/actions/workflows/release.yml) [![dsh](https://img.shields.io/badge/dsh-%5E0.4.0--rc.2-4d6bfe)](packages/dsh/package.json) [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 > **KanbanPlus（`/kb`）** — 一块人和编程 Agent 共用的事件溯源看板，以及一套多模型持续并发交付流水线。
 
@@ -147,7 +147,7 @@ kb web
 kb init --for dsh
 ```
 
-在 DeepSeek Harness 的 **Plugins** 中安装 **`@wayblink/kanbanplus-dsh`**（或在本地开发时选择仓库中的 `packages/dsh`，要求 DSH `>= 0.2.2-rc.1`）。安装后即可获得：
+在 DeepSeek Harness 的 **Plugins** 中安装 **`@wayblink/kanbanplus-dsh`**（或在本地开发时选择仓库中的 `packages/dsh`，要求 DSH `^0.4.0-rc.2`，已在最新 DSH 0.4.0-rc.2 上验证）。安装后即可获得：
 
 - `/kb` 斜杠命令与原生看板工具；
 - **KanbanPlus** 右侧边栏面板、顶栏快捷入口与输入框实时计数 chip。

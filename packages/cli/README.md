@@ -147,7 +147,7 @@ The first write initializes a local board automatically. `kb doctor` prints the 
 kb init --for dsh
 ```
 
-In DeepSeek Harness, install **`@wayblink/kanbanplus-dsh`** from **Plugins** (or pick `packages/dsh` from a local checkout; requires DSH `>= 0.2.2-rc.1`). You immediately get:
+In DeepSeek Harness, install **`@wayblink/kanbanplus-dsh`** from **Plugins** (or pick `packages/dsh` from a local checkout; requires DSH `^0.4.0-rc.2`, verified on the latest DSH 0.4.0-rc.2). You immediately get:
 
 - `/kb` slash command and native board tool;
 - **KanbanPlus** right-sidebar panel, top-right header shortcut & live composer chip.
